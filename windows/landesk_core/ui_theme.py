@@ -5,26 +5,34 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import font as tkfont
 
-BG = "#F4F7FB"
+BG = "#F2F2F7"
 BG_DEEP = "#0B1220"
 CARD = "#FFFFFF"
-CARD_ALT = "#EFF6FF"
-FIELD = "#F8FAFC"
-BORDER = "#E2E8F0"
-BORDER_LIGHT = "#CBD5E1"
-TEXT = "#0F172A"
-MUTED = "#64748B"
-ACCENT = "#2563EB"
-ACCENT_HOVER = "#3B82F6"
-ACCENT_DARK = "#1D4ED8"
-GREEN = "#16A34A"
-GREEN_HOVER = "#22C55E"
-GREEN_DARK = "#15803D"
-RED = "#DC2626"
-RED_HOVER = "#EF4444"
-AMBER = "#D97706"
-BLUE = "#2563EB"
+CARD_ALT = "#EAF3FF"
+FIELD = "#F2F2F7"
+BORDER = "#E5E5EA"
+BORDER_LIGHT = "#D1D1D6"
+TEXT = "#1C1C1E"
+MUTED = "#8E8E93"
+ACCENT = "#0A84FF"
+ACCENT_HOVER = "#409CFF"
+ACCENT_DARK = "#007AFF"
+GREEN = "#34C759"
+GREEN_HOVER = "#4CD964"
+GREEN_DARK = "#248A3D"
+RED = "#FF3B30"
+RED_HOVER = "#FF6961"
+AMBER = "#FF9500"
+BLUE = "#007AFF"
 WHITE = "#FFFFFF"
+NAVY = "#1C1C1E"
+NAVY_2 = "#2C2C2E"
+NAVY_3 = "#3A3A3C"
+CYAN = "#32ADE6"
+PURPLE = "#AF52DE"
+PINK = "#FF2D55"
+GOLD = "#FFCC00"
+SHADOW = "#D9DEE8"
 
 FONT_FAMILY = "Microsoft YaHei UI"
 
@@ -45,8 +53,64 @@ def font(size: int = 10, weight: str = "normal") -> tuple:
     return (FONT_FAMILY, size, weight) if weight != "normal" else (FONT_FAMILY, size)
 
 
-def make_card(parent: tk.Misc, **kwargs) -> tk.Frame:
-    return tk.Frame(parent, bg=CARD, highlightbackground=BORDER, highlightthickness=1, **kwargs)
+class RoundedCard(tk.Frame):
+    """iOS-style rounded card with a soft shadow and inset content body."""
+
+    def __init__(self, parent: tk.Misc, accent: str = ACCENT, radius: int = 18, bg: str = CARD, **kwargs):
+        try:
+            parent_bg = parent.cget("bg")
+        except Exception:
+            parent_bg = BG
+        super().__init__(parent, bg=parent_bg, **kwargs)
+        self._radius = radius
+        self._bg = bg
+        self._accent = accent
+        self._parent_bg = parent_bg
+        self.canvas = tk.Canvas(self, bg=parent_bg, highlightthickness=0, bd=0)
+        self.canvas.pack(fill="both", expand=True)
+        self.body = tk.Frame(self.canvas, bg=bg)
+        self._window = self.canvas.create_window(12, 12, window=self.body, anchor="nw")
+        self.body.bind("<Configure>", self._on_body)
+        self.canvas.bind("<Configure>", self._on_canvas)
+
+    def _on_body(self, _event=None) -> None:
+        try:
+            self.canvas.configure(height=self.body.winfo_reqheight() + 24)
+            self._draw()
+        except tk.TclError:
+            pass
+
+    def _on_canvas(self, event) -> None:
+        try:
+            self.canvas.itemconfigure(self._window, width=max(1, event.width - 24))
+            self._draw()
+        except tk.TclError:
+            pass
+
+    def _round_rect(self, x1: float, y1: float, x2: float, y2: float, radius: float, **kwargs) -> None:
+        r = max(0, min(radius, (x2 - x1) / 2, (y2 - y1) / 2))
+        points = [
+            x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r,
+            x2, y2 - r, x2, y2, x2 - r, y2, x1 + r, y2,
+            x1, y2, x1, y2 - r, x1, y1 + r, x1, y1,
+        ]
+        self.canvas.create_polygon(points, smooth=True, splinesteps=24, tags="bg", **kwargs)
+
+    def _draw(self) -> None:
+        w = self.canvas.winfo_width()
+        h = self.canvas.winfo_height()
+        if w <= 4 or h <= 4:
+            return
+        self.canvas.delete("bg")
+        self._round_rect(3, 5, w - 3, h - 2, self._radius, fill=SHADOW, outline="")
+        self._round_rect(1, 1, w - 3, h - 4, self._radius, fill=self._bg, outline=BORDER)
+        if self._accent:
+            self._round_rect(20, 0, 68, 4, 2, fill=self._accent, outline="")
+        self.canvas.tag_lower("bg")
+
+
+def make_card(parent: tk.Misc, accent: str = ACCENT, **kwargs) -> RoundedCard:
+    return RoundedCard(parent, accent=accent, **kwargs)
 
 
 def make_label(parent: tk.Misc, text: str = "", size: int = 10, weight: str = "normal", fg: str = TEXT, bg: str = CARD, **kwargs) -> tk.Label:

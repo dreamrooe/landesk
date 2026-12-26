@@ -36,7 +36,6 @@
             android:name=".ViewerActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
             android:exported="false"
-            android:screenOrientation="sensorLandscape"
             android:theme="@style/ViewerTheme"
             android:windowSoftInputMode="adjustResize" />
     </application>

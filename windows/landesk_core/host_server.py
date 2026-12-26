@@ -24,6 +24,7 @@ from .audio import AUDIO_AVAILABLE, AudioCaptureWorker, AudioPlayer, MicCaptureW
 from .capture import CaptureWorker, ScreenCapturer, encode_jpeg_rgb
 from .config import host_name as default_host_name, receive_dir, recordings_dir
 from .discovery import DiscoveryResponder
+from .gamepad_win import GamepadInjector
 from .input_win import InputInjector
 from .protocol import (
     APP_NAME,
@@ -83,6 +84,7 @@ from .winapi import (
     get_clipboard_image,
     get_clipboard_text,
     get_cursor_pos,
+    get_cursor_state,
     get_mac_address,
     get_monitor_rect,
     get_virtual_screen_rect,
@@ -212,6 +214,9 @@ class ClientSession:
     sender_task: Optional[asyncio.Task] = None
     bytes_sent: int = 0
     last_denied_toast: float = 0.0
+    game_mode: bool = False
+    game_prev: Optional[dict] = None
+    dropped_total: int = 0
 
 
 class HostServer:
@@ -247,6 +252,7 @@ class HostServer:
         self.on_terminal = on_terminal
         self.on_power = on_power
         self._injector = injector or InputInjector()
+        self._gamepad = GamepadInjector()
         default_capturer = capturer is None
         self._capturer = capturer or ScreenCapturer(quality=90, subsampling=2)
         self._bind_host = bind_host
@@ -274,7 +280,9 @@ class HostServer:
         self._next_client_id = 1
         self._stats_task: Optional[asyncio.Task] = None
         self._clipboard_task: Optional[asyncio.Task] = None
+        self._cursor_task: Optional[asyncio.Task] = None
         self._last_stats_time = time.monotonic()
+        self._last_dropped_total = 0
         self._last_clipboard = ""
         self._last_clipboard_image = b""
         self._file_transfers: dict[int, dict] = {}
@@ -378,6 +386,9 @@ class HostServer:
         self._capture_worker.set_quality(new_quality)
 
     def _note_congestion(self) -> None:
+        controller = self._active_controller()
+        if controller is not None and controller.game_mode:
+            return
         self._adjust_quality(-10, 0.5)
 
     def _note_healthy(self) -> None:
@@ -841,6 +852,7 @@ class HostServer:
             self._start_web_client()
         self._stats_task = asyncio.create_task(self._stats_loop())
         self._clipboard_task = asyncio.create_task(self._clipboard_loop())
+        self._cursor_task = asyncio.create_task(self._cursor_loop())
         self._ready.set()
 
     async def _stop_async(self) -> None:
@@ -851,6 +863,9 @@ class HostServer:
         if self._clipboard_task is not None:
             self._clipboard_task.cancel()
             self._clipboard_task = None
+        if self._cursor_task is not None:
+            self._cursor_task.cancel()
+            self._cursor_task = None
         for server in list(self._servers):
             server.close()
             try:
@@ -867,6 +882,7 @@ class HostServer:
         self._file_batches.clear()
         self._publish_clients()
         self._capture_worker.stop()
+        self._gamepad.release_all()
         if self._audio_worker is not None:
             self._audio_worker.stop()
             self._audio_worker = None
@@ -1084,6 +1100,8 @@ class HostServer:
         frame_w = max(1, round(vw * scale))
         frame_h = max(1, round(vh * scale))
         cx, cy = get_cursor_pos()
+        cursor_visible, cursor_x, cursor_y, cursor_clipped = get_cursor_state()
+        cursor_relative = (not cursor_visible) or cursor_clipped
         hello = {
             "type": "hello_ok",
             "client_id": client_id,
@@ -1122,6 +1140,11 @@ class HostServer:
             "version": VERSION,
             "cursor_x": round(clamp01((cx - vx) / float(vw or 1)), 5),
             "cursor_y": round(clamp01((cy - vy) / float(vh or 1)), 5),
+            "cursor_visible": cursor_visible,
+            "cursor_relative": cursor_relative,
+            "game_mode": client.game_mode,
+            "gamepad_available": self._gamepad.available,
+            "gamepad_backend": self._gamepad.backend,
             "clients": len(self._clients),
         }
         try:
@@ -1174,6 +1197,14 @@ class HostServer:
                     queue = client.frame_queue
                     if queue is None:
                         continue
+                    if client.game_mode:
+                        while queue.qsize() > 1:
+                            try:
+                                queue.get_nowait()
+                                client.frames_dropped += 1
+                                client.dropped_total += 1
+                            except asyncio.QueueEmpty:
+                                break
                     while not queue.empty():
                         frame = queue.get_nowait()
                         started = time.monotonic()
@@ -1218,6 +1249,7 @@ class HostServer:
         if self._controller_id == client.id:
             self._controller_id = None
             self._injector.release_all()
+            self._gamepad.release_all()
         self._abort_client_transfers(client.id)
         try:
             await asyncio.wait_for(client.websocket.close(), timeout=0.5)
@@ -1291,6 +1323,7 @@ class HostServer:
                 self._recorder.add_frame(frame)
             except Exception:
                 pass
+        low_latency = any(client.game_mode for client in clients)
         for codec in list(wanted):
             try:
                 effective_color = "420" if codec == "av1" else settings["color_mode"]
@@ -1304,6 +1337,7 @@ class HostServer:
                         or encoder.color_mode != effective_color
                         or encoder.hardware != settings["hardware"]
                         or encoder.bitrate_kbps != settings["bitrate_kbps"]
+                        or encoder.low_latency != low_latency
                     ):
                         encoder = VideoEncoder(
                             width,
@@ -1314,6 +1348,7 @@ class HostServer:
                             hardware=settings["hardware"],
                             bitrate_kbps=settings["bitrate_kbps"],
                             color_mode=effective_color,
+                            low_latency=low_latency,
                         )
                         self._encoders[codec] = encoder
                         if codec == "h264":
@@ -1364,7 +1399,7 @@ class HostServer:
                     client.needs_keyframe = False
                 queue = client.frame_queue
                 if queue is None:
-                    queue = asyncio.Queue(maxsize=16)
+                    queue = asyncio.Queue(maxsize=2 if client.game_mode else 16)
                     client.frame_queue = queue
                 if queue.full():
                     while not queue.empty():
@@ -1374,6 +1409,7 @@ class HostServer:
                             break
                     client.needs_keyframe = True
                     client.frames_dropped += 1
+                    client.dropped_total += 1
                     with self._h264_lock:
                         encoder = self._encoders.get(codec)
                         if encoder is not None:
@@ -1384,8 +1420,41 @@ class HostServer:
                 continue
             if client.frame_event.is_set():
                 client.frames_dropped += 1
+                client.dropped_total += 1
             client.latest_frame = frame
             client.frame_event.set()
+
+    async def _cursor_loop(self) -> None:
+        try:
+            while True:
+                await asyncio.sleep(0.1)
+                clients = list(self._clients.values())
+                if not clients:
+                    continue
+                try:
+                    visible, cx, cy, clipped = await asyncio.to_thread(get_cursor_state)
+                except Exception:
+                    continue
+                controller = self._active_controller()
+                monitor = controller.monitor if controller is not None else 0
+                try:
+                    vx, vy, vw, vh = get_monitor_rect(monitor)
+                except Exception:
+                    vx, vy, vw, vh = get_virtual_screen_rect()
+                payload = {
+                    "type": "cursor_state",
+                    "visible": bool(visible),
+                    "relative": bool((not visible) or clipped),
+                    "x": round(clamp01((cx - vx) / float(vw or 1)), 5),
+                    "y": round(clamp01((cy - vy) / float(vh or 1)), 5),
+                }
+                for client in clients:
+                    try:
+                        await self._send_json(client, payload)
+                    except Exception:
+                        pass
+        except asyncio.CancelledError:
+            raise
 
     async def _stats_loop(self) -> None:
         try:
@@ -1398,6 +1467,9 @@ class HostServer:
                 total_bytes = sum(client.bytes_sent for client in clients)
                 for client in clients:
                     client.bytes_sent = 0
+                total_dropped = sum(client.dropped_total for client in clients)
+                dropped = max(0, total_dropped - self._last_dropped_total)
+                self._last_dropped_total = total_dropped
                 kbps = round(total_bytes / elapsed / 1024.0, 1)
                 fps = round(self._capture_worker.fps, 1)
                 target_fps = self.target_fps
@@ -1408,6 +1480,7 @@ class HostServer:
                     "target_fps": target_fps,
                     "quality": quality,
                     "kbps": kbps,
+                    "dropped": dropped,
                     "clients": len(clients),
                     "audio": self._audio_worker is not None,
                     "recording": self.recording,
@@ -1572,6 +1645,55 @@ class HostServer:
             except Exception:
                 pass
             return
+        if kind == "set_game_mode":
+            if not self._is_controller(client):
+                await self._safe_toast(client, "当前为仅观看模式，无法开启游戏模式")
+                return
+            enabled = bool(message.get("enabled"))
+            if enabled:
+                if not client.game_mode:
+                    client.game_prev = {
+                        "quality": client.quality,
+                        "resolution": client.resolution,
+                        "color_mode": client.color_mode,
+                        "hardware": client.hardware,
+                        "bitrate_kbps": client.bitrate_kbps,
+                    }
+                client.game_mode = True
+                client.quality = "ultra"
+                client.resolution = "native"
+                client.color_mode = "420" if client.codec == "av1" else "444"
+                client.hardware = True
+                client.bitrate_kbps = max(client.bitrate_kbps, quality_bitrate_kbps("ultra"))
+            else:
+                client.game_mode = False
+                previous = client.game_prev or {}
+                for key in ("quality", "resolution", "color_mode", "hardware", "bitrate_kbps"):
+                    if key in previous:
+                        setattr(client, key, previous[key])
+                client.game_prev = None
+                self._gamepad.release_all()
+            self._apply_capture_settings()
+            with self._h264_lock:
+                for encoder in self._encoders.values():
+                    encoder.force_keyframe()
+            self._publish_clients()
+            try:
+                await self._send_json(client, {
+                    "type": "game_mode_changed",
+                    "enabled": client.game_mode,
+                    "quality": client.quality,
+                    "resolution": client.resolution,
+                    "color_mode": client.color_mode,
+                    "hardware": client.hardware,
+                    "bitrate_kbps": client.bitrate_kbps,
+                    "low_latency": client.game_mode,
+                    "gamepad_available": self._gamepad.available,
+                    "gamepad_backend": self._gamepad.backend,
+                })
+            except Exception:
+                pass
+            return
         if kind == "keyframe":
             client.needs_keyframe = True
             if client.frame_queue is not None:
@@ -1722,6 +1844,18 @@ class HostServer:
             except Exception:
                 pass
             return
+        if kind == "gamepad":
+            if not self._is_controller(client):
+                await self._safe_toast(client, "当前为仅观看模式，无法使用手柄")
+                return
+            if not self._has_permission("input"):
+                await self._safe_toast(client, "输入控制已关闭")
+                return
+            if not client.game_mode:
+                await self._safe_toast(client, "请先开启游戏模式再使用手柄")
+                return
+            self._gamepad.update(message.get("buttons"), message.get("axes"))
+            return
         if kind not in ("mouse", "wheel", "key", "combo", "text", "clipboard"):
             return
         if not self._is_controller(client):
@@ -1748,7 +1882,16 @@ class HostServer:
             elif kind == "mouse":
                 action = str(message.get("action") or "").lower()
                 if action == "move":
-                    self._injector.move(clamp01(message.get("x")), clamp01(message.get("y")))
+                    if message.get("relative"):
+                        try:
+                            dx = float(message.get("dx") or 0)
+                            dy = float(message.get("dy") or 0)
+                        except (TypeError, ValueError):
+                            dx = 0.0
+                            dy = 0.0
+                        self._injector.move_relative(dx, dy)
+                    else:
+                        self._injector.move(clamp01(message.get("x")), clamp01(message.get("y")))
                 elif action in ("down", "up", "click", "tap"):
                     button = str(message.get("button") or "left").lower()
                     x = message.get("x")
@@ -1798,6 +1941,7 @@ class HostServer:
                 "monitor": client.monitor,
                 "quality": client.quality,
                 "resolution": client.resolution,
+                "game_mode": client.game_mode,
                 "audio": client.audio,
                 "mic": client.mic,
                 "connected_at": client.connected_at,

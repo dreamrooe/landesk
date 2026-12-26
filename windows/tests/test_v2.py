@@ -114,6 +114,10 @@ class FakeInjector:
         self._add("move", nx, ny)
         return True
 
+    def move_relative(self, dx, dy):
+        self._add("move_relative", dx, dy)
+        return True
+
     def button(self, action, button="left", nx=None, ny=None):
         self._add("button", action, button, nx, ny)
         return True
@@ -241,6 +245,21 @@ class VideoCodecTests(unittest.TestCase):
         self.assertTrue(key3)
 
 
+class FakeGamepad:
+    available = True
+    backend = "fake"
+
+    def __init__(self):
+        self.updates = []
+        self.released = 0
+
+    def update(self, buttons, axes):
+        self.updates.append((buttons, axes))
+
+    def release_all(self):
+        self.released += 1
+
+
 class HostV2Tests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.tmpdir = tempfile.TemporaryDirectory()
@@ -330,6 +349,37 @@ class HostV2Tests(unittest.IsolatedAsyncioTestCase):
                 if msg.get("type") == kind:
                     return msg
         raise AssertionError(f"did not receive {kind}")
+
+    async def test_game_mode_cursor_state_and_gamepad(self):
+        self.start_server()
+        fake_gamepad = FakeGamepad()
+        self.server._gamepad = fake_gamepad
+        ws, response = await self.connect_raw(mode="control")
+        self.assertEqual(response["type"], "hello_ok")
+        self.assertIn("cursor_visible", response)
+        self.assertIn("cursor_relative", response)
+        self.assertTrue(response["gamepad_available"])
+        await ws.send(json.dumps({"type": "set_game_mode", "enabled": True}))
+        changed = await self.recv_type(ws, "game_mode_changed")
+        self.assertTrue(changed["enabled"])
+        self.assertEqual(changed["quality"], "ultra")
+        self.assertEqual(changed["resolution"], "native")
+        self.assertEqual(changed["color_mode"], "444")
+        self.assertTrue(changed["low_latency"])
+        await ws.send(json.dumps({"type": "mouse", "action": "move", "relative": True, "dx": 12, "dy": -7}))
+        await ws.send(json.dumps({"type": "gamepad", "buttons": {"a": True}, "axes": {"lx": 0.5, "ly": -0.25}}))
+        await asyncio.sleep(0.15)
+        self.assertIn(("move_relative", 12.0, -7.0), self.injector.snapshot())
+        self.assertTrue(fake_gamepad.updates)
+        self.assertEqual(fake_gamepad.updates[-1][0].get("a"), True)
+        cursor = await self.recv_type(ws, "cursor_state", timeout=2.0)
+        self.assertIn("visible", cursor)
+        self.assertIn("relative", cursor)
+        await ws.send(json.dumps({"type": "set_game_mode", "enabled": False}))
+        changed = await self.recv_type(ws, "game_mode_changed")
+        self.assertFalse(changed["enabled"])
+        self.assertEqual(changed["quality"], "high")
+        self.assertGreaterEqual(fake_gamepad.released, 1)
 
     async def test_password_and_totp_auth(self):
         secret = generate_totp_secret()

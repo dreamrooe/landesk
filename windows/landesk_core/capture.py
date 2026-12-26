@@ -11,7 +11,7 @@ from typing import Callable, Optional
 
 from PIL import Image, ImageDraw, ImageGrab
 
-from .winapi import get_cursor_pos, get_monitor_rect, get_virtual_screen_rect
+from .winapi import get_cursor_pos, get_cursor_visible, get_monitor_rect, get_virtual_screen_rect
 
 try:
     import numpy as np
@@ -201,7 +201,7 @@ class ScreenCapturer:
             _debug_log(f"dxcam size mismatch: frame={width}x{height} virtual={vw}x{vh} origin={vx},{vy}")
             self._dxcam_failed = True
             return None
-        if self.draw_cursor:
+        if self.draw_cursor and get_cursor_visible():
             cx, cy = get_cursor_pos()
             self._draw_cursor_numpy(frame, cx - vx, cy - vy)
         frame, width, height = self._scale_frame(frame, width, height)
@@ -230,7 +230,7 @@ class ScreenCapturer:
         try:
             bgra = np.frombuffer(shot.bgra, dtype=np.uint8).reshape(shot.height, shot.width, 4)
             frame = np.ascontiguousarray(bgra[:, :, :3][:, :, ::-1])
-            if self.draw_cursor:
+            if self.draw_cursor and get_cursor_visible():
                 cx, cy = get_cursor_pos()
                 self._draw_cursor_numpy(frame, cx - vx, cy - vy)
             frame, width, height = self._scale_frame(frame, frame.shape[1], frame.shape[0])
@@ -257,7 +257,7 @@ class ScreenCapturer:
             scale = self.target_width / float(width)
             new_size = (max(1, round(width * scale)), max(1, round(height * scale)))
             image = image.resize(new_size, Image.Resampling.BILINEAR)
-        if self.draw_cursor:
+        if self.draw_cursor and get_cursor_visible():
             cx, cy = get_cursor_pos()
             px = (cx - vx) * scale
             py = (cy - vy) * scale

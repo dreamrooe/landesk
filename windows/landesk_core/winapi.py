@@ -23,10 +23,26 @@ class POINT(ctypes.Structure):
     _fields_ = [("x", wintypes.LONG), ("y", wintypes.LONG)]
 
 
+class CURSORINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("flags", wintypes.DWORD),
+        ("hCursor", wintypes.HANDLE),
+        ("ptScreenPos", POINT),
+    ]
+
+
+CURSOR_SHOWING = 0x0001
+
+
 user32.GetSystemMetrics.argtypes = [ctypes.c_int]
 user32.GetSystemMetrics.restype = ctypes.c_int
 user32.GetCursorPos.argtypes = [ctypes.POINTER(POINT)]
 user32.GetCursorPos.restype = wintypes.BOOL
+user32.GetCursorInfo.argtypes = [ctypes.POINTER(CURSORINFO)]
+user32.GetCursorInfo.restype = wintypes.BOOL
+user32.GetClipCursor.argtypes = [ctypes.POINTER(wintypes.RECT)]
+user32.GetClipCursor.restype = wintypes.BOOL
 user32.OpenClipboard.argtypes = [wintypes.HWND]
 user32.OpenClipboard.restype = wintypes.BOOL
 user32.CloseClipboard.argtypes = []
@@ -88,6 +104,32 @@ def get_cursor_pos() -> tuple[int, int]:
     if user32.GetCursorPos(ctypes.byref(pt)):
         return pt.x, pt.y
     return 0, 0
+
+
+def get_cursor_state() -> tuple[bool, int, int, bool]:
+    """Return (visible, x, y, clipped) for the current desktop cursor."""
+    info = CURSORINFO()
+    info.cbSize = ctypes.sizeof(CURSORINFO)
+    visible = True
+    x, y = get_cursor_pos()
+    try:
+        if user32.GetCursorInfo(ctypes.byref(info)):
+            visible = bool(info.flags & CURSOR_SHOWING)
+            x, y = int(info.ptScreenPos.x), int(info.ptScreenPos.y)
+    except Exception:
+        pass
+    clipped = False
+    try:
+        rect = wintypes.RECT()
+        if user32.GetClipCursor(ctypes.byref(rect)):
+            clipped = (rect.right - rect.left) <= 4 and (rect.bottom - rect.top) <= 4
+    except Exception:
+        pass
+    return visible, x, y, clipped
+
+
+def get_cursor_visible() -> bool:
+    return get_cursor_state()[0]
 
 
 def get_local_ips() -> list[str]:

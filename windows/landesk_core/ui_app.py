@@ -16,7 +16,7 @@ import webbrowser
 from tkinter import messagebox, simpledialog, ttk
 from typing import Optional
 
-from PIL import Image, ImageTk
+from PIL import Image, ImageDraw, ImageTk
 
 from . import edition as E
 from . import ui_theme as T
@@ -154,6 +154,7 @@ class LanDeskApp:
         self._connect_buttons: list[tk.Button] = []
         self._pages: dict[str, T.ScrollableFrame] = {}
         self._nav_buttons: dict[str, tk.Button] = {}
+        self._nav_rows: dict[str, tuple] = {}
         self._current_page: Optional[str] = None
         self.ipv6_label = None
         self.copy_v6_btn = None
@@ -161,19 +162,14 @@ class LanDeskApp:
         self.port_var = tk.StringVar(value=str(self.cfg.get("last_port", DEFAULT_PORT)))
         self.mode_var = tk.StringVar(value=normalize_mode(self.cfg.get("last_mode", "control")))
 
-        header = tk.Frame(self.root, bg=T.CARD, highlightbackground=T.BORDER, highlightthickness=1)
+        header = tk.Canvas(self.root, height=112, bg=T.ACCENT, highlightthickness=0)
         header.pack(fill="x")
-        header_inner = tk.Frame(header, bg=T.CARD)
-        header_inner.pack(fill="x", padx=18, pady=10)
-        brand = tk.Frame(header_inner, bg=T.CARD)
-        brand.pack(side="left")
-        title_row = tk.Frame(brand, bg=T.CARD)
-        title_row.pack(anchor="w")
-        tk.Label(title_row, text=E.APP_NAME, font=T.font(20, "bold"), fg=T.ACCENT, bg=T.CARD).pack(side="left")
-        tk.Label(title_row, text=f" {E.APP_SUBTITLE}", font=T.font(14, "bold"), fg=T.TEXT, bg=T.CARD).pack(side="left", pady=(4, 0))
-        tk.Label(brand, text=E.APP_TAGLINE, font=T.font(9), fg=T.MUTED, bg=T.CARD).pack(anchor="w", pady=(2, 0))
-        self.header_pill = T.make_pill(header_inner, "被控未开启", fg=T.MUTED, bg="#F1F5F9")
-        self.header_pill.pack(side="right", pady=6)
+        self.header_canvas = header
+        self._header_bg = None
+        self._header_logo = None
+        header.bind("<Configure>", self._draw_header)
+        self.header_pill = tk.Label(header, text="被控未开启", font=T.font(9, "bold"), fg=T.ACCENT_DARK, bg="#FFFFFF", padx=14, pady=6)
+        self.header_pill.place(relx=1.0, rely=0.5, x=-22, y=-10, anchor="e")
 
         footer = tk.Label(
             self.root,
@@ -190,7 +186,7 @@ class LanDeskApp:
         body.grid_columnconfigure(1, weight=1)
         body.grid_rowconfigure(0, weight=1)
 
-        sidebar = tk.Frame(body, bg=T.CARD, highlightbackground=T.BORDER, highlightthickness=1, width=220)
+        sidebar = tk.Frame(body, bg=T.CARD, highlightbackground=T.BORDER, highlightthickness=1, width=236)
         sidebar.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
         sidebar.grid_propagate(False)
         content = tk.Frame(body, bg=T.BG)
@@ -198,11 +194,15 @@ class LanDeskApp:
         content.grid_columnconfigure(0, weight=1)
         content.grid_rowconfigure(1, weight=1)
         page_head = tk.Frame(content, bg=T.BG)
-        page_head.grid(row=0, column=0, sticky="ew", pady=(0, 8))
-        self.page_title_label = T.make_label(page_head, "", size=16, weight="bold")
-        self.page_title_label.pack(anchor="w")
+        page_head.grid(row=0, column=0, sticky="ew", pady=(0, 10))
+        head_row = tk.Frame(page_head, bg=T.BG)
+        head_row.pack(fill="x")
+        self.page_accent_bar = tk.Frame(head_row, bg=T.ACCENT, width=5, height=32)
+        self.page_accent_bar.pack(side="left", padx=(0, 10))
+        self.page_title_label = T.make_label(head_row, "", size=18, weight="bold")
+        self.page_title_label.pack(side="left")
         self.page_subtitle_label = T.make_label(page_head, "", size=9, fg=T.MUTED, wraplength=760, justify="left")
-        self.page_subtitle_label.pack(anchor="w", pady=(2, 0))
+        self.page_subtitle_label.pack(anchor="w", pady=(4, 0))
         page_host = tk.Frame(content, bg=T.BG)
         page_host.grid(row=1, column=0, sticky="nsew")
         page_host.grid_columnconfigure(0, weight=1)
@@ -232,44 +232,106 @@ class LanDeskApp:
                 self._build_settings_page(scroll.body)
         self._show_page("public" if E.SUPPORTS_PUBLIC_IPV6 else "lan")
 
+    def _draw_header(self, event=None) -> None:
+        canvas = getattr(self, "header_canvas", None)
+        if canvas is None:
+            return
+        try:
+            w = max(1, event.width if event is not None else canvas.winfo_width())
+            h = 112
+            gradient = Image.new("RGB", (256, 1))
+            pixels = gradient.load()
+            start = (10, 132, 255)
+            mid = (50, 173, 230)
+            end = (90, 200, 250)
+            for x in range(256):
+                t = x / 255.0
+                if t < 0.55:
+                    u = t / 0.55
+                    color = tuple(int(start[i] + (mid[i] - start[i]) * u) for i in range(3))
+                else:
+                    u = (t - 0.55) / 0.45
+                    color = tuple(int(mid[i] + (end[i] - mid[i]) * u) for i in range(3))
+                pixels[x, 0] = color
+            gradient = gradient.resize((w, h), Image.Resampling.BILINEAR)
+            self._header_bg = ImageTk.PhotoImage(gradient)
+            canvas.delete("all")
+            canvas.create_image(0, 0, anchor="nw", image=self._header_bg)
+            canvas.create_oval(w - 260, -80, w + 40, 220, outline="#FFFFFF", width=2)
+            canvas.create_oval(w - 180, -30, w + 20, 170, outline="#FFFFFF", width=1)
+            logo_path = resource_path(os.path.join("assets", "landesk.png"))
+            if os.path.exists(logo_path):
+                try:
+                    logo = Image.open(logo_path).convert("RGBA").resize((64, 64), Image.Resampling.LANCZOS)
+                    self._header_logo = ImageTk.PhotoImage(logo)
+                    canvas.create_image(24, 56, anchor="w", image=self._header_logo)
+                except Exception:
+                    pass
+            canvas.create_text(104, 34, text=f"{E.APP_NAME}  {E.APP_SUBTITLE}", fill="#FFFFFF", font=T.font(22, "bold"), anchor="w")
+            canvas.create_text(104, 68, text=E.APP_TAGLINE, fill="#EAF4FF", font=T.font(10), anchor="w")
+            canvas.create_text(w - 22, 82, text=f"v{VERSION} · {E.EDITION_LABEL}", fill="#EAF4FF", font=T.font(9), anchor="e")
+        except Exception:
+            pass
+
     def _build_nav_sidebar(self, parent: tk.Frame) -> None:
         top = tk.Frame(parent, bg=T.CARD)
-        top.pack(fill="x", padx=14, pady=(14, 8))
-        T.make_label(top, E.APP_NAME, size=15, weight="bold", fg=T.ACCENT).pack(anchor="w")
-        T.make_label(top, E.APP_SUBTITLE, size=9, fg=T.MUTED).pack(anchor="w", pady=(2, 0))
-        T.make_pill(top, E.EDITION_LABEL, fg=T.ACCENT_DARK, bg="#DBEAFE").pack(anchor="w", pady=(8, 0))
-        T.make_label(parent, "远控", size=9, fg=T.MUTED).pack(anchor="w", padx=16, pady=(8, 4))
-        nav_items: list[tuple[str, str]] = []
+        top.pack(fill="x", padx=16, pady=(16, 8))
+        brand_row = tk.Frame(top, bg=T.CARD)
+        brand_row.pack(fill="x")
+        logo_path = resource_path(os.path.join("assets", "landesk.png"))
+        if os.path.exists(logo_path):
+            try:
+                logo = Image.open(logo_path).convert("RGBA").resize((44, 44), Image.Resampling.LANCZOS)
+                self._sidebar_logo = ImageTk.PhotoImage(logo)
+                tk.Label(brand_row, image=self._sidebar_logo, bg=T.CARD).pack(side="left", padx=(0, 10))
+            except Exception:
+                pass
+        text_col = tk.Frame(brand_row, bg=T.CARD)
+        text_col.pack(side="left", fill="x", expand=True)
+        T.make_label(text_col, E.APP_NAME, size=16, weight="bold", fg=T.TEXT).pack(anchor="w")
+        T.make_label(text_col, E.APP_SUBTITLE, size=9, fg=T.MUTED).pack(anchor="w", pady=(1, 0))
+        T.make_pill(top, E.EDITION_LABEL, fg=T.ACCENT_DARK, bg="#EAF3FF").pack(anchor="w", pady=(10, 0))
+        T.make_label(parent, "远控中心", size=9, weight="bold", fg=T.MUTED).pack(anchor="w", padx=18, pady=(10, 6))
+        nav_items: list[tuple[str, str, str]] = []
         if E.SUPPORTS_PUBLIC_IPV6:
-            nav_items.append(("public", "公网远控"))
-        nav_items.extend([("lan", "局域网远控"), ("history", "远控历史"), ("settings", "功能设置")])
-        for key, label in nav_items:
+            nav_items.append(("public", "公网远控", "◉"))
+        nav_items.extend([("lan", "局域网远控", "⌂"), ("history", "远控历史", "◷"), ("settings", "功能设置", "⚙")])
+        for key, label, icon in nav_items:
+            row = tk.Frame(parent, bg=T.CARD)
+            row.pack(fill="x", padx=10, pady=2)
+            strip = tk.Frame(row, bg=T.CARD, width=4)
+            strip.pack(side="left", fill="y")
             btn = tk.Button(
-                parent,
-                text=label,
+                row,
+                text=f"{icon}  {label}",
                 anchor="w",
-                padx=16,
-                pady=10,
+                padx=14,
+                pady=11,
                 bd=0,
                 relief="flat",
                 bg=T.CARD,
                 fg=T.TEXT,
-                activebackground="#EFF6FF",
+                activebackground="#EAF3FF",
                 activeforeground=T.ACCENT,
                 font=T.font(10),
                 cursor="hand2",
                 command=lambda k=key: self._show_page(k),
             )
-            btn.pack(fill="x", padx=8, pady=1)
+            btn.pack(side="left", fill="x", expand=True)
             self._nav_buttons[key] = btn
+            self._nav_rows[key] = (row, strip, btn)
 
-        bottom = tk.Frame(parent, bg=T.CARD_ALT, highlightbackground=T.BORDER, highlightthickness=1)
-        bottom.pack(side="bottom", fill="x", padx=10, pady=10)
-        T.make_label(bottom, "本机被控", size=9, fg=T.MUTED, bg=T.CARD_ALT).pack(anchor="w", padx=10, pady=(8, 0))
-        self.host_status_label = T.make_label(bottom, "未开启", size=10, weight="bold", fg=T.MUTED, bg=T.CARD_ALT, wraplength=180, justify="left")
-        self.host_status_label.pack(anchor="w", padx=10, pady=(2, 6))
+        bottom = tk.Frame(parent, bg="#F7F7FA", highlightbackground=T.BORDER, highlightthickness=1)
+        bottom.pack(side="bottom", fill="x", padx=12, pady=12)
+        head = tk.Frame(bottom, bg="#F7F7FA")
+        head.pack(fill="x", padx=12, pady=(10, 0))
+        self.host_status_dot = tk.Label(head, text="●", font=T.font(9), fg=T.MUTED, bg="#F7F7FA")
+        self.host_status_dot.pack(side="left")
+        T.make_label(head, "本机被控", size=9, weight="bold", fg=T.MUTED, bg="#F7F7FA").pack(side="left", padx=(4, 0))
+        self.host_status_label = T.make_label(bottom, "未开启", size=10, weight="bold", fg=T.MUTED, bg="#F7F7FA", wraplength=180, justify="left")
+        self.host_status_label.pack(anchor="w", padx=12, pady=(4, 8))
         self.host_toggle_btn = T.make_button(bottom, "开启远控", self._on_host_toggle, kind="success", small=True)
-        self.host_toggle_btn.pack(fill="x", padx=10, pady=(0, 10))
+        self.host_toggle_btn.pack(fill="x", padx=12, pady=(0, 12))
 
     def _show_page(self, key: str) -> None:
         page = self._pages.get(key)
@@ -280,11 +342,24 @@ class LanDeskApp:
         title, subtitle = self._page_meta.get(key, ("", ""))
         self.page_title_label.configure(text=title)
         self.page_subtitle_label.configure(text=subtitle)
+        page_colors = {"public": T.CYAN, "lan": T.GREEN, "history": T.PURPLE, "settings": T.ACCENT}
+        page_icons = {"public": "◉", "lan": "⌂", "history": "◷", "settings": "⚙"}
+        self.page_accent_bar.configure(bg=page_colors.get(key, T.ACCENT))
+        self.page_title_label.configure(text=f"{page_icons.get(key, '')}  {title}".strip())
         for nav_key, btn in self._nav_buttons.items():
+            row, strip, button = self._nav_rows.get(nav_key, (None, None, btn))
             if nav_key == key:
-                btn.configure(bg="#EFF6FF", fg=T.ACCENT, font=T.font(10, "bold"))
+                if row is not None:
+                    row.configure(bg="#EAF3FF")
+                if strip is not None:
+                    strip.configure(bg=T.ACCENT)
+                button.configure(bg="#EAF3FF", fg=T.ACCENT, font=T.font(10, "bold"))
             else:
-                btn.configure(bg=T.CARD, fg=T.TEXT, font=T.font(10))
+                if row is not None:
+                    row.configure(bg=T.CARD)
+                if strip is not None:
+                    strip.configure(bg=T.CARD)
+                button.configure(bg=T.CARD, fg=T.TEXT, font=T.font(10))
         if key == "history":
             self._refresh_devices_list()
             self._refresh_recent_menu()
@@ -292,8 +367,8 @@ class LanDeskApp:
     def _build_connect_form(self, parent: tk.Frame, kind: str) -> None:
         card = T.make_card(parent)
         card.pack(fill="x", pady=(0, 12))
-        body = tk.Frame(card, bg=T.CARD)
-        body.pack(fill="x", padx=18, pady=16)
+        body = tk.Frame(card.body, bg=T.CARD)
+        body.pack(fill="x", padx=6, pady=4)
         title_row = tk.Frame(body, bg=T.CARD)
         title_row.pack(fill="x")
         T.make_label(title_row, "通过 IPv6 连接" if kind == "public" else "连接局域网电脑", size=13, weight="bold").pack(side="left")
@@ -384,8 +459,8 @@ class LanDeskApp:
     def _build_public_page(self, parent: tk.Frame) -> None:
         card = T.make_card(parent)
         card.pack(fill="x", pady=(0, 12))
-        body = tk.Frame(card, bg=T.CARD)
-        body.pack(fill="x", padx=18, pady=16)
+        body = tk.Frame(card.body, bg=T.CARD)
+        body.pack(fill="x", padx=6, pady=4)
         title_row = tk.Frame(body, bg=T.CARD)
         title_row.pack(fill="x")
         T.make_label(title_row, "本机公网 IPv6 地址", size=13, weight="bold").pack(side="left")
@@ -409,8 +484,8 @@ class LanDeskApp:
     def _build_lan_page(self, parent: tk.Frame) -> None:
         card = T.make_card(parent)
         card.pack(fill="x", pady=(0, 12))
-        body = tk.Frame(card, bg=T.CARD)
-        body.pack(fill="x", padx=18, pady=16)
+        body = tk.Frame(card.body, bg=T.CARD)
+        body.pack(fill="x", padx=6, pady=4)
         title_row = tk.Frame(body, bg=T.CARD)
         title_row.pack(fill="x")
         T.make_label(title_row, "发现的电脑", size=13, weight="bold").pack(side="left")
@@ -442,8 +517,8 @@ class LanDeskApp:
 
         card2 = T.make_card(parent)
         card2.pack(fill="x", pady=(0, 12))
-        body2 = tk.Frame(card2, bg=T.CARD)
-        body2.pack(fill="x", padx=18, pady=16)
+        body2 = tk.Frame(card2.body, bg=T.CARD)
+        body2.pack(fill="x", padx=6, pady=4)
         title_row2 = tk.Frame(body2, bg=T.CARD)
         title_row2.pack(fill="x")
         T.make_label(title_row2, "本机局域网地址", size=13, weight="bold").pack(side="left")
@@ -465,8 +540,8 @@ class LanDeskApp:
     def _build_history_page(self, parent: tk.Frame) -> None:
         card = T.make_card(parent)
         card.pack(fill="x", pady=(0, 12))
-        body = tk.Frame(card, bg=T.CARD)
-        body.pack(fill="x", padx=18, pady=16)
+        body = tk.Frame(card.body, bg=T.CARD)
+        body.pack(fill="x", padx=6, pady=4)
         title_row = tk.Frame(body, bg=T.CARD)
         title_row.pack(fill="x")
         T.make_label(title_row, "连接过的设备", size=13, weight="bold").pack(side="left")
@@ -499,8 +574,8 @@ class LanDeskApp:
 
         card2 = T.make_card(parent)
         card2.pack(fill="x", pady=(0, 12))
-        body2 = tk.Frame(card2, bg=T.CARD)
-        body2.pack(fill="x", padx=18, pady=16)
+        body2 = tk.Frame(card2.body, bg=T.CARD)
+        body2.pack(fill="x", padx=6, pady=4)
         T.make_label(body2, "最近 / 收藏", size=13, weight="bold").pack(anchor="w")
         T.make_label(body2, "快速选择最近连接过的地址，或收藏当前填写的地址。", size=9, fg=T.MUTED, wraplength=680, justify="left").pack(anchor="w", pady=(4, 8))
         self.recent_var = tk.StringVar(value="（暂无）")
@@ -520,8 +595,8 @@ class LanDeskApp:
         self._build_clients_card(parent)
         card = T.make_card(parent)
         card.pack(fill="x", pady=(0, 12))
-        body = tk.Frame(card, bg=T.CARD)
-        body.pack(fill="x", padx=18, pady=16)
+        body = tk.Frame(card.body, bg=T.CARD)
+        body.pack(fill="x", padx=6, pady=4)
         T.make_label(body, "设置与关于", size=13, weight="bold").pack(anchor="w")
         T.make_label(body, "打开被控端设置、连接设置，或检查更新。", size=9, fg=T.MUTED, wraplength=680, justify="left").pack(anchor="w", pady=(4, 8))
         btns = tk.Frame(body, bg=T.CARD)
@@ -533,8 +608,8 @@ class LanDeskApp:
     def _build_host_card(self, parent: tk.Frame) -> None:
         card = T.make_card(parent)
         card.pack(fill="x", pady=(0, 12))
-        body = tk.Frame(card, bg=T.CARD)
-        body.pack(fill="x", padx=18, pady=16)
+        body = tk.Frame(card.body, bg=T.CARD)
+        body.pack(fill="x", padx=6, pady=4)
 
         title_row = tk.Frame(body, bg=T.CARD)
         title_row.pack(fill="x")
@@ -604,8 +679,8 @@ class LanDeskApp:
     def _build_clients_card(self, parent: tk.Frame) -> None:
         card = T.make_card(parent)
         card.pack(fill="x", pady=(0, 12))
-        body = tk.Frame(card, bg=T.CARD)
-        body.pack(fill="x", padx=18, pady=16)
+        body = tk.Frame(card.body, bg=T.CARD)
+        body.pack(fill="x", padx=6, pady=4)
         title_row = tk.Frame(body, bg=T.CARD)
         title_row.pack(fill="x")
         T.make_label(title_row, "已连接设备", size=13, weight="bold").pack(side="left")
@@ -853,6 +928,12 @@ class LanDeskApp:
     def _refresh_host_status(self) -> None:
         def set_status(text: str, fg: str) -> None:
             self.host_status_label.configure(text=text, fg=fg)
+            dot = getattr(self, "host_status_dot", None)
+            if dot is not None:
+                try:
+                    dot.configure(fg=fg)
+                except tk.TclError:
+                    pass
             detail = getattr(self, "host_detail_status_label", None)
             if detail is not None:
                 try:
@@ -1172,6 +1253,9 @@ class LanDeskApp:
             on_file_list=lambda payload: self._client_events.put(("file_list", payload)),
             on_latency=lambda ms: self._client_events.put(("latency", ms)),
             on_approval_pending=lambda message: self._client_events.put(("approval_pending", message)),
+            on_cursor_state=lambda visible, relative: self._client_events.put(("cursor_state", visible, relative)),
+            on_game_mode_changed=lambda payload: self._client_events.put(("game_mode_changed", payload)),
+            on_host_stats=lambda payload: self._client_events.put(("host_stats", payload)),
         )
         self.client = client
         threading.Thread(

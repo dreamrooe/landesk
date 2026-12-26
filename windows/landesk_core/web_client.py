@@ -20,20 +20,25 @@ HTML = r"""<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>__WEB_TITLE__</title>
 <style>
-:root{--bg:#f4f7fb;--card:#ffffff;--field:#f8fafc;--text:#0f172a;--muted:#64748b;--accent:#2563eb;--green:#16a34a;--red:#dc2626;--border:#e2e8f0}
+:root{--bg:#F2F2F7;--card:#FFFFFF;--field:#F2F2F7;--text:#1C1C1E;--muted:#8E8E93;--accent:#0A84FF;--green:#34C759;--red:#FF3B30;--border:#E5E5EA}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Microsoft YaHei UI","Segoe UI",system-ui,sans-serif}
-header{display:flex;align-items:center;gap:12px;padding:10px 14px;background:#fff;border-bottom:1px solid var(--border);flex-wrap:wrap}
-header h1{font-size:16px;margin:0;color:var(--accent)}header .spacer{flex:1}
-button,select,input{background:var(--field);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:6px 9px;font:inherit}
+header{display:flex;align-items:center;gap:12px;padding:12px 16px;background:linear-gradient(90deg,#0A84FF,#32ADE6);border-bottom:none;flex-wrap:wrap;box-shadow:0 2px 12px rgba(10,132,255,.25)}
+header h1{font-size:18px;margin:0;color:#fff;letter-spacing:.5px}header .spacer{flex:1}
+header #hostInfo{color:#EAF4FF!important}
+header select,header button{background:#FFFFFF;color:#1C1C1E;border-color:rgba(255,255,255,.5)}
+button,select,input{background:var(--field);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:7px 11px;font:inherit}
 button{cursor:pointer}button.primary{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:600}
 button.danger{background:var(--red);border-color:var(--red);color:#fff}button:disabled{opacity:.45;cursor:not-allowed}
-main{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:10px;padding:10px;height:calc(100vh - 58px)}
-#stage{position:relative;background:#000;border:1px solid var(--border);border-radius:8px;overflow:hidden;display:flex;align-items:center;justify-content:center;min-height:240px}
+main{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:12px;padding:12px;height:calc(100vh - 62px)}
+#stage{position:relative;background:#000;border:1px solid var(--border);border-radius:18px;overflow:hidden;display:flex;align-items:center;justify-content:center;min-height:240px;box-shadow:0 4px 18px rgba(0,0,0,.08)}
 #screen{max-width:100%;max-height:100%;outline:none;cursor:none;background:#000}
 #banner{position:absolute;left:0;right:0;top:0;padding:6px 10px;background:#dbeafe;color:#1d4ed8;font-size:12px;display:none}
 #status{position:absolute;left:8px;bottom:8px;background:#000a;padding:3px 8px;border-radius:4px;font-size:12px;color:#cbd5e1}
+#netPanel{position:absolute;right:10px;bottom:10px;background:#0f172aee;border:1px solid var(--accent);border-radius:8px;padding:8px 10px;color:#e2e8f0;font-size:12px;display:none;max-width:min(440px,calc(100% - 20px));z-index:5;text-align:left}
+#netPanel button{margin-top:6px;padding:4px 8px;font-size:12px}
+#netWarn{color:#f59e0b;font-weight:600;margin-top:4px;display:none}
 aside{display:flex;flex-direction:column;gap:8px;min-height:0}
-.panel{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:6px;min-height:0}
+.panel{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:12px;display:flex;flex-direction:column;gap:6px;min-height:0;box-shadow:0 2px 10px rgba(0,0,0,.04)}
 .panel h2{font-size:13px;margin:0;color:var(--muted);font-weight:600}
 .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.row>*{min-width:0}
 .row input[type=text],.row input[type=password]{flex:1}
@@ -42,7 +47,7 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
 .file{display:flex;justify-content:space-between;gap:8px;padding:4px 6px;border-bottom:1px solid #e2e8f0;cursor:pointer;font-size:12px}.file:hover{background:#eff6ff}
 .file.dir{color:var(--accent)}.file small{color:var(--muted)}
 #connectPanel{position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:20}
-#connectBox{width:min(420px,92vw);background:var(--card);border:1px solid var(--border);border-radius:12px;padding:18px;display:flex;flex-direction:column;gap:10px}
+#connectBox{width:min(420px,92vw);background:var(--card);border:1px solid var(--border);border-radius:20px;padding:20px;display:flex;flex-direction:column;gap:10px;box-shadow:0 16px 48px rgba(0,0,0,.2)}
 #connectBox h2{margin:0;color:var(--accent)}#connectBox label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
 #connectBox input[type=checkbox]{accent-color:var(--green)}
 #connectBox input,#connectBox select{padding:8px}
@@ -57,6 +62,8 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
   <select id="quality" title="画质：越高越清晰，越吃网络；自定义可输入精细度和码率"><option value="low">流畅（省流量）</option><option value="medium">均衡</option><option value="high" selected>清晰（推荐）</option><option value="ultra">超清（流量最大）</option><option value="custom">自定义</option></select>
   <select id="resolution" title="分辨率：越高越清晰，越吃性能"><option value="native">原始分辨率</option><option value="1080p">全高清 1920×1080</option><option value="720p">高清 1280×720</option><option value="540p">标清 960×540</option></select>
   <select id="monitor" title="显示器"><option value="0">显示器 1</option></select>
+  <span id="cursorState" style="color:var(--muted);font-size:12px">鼠标：显示</span>
+  <button id="gameModeBtn" title="游戏模式：低延迟 + 全画质 + 手柄输入">游戏模式：关</button>
   <button id="fullscreenBtn">全屏</button>
   <button id="disconnectBtn" class="danger" disabled>断开</button>
 </header>
@@ -65,6 +72,7 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
     <div id="banner"></div>
     <canvas id="screen" tabindex="0" width="1280" height="720"></canvas>
     <div id="status">请先连接</div>
+    <div id="netPanel"><div id="netText"></div><div id="netWarn"></div><button id="lowerQualityBtn" type="button">降低画质</button></div>
   </section>
   <aside>
     <div class="panel">
@@ -129,6 +137,10 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
   let transferId = 1, downloads = new Map(), uploads = new Map(), pendingUpload = null;
   let termReq = 1, lastFrameAt = 0, frameCount = 0, statsTimer = null;
   let currentHost = "", currentTls = false, composing = false;
+  let cursorVisible = true, cursorRelative = false, gameMode = false, gamepadAvailable = false;
+  let gamepadLoop = null, lastGamepadState = "";
+  let latencyMs = 0, netFps = 0, netKbps = 0, netDropped = 0, netTargetFps = 60, netQuality = "high";
+  let netUnstableCount = 0, netPanelTimer = null, pingTimer = null;
   const PUBLIC_IPV6 = __PUBLIC_IPV6__;
   const qualityNames = { low: "流畅", medium: "均衡", high: "清晰", ultra: "超清", custom: "自定义" };
   const resolutionNames = { native: "原始分辨率", "4k": "超高清", "1440p": "2K", "1080p": "全高清", "720p": "高清", "540p": "标清" };
@@ -179,9 +191,54 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
   const banner = (text) => { const b = $("banner"); b.textContent = text; b.style.display = text ? "block" : "none"; };
   const log = (el, text) => { el.textContent += text + "\n"; el.scrollTop = el.scrollHeight; };
   const send = (obj) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); };
+  const updateCursorLabel = () => {
+    $("cursorState").textContent = cursorRelative ? "鼠标：隐藏（相对）" : "鼠标：显示";
+    $("cursorState").style.color = cursorRelative ? "var(--accent)" : "var(--muted)";
+  };
+  const updateGameModeButton = () => {
+    $("gameModeBtn").textContent = gameMode ? "游戏模式：开" : "游戏模式：关";
+    $("gameModeBtn").classList.toggle("primary", gameMode);
+  };
+  const netPanelText = () => "延迟 " + Math.round(latencyMs) + " ms · " + Math.round(netFps) + " FPS · " + Math.round(netKbps) + " KB/s · " + (netKbps * 8 / 1024).toFixed(1) + " Mbps · 丢帧 " + netDropped + " · 画质 " + (qualityNames[netQuality] || netQuality);
+  const hideNetPanel = () => { $("netPanel").style.display = "none"; };
+  const showNetPanel = (duration) => {
+    $("netText").textContent = netPanelText();
+    $("netPanel").style.display = "block";
+    if (netPanelTimer) { clearTimeout(netPanelTimer); netPanelTimer = null; }
+    if (duration) netPanelTimer = setTimeout(() => { netPanelTimer = null; if (netUnstableCount === 0) hideNetPanel(); }, duration);
+  };
+  const updateNetStatus = () => {
+    if (!ws || ws.readyState !== 1) return;
+    const unstable = latencyMs > 120 || (netTargetFps > 0 && netFps > 0 && netFps < netTargetFps * 0.55) || netDropped >= 3;
+    if (unstable) {
+      netUnstableCount += 1;
+      $("netWarn").textContent = netUnstableCount >= 3 ? "网络持续卡顿，建议降低画质" : "网络不稳定，建议降低画质";
+      $("netWarn").style.display = "block";
+      $("lowerQualityBtn").style.display = netUnstableCount >= 3 ? "inline-block" : "none";
+      showNetPanel(0);
+    } else {
+      netUnstableCount = 0;
+      $("netWarn").style.display = "none";
+      $("lowerQualityBtn").style.display = "none";
+      if ($("netPanel").style.display === "block") showNetPanel(5000);
+    }
+  };
+  const lowerQualityFromPanel = () => {
+    const order = ["ultra", "high", "medium", "low"];
+    let index = order.indexOf($("quality").value);
+    if (index < 0) index = 1;
+    const target = order[Math.min(order.length - 1, index + 1)];
+    $("quality").value = target;
+    netQuality = target;
+    send({ type: "set_video", quality: target });
+    status("已降低画质：" + (qualityNames[target] || target));
+    showNetPanel(5000);
+  };
   const setConnectedUi = (connected) => {
     $("disconnectBtn").disabled = !connected;
     document.querySelectorAll("aside button, aside input, header select").forEach((el) => { el.disabled = !connected; });
+    $("gameModeBtn").disabled = !connected || mode !== "control";
+    if (!connected) { stopGamepadLoop(); hideNetPanel(); if (pingTimer) { clearInterval(pingTimer); pingTimer = null; } if (document.pointerLockElement === canvas && document.exitPointerLock) document.exitPointerLock(); }
     if (connected && mode !== "control") {
       ["textInput","sendTextBtn","winBtn","altTabBtn","taskMgrBtn","clipReadBtn","clipSendBtn","chatSendBtn","chatInput","termSendBtn","termInput","uploadBtn","uploadInput","lockBtn","sleepBtn","logoffBtn","rebootBtn","shutdownBtn"].forEach((id) => { const el = $(id); if (el) el.disabled = true; });
     }
@@ -204,7 +261,7 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
     ws.onopen = () => { $("connectError").textContent = "等待验证…"; };
     ws.onerror = () => { $("connectError").textContent = "连接失败，请检查网络地址、端口和 TLS 加密设置"; };
     ws.onclose = (ev) => {
-      status("连接已断开"); banner(""); setConnectedUi(false); $("connectPanel").style.display = "flex";
+      status("连接已断开"); banner(""); setConnectedUi(false); hideNetPanel(); $("connectPanel").style.display = "flex";
       const reason = String(ev.reason || "");
       const reasonMap = { "host stopped": "被控端已停止", "host closed": "被控端已关闭", "kicked": "已被被控端断开", "replaced": "已被其他控制端替换" };
       $("connectError").textContent = reasonMap[reason] || reason || "连接已断开";
@@ -235,6 +292,12 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
         break;
       case "hello_ok":
         info = msg; mode = msg.mode || "view";
+        cursorVisible = msg.cursor_visible !== false;
+        cursorRelative = !!msg.cursor_relative;
+        gameMode = !!msg.game_mode;
+        gamepadAvailable = !!msg.gamepad_available;
+        updateCursorLabel();
+        updateGameModeButton();
         $("connectPanel").style.display = "none";
         $("hostInfo").textContent = (msg.host_name || "远端") + " · " + (mode === "control" ? "控制模式" : "仅观看模式");
         if (msg.monitors && msg.monitors.length) {
@@ -243,6 +306,8 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
           sel.value = String(msg.monitor || 0);
         }
         if (msg.quality_preset) $("quality").value = msg.quality_preset;
+        netQuality = msg.quality_preset || msg.quality || $("quality").value;
+        netTargetFps = msg.target_fps || msg.fps || 60;
         if (msg.resolution) $("resolution").value = msg.resolution;
         if (msg.custom_crf) $("customCrfInput").value = msg.custom_crf;
         if (msg.bitrate_kbps !== undefined) $("bitrateInput").value = msg.bitrate_kbps;
@@ -256,13 +321,40 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
         if (isIPv6(currentHost)) status(currentTls ? "已连接（公网 IPv6 地址，已加密）" : "已连接（公网 IPv6 地址，未加密）");
         else status(currentTls ? "已连接（已加密）" : "已连接");
         canvas.focus();
+        showNetPanel(5000);
+        if (pingTimer === null) pingTimer = setInterval(() => send({ type: "ping", t: Date.now() / 1000 }), 1000);
         break;
       case "error":
         $("connectError").textContent = msg.message || "连接被拒绝";
         if (ws) ws.close();
         break;
       case "stats":
+        netFps = Number(msg.fps || 0);
+        netKbps = Number(msg.kbps || 0);
+        netDropped = Number(msg.dropped || 0);
+        netTargetFps = Number(msg.target_fps || netTargetFps);
+        if (msg.quality) netQuality = msg.quality;
         status((msg.fps || 0).toFixed(0) + " FPS · " + (msg.kbps || 0).toFixed(0) + " KB/s · " + (msg.clients || 0) + " 个连接");
+        updateNetStatus();
+        break;
+      case "pong":
+        if (typeof msg.t === "number") { latencyMs = Math.max(0, (Date.now() / 1000 - msg.t) * 1000); updateNetStatus(); }
+        break;
+      case "cursor_state":
+        cursorVisible = msg.visible !== false;
+        cursorRelative = !!msg.relative;
+        updateCursorLabel();
+        if (!cursorRelative && document.pointerLockElement === canvas && document.exitPointerLock) document.exitPointerLock();
+        break;
+      case "game_mode_changed":
+        gameMode = !!msg.enabled;
+        gamepadAvailable = !!msg.gamepad_available;
+        if (msg.quality) { $("quality").value = msg.quality; netQuality = msg.quality; }
+        if (msg.resolution) $("resolution").value = msg.resolution;
+        if (msg.bitrate_kbps !== undefined) $("bitrateInput").value = msg.bitrate_kbps;
+        updateGameModeButton();
+        if (gameMode) { lastGamepadState = ""; startGamepadLoop(); status("游戏模式已开启：低延迟 + 全画质 + 手柄输入"); }
+        else { stopGamepadLoop(); status("游戏模式已关闭"); }
         break;
       case "toast": status(msg.text || ""); break;
       case "clipboard": $("textInput").value = msg.text || ""; break;
@@ -398,9 +490,39 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
     return [x, y];
   };
   const canControl = () => ws && ws.readyState === 1 && mode === "control";
-  canvas.addEventListener("mousemove", (ev) => { if (!canControl()) return; const [x, y] = norm(ev); send({ type: "mouse", action: "move", x, y }); });
-  canvas.addEventListener("mousedown", (ev) => { if (!canControl()) return; canvas.focus(); const [x, y] = norm(ev); const button = ev.button === 2 ? "right" : ev.button === 1 ? "middle" : "left"; send({ type: "mouse", action: "down", button, x, y }); ev.preventDefault(); });
-  canvas.addEventListener("mouseup", (ev) => { if (!canControl()) return; const [x, y] = norm(ev); const button = ev.button === 2 ? "right" : ev.button === 1 ? "middle" : "left"; send({ type: "mouse", action: "up", button, x, y }); });
+  const buttonName = (ev) => ev.button === 2 ? "right" : ev.button === 1 ? "middle" : "left";
+  canvas.addEventListener("mousemove", (ev) => {
+    if (!canControl()) return;
+    if (cursorRelative) {
+      const dx = ev.movementX || 0, dy = ev.movementY || 0;
+      if (dx || dy) send({ type: "mouse", action: "move", relative: true, dx, dy });
+      return;
+    }
+    const [x, y] = norm(ev);
+    send({ type: "mouse", action: "move", x, y });
+  });
+  canvas.addEventListener("mousedown", (ev) => {
+    if (!canControl()) return;
+    canvas.focus();
+    const button = buttonName(ev);
+    if (cursorRelative) {
+      if (document.pointerLockElement !== canvas && canvas.requestPointerLock) canvas.requestPointerLock();
+      send({ type: "mouse", action: "down", button, relative: true });
+    } else {
+      const [x, y] = norm(ev);
+      send({ type: "mouse", action: "down", button, x, y });
+    }
+    ev.preventDefault();
+  });
+  canvas.addEventListener("mouseup", (ev) => {
+    if (!canControl()) return;
+    const button = buttonName(ev);
+    if (cursorRelative) send({ type: "mouse", action: "up", button, relative: true });
+    else { const [x, y] = norm(ev); send({ type: "mouse", action: "up", button, x, y }); }
+  });
+  document.addEventListener("pointerlockchange", () => {
+    if (cursorRelative && document.pointerLockElement !== canvas) status("鼠标已释放，点击画面重新捕获相对鼠标");
+  });
   canvas.addEventListener("contextmenu", (ev) => ev.preventDefault());
   canvas.addEventListener("wheel", (ev) => { if (!canControl()) return; send({ type: "wheel", delta: ev.deltaY < 0 ? 120 : -120 }); ev.preventDefault(); }, { passive: false });
   const keyMap = { Enter: "enter", Backspace: "backspace", Tab: "tab", Escape: "esc", Delete: "delete", ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Home: "home", End: "end", PageUp: "pageup", PageDown: "pagedown", " ": "space", Control: "lctrl", Shift: "lshift", Alt: "lalt", Meta: "lwin" };
@@ -445,6 +567,36 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
     }
   };
   $("disconnectBtn").onclick = () => { if (ws) ws.close(); };
+  const gamepadButtonMap = { a: 0, b: 1, x: 2, y: 3, lb: 4, rb: 5, back: 8, start: 9, ls: 10, rs: 11, up: 12, down: 13, left: 14, right: 15, guide: 16 };
+  const pollGamepad = () => {
+    gamepadLoop = null;
+    if (!gameMode || !canControl()) return;
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    let pad = null;
+    for (const item of pads) { if (item && item.connected) { pad = item; break; } }
+    if (pad) {
+      const buttons = {};
+      Object.keys(gamepadButtonMap).forEach((name) => { const b = pad.buttons[gamepadButtonMap[name]]; buttons[name] = !!(b && b.pressed); });
+      const axes = {
+        lx: pad.axes[0] || 0, ly: -(pad.axes[1] || 0), rx: pad.axes[2] || 0, ry: -(pad.axes[3] || 0),
+        lt: pad.buttons[6] ? pad.buttons[6].value : 0, rt: pad.buttons[7] ? pad.buttons[7].value : 0
+      };
+      const state = JSON.stringify({ buttons, axes });
+      if (state !== lastGamepadState) { lastGamepadState = state; send({ type: "gamepad", buttons, axes }); }
+    }
+    gamepadLoop = requestAnimationFrame(pollGamepad);
+  };
+  const startGamepadLoop = () => { if (gamepadLoop === null) gamepadLoop = requestAnimationFrame(pollGamepad); };
+  const stopGamepadLoop = () => { if (gamepadLoop !== null) { cancelAnimationFrame(gamepadLoop); gamepadLoop = null; } lastGamepadState = ""; };
+  $("lowerQualityBtn").onclick = lowerQualityFromPanel;
+  $("gameModeBtn").onclick = () => {
+    if (!canControl()) return;
+    gameMode = !gameMode;
+    updateGameModeButton();
+    send({ type: "set_game_mode", enabled: gameMode });
+    if (gameMode) { lastGamepadState = ""; startGamepadLoop(); status("正在开启游戏模式：低延迟 + 全画质 + 手柄输入"); }
+    else { stopGamepadLoop(); status("正在关闭游戏模式…"); }
+  };
   $("fullscreenBtn").onclick = () => { const el = $("stage"); if (document.fullscreenElement) document.exitFullscreen(); else el.requestFullscreen && el.requestFullscreen(); };
   document.addEventListener("fullscreenchange", () => { $("fullscreenBtn").textContent = document.fullscreenElement ? "退出全屏" : "全屏"; });
   $("quality").onchange = () => {

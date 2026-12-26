@@ -60,6 +60,8 @@ static const CGFloat kLDZoomStep = 1.25;
         self.opaque = NO;
         _cursorX = 0.5;
         _cursorY = 0.5;
+        _cursorVisible = YES;
+        _cursorRelative = NO;
         _zoom = 1.0;
         self.centerX = 0.5;
         self.centerY = 0.5;
@@ -528,16 +530,22 @@ static const CGFloat kLDZoomStep = 1.25;
         CGFloat totalDy = point.y - self.singleStart.y;
         if (self.singleLongFired) {
             if (self.singleDownSent && self.controlEnabled) {
-                CGFloat width = CGRectIsEmpty(self.displayRect) ? self.bounds.size.width : self.displayRect.size.width;
-                CGFloat height = CGRectIsEmpty(self.displayRect) ? self.bounds.size.height : self.displayRect.size.height;
                 CGFloat sensitivity = 1.25;
-                CGFloat nx = MAX(0.0, MIN(1.0, self.cursorX + dx * sensitivity / MAX(1.0, width)));
-                CGFloat ny = MAX(0.0, MIN(1.0, self.cursorY + dy * sensitivity / MAX(1.0, height)));
-                self.cursorX = nx;
-                self.cursorY = ny;
                 id<RemoteViewDelegate> delegate = self.delegate;
-                if ([delegate respondsToSelector:@selector(remoteView:didMoveDragToX:y:)]) {
-                    [delegate remoteView:self didMoveDragToX:nx y:ny];
+                if (self.cursorRelative) {
+                    if ([delegate respondsToSelector:@selector(remoteView:didMoveRelativeX:y:)]) {
+                        [delegate remoteView:self didMoveRelativeX:dx * sensitivity y:dy * sensitivity];
+                    }
+                } else {
+                    CGFloat width = CGRectIsEmpty(self.displayRect) ? self.bounds.size.width : self.displayRect.size.width;
+                    CGFloat height = CGRectIsEmpty(self.displayRect) ? self.bounds.size.height : self.displayRect.size.height;
+                    CGFloat nx = MAX(0.0, MIN(1.0, self.cursorX + dx * sensitivity / MAX(1.0, width)));
+                    CGFloat ny = MAX(0.0, MIN(1.0, self.cursorY + dy * sensitivity / MAX(1.0, height)));
+                    self.cursorX = nx;
+                    self.cursorY = ny;
+                    if ([delegate respondsToSelector:@selector(remoteView:didMoveDragToX:y:)]) {
+                        [delegate remoteView:self didMoveDragToX:nx y:ny];
+                    }
                 }
             }
             return;
@@ -566,9 +574,15 @@ static const CGFloat kLDZoomStep = 1.25;
                 [delegate remoteView:self didBeginDragAtX:self.cursorX y:self.cursorY];
             }
         }
+        CGFloat sensitivity = 1.25;
+        if (self.cursorRelative) {
+            if ([delegate respondsToSelector:@selector(remoteView:didMoveRelativeX:y:)]) {
+                [delegate remoteView:self didMoveRelativeX:dx * sensitivity y:dy * sensitivity];
+            }
+            return;
+        }
         CGFloat width = CGRectIsEmpty(self.displayRect) ? self.bounds.size.width : self.displayRect.size.width;
         CGFloat height = CGRectIsEmpty(self.displayRect) ? self.bounds.size.height : self.displayRect.size.height;
-        CGFloat sensitivity = 1.25;
         CGFloat nx = MAX(0.0, MIN(1.0, self.cursorX + dx * sensitivity / MAX(1.0, width)));
         CGFloat ny = MAX(0.0, MIN(1.0, self.cursorY + dy * sensitivity / MAX(1.0, height)));
         self.cursorX = nx;

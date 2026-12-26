@@ -1,4 +1,5 @@
 #import "ViewerViewController.h"
+#import <GameController/GameController.h>
 #import "LanDeskSession.h"
 #import "RemoteView.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -304,6 +305,8 @@ static NSString *ldFormatSize(int64_t size) {
 @property(nonatomic, strong) UIButton *disconnectButton;
 @property(nonatomic, strong) UIButton *collapseButton;
 @property(nonatomic, strong) UIButton *expandButton;
+@property(nonatomic, strong) NSLayoutConstraint *rowsTrailingConstraint;
+@property(nonatomic, strong) NSArray<NSLayoutConstraint *> *row2ButtonWidthConstraints;
 @property(nonatomic, strong) LDKeyboardField *keyboardField;
 @property(nonatomic, assign) BOOL resettingKeyboardField;
 @property(nonatomic, strong) UIView *keyboardBar;
@@ -322,6 +325,24 @@ static NSString *ldFormatSize(int64_t size) {
 @property(nonatomic, assign) BOOL finishing;
 @property(nonatomic, assign) BOOL clipboardInitialized;
 @property(nonatomic, copy) NSString *lastClipboard;
+@property(nonatomic, assign) BOOL gameMode;
+@property(nonatomic, assign) BOOL gamepadAvailable;
+@property(nonatomic, strong, nullable) GCController *gamepadController;
+@property(nonatomic, strong, nullable) NSTimer *pingTimer;
+@property(nonatomic, assign) CGFloat latencyMs;
+@property(nonatomic, strong) UIView *netPanel;
+@property(nonatomic, strong) UILabel *netLabel;
+@property(nonatomic, strong) UILabel *netWarnLabel;
+@property(nonatomic, strong) UIButton *netLowerButton;
+@property(nonatomic, strong) NSLayoutConstraint *netPanelTopConstraint;
+@property(nonatomic, assign) CGFloat netFps;
+@property(nonatomic, assign) CGFloat netKbps;
+@property(nonatomic, assign) NSInteger netDropped;
+@property(nonatomic, assign) NSInteger netTargetFps;
+@property(nonatomic, copy) NSString *netQuality;
+@property(nonatomic, assign) NSInteger netUnstableCount;
+@property(nonatomic, assign) BOOL netInitialShown;
+@property(nonatomic, strong, nullable) NSTimer *netHideTimer;
 @end
 
 @implementation ViewerViewController
@@ -329,6 +350,11 @@ static NSString *ldFormatSize(int64_t size) {
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [_hintTimer invalidate];
+    [_pingTimer invalidate];
+    [_netHideTimer invalidate];
+    if (self.gamepadController != nil) {
+        self.gamepadController.extendedGamepad.valueChangedHandler = nil;
+    }
     [LanDeskSession sharedSession].videoLayer = nil;
 }
 
@@ -338,6 +364,8 @@ static NSString *ldFormatSize(int64_t size) {
     self.mode = @"view";
     self.lastClipboard = @"";
     self.currentFps = [LanDeskSession defaultFps];
+    self.netQuality = @"high";
+    self.netTargetFps = self.currentFps;
     [self buildUI];
     [LanDeskSession sharedSession].delegate = self;
     [LanDeskSession sharedSession].videoLayer = self.videoLayer;
@@ -354,6 +382,18 @@ static NSString *ldFormatSize(int64_t size) {
                                              selector:@selector(keyboardWillHide:)
                                                  name:UIKeyboardWillHideNotification
                                                object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(gamepadDidConnect:)
+                                                 name:GCControllerDidConnectNotification
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(gamepadDidDisconnect:)
+                                                 name:GCControllerDidDisconnectNotification
+                                               object:nil];
+    [GCController startWirelessControllerDiscoveryWithCompletionHandler:nil];
+    for (GCController *controller in [GCController controllers]) {
+        [self configureGamepad:controller];
+    }
     LDHelloInfo *info = [LanDeskSession sharedSession].info;
     if (info != nil) {
         [self applyInfo:info];
@@ -384,6 +424,99 @@ static NSString *ldFormatSize(int64_t size) {
     if ([self.mode isEqualToString:@"control"]) {
         [self showHint:@"单指拖动移动指针 · 单指点击=左键 · 双指点击=右键 · 单指长按=左键长按 · 双指长按=右键长按 · 三指滑动=滚轮 · 双指捏合=缩放" duration:5.0];
     }
+    [self applyRotationMode];
+    if (self.pingTimer == nil) {
+        self.pingTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 target:self selector:@selector(sendPing) userInfo:nil repeats:YES];
+    }
+}
+
+- (void)sendPing {
+    [[LanDeskSession sharedSession] sendPing];
+}
+
+- (void)gamepadDidConnect:(NSNotification *)notification {
+    if ([notification.object isKindOfClass:GCController.class]) {
+        [self configureGamepad:notification.object];
+    }
+}
+
+- (void)gamepadDidDisconnect:(NSNotification *)notification {
+    if (notification.object == self.gamepadController) {
+        self.gamepadController = nil;
+        [self showHint:@"手柄已断开"];
+    }
+}
+
+- (void)configureGamepad:(GCController *)controller {
+    if (controller == nil) {
+        return;
+    }
+    self.gamepadController = controller;
+    if (controller.extendedGamepad == nil) {
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    controller.extendedGamepad.valueChangedHandler = ^(GCExtendedGamepad *gamepad, GCControllerElement *element) {
+        [weakSelf sendGamepadState];
+    };
+    [self showHint:@"已连接手柄"];
+    [self sendGamepadState];
+}
+
+- (void)sendGamepadState {
+    if (!self.gameMode || self.gamepadController == nil) {
+        return;
+    }
+    GCExtendedGamepad *pad = self.gamepadController.extendedGamepad;
+    if (pad == nil) {
+        return;
+    }
+    NSMutableDictionary<NSString *, NSNumber *> *buttons = [NSMutableDictionary dictionary];
+    buttons[@"a"] = @(pad.buttonA.isPressed);
+    buttons[@"b"] = @(pad.buttonB.isPressed);
+    buttons[@"x"] = @(pad.buttonX.isPressed);
+    buttons[@"y"] = @(pad.buttonY.isPressed);
+    buttons[@"lb"] = @(pad.leftShoulder.isPressed);
+    buttons[@"rb"] = @(pad.rightShoulder.isPressed);
+    buttons[@"back"] = @(pad.buttonOptions.isPressed);
+    buttons[@"start"] = @(pad.buttonMenu.isPressed);
+    buttons[@"up"] = @(pad.dpad.up.isPressed);
+    buttons[@"down"] = @(pad.dpad.down.isPressed);
+    buttons[@"left"] = @(pad.dpad.left.isPressed);
+    buttons[@"right"] = @(pad.dpad.right.isPressed);
+    if ([pad respondsToSelector:@selector(leftThumbstickButton)]) {
+        buttons[@"ls"] = @(pad.leftThumbstickButton.isPressed);
+    }
+    if ([pad respondsToSelector:@selector(rightThumbstickButton)]) {
+        buttons[@"rs"] = @(pad.rightThumbstickButton.isPressed);
+    }
+    if ([pad respondsToSelector:@selector(buttonHome)]) {
+        buttons[@"guide"] = @(pad.buttonHome.isPressed);
+    }
+    NSDictionary<NSString *, NSNumber *> *axes = @{
+        @"lx": @(pad.leftThumbstick.xAxis.value),
+        @"ly": @(pad.leftThumbstick.yAxis.value),
+        @"rx": @(pad.rightThumbstick.xAxis.value),
+        @"ry": @(pad.rightThumbstick.yAxis.value),
+        @"lt": @(pad.leftTrigger.value),
+        @"rt": @(pad.rightTrigger.value),
+    };
+    [[LanDeskSession sharedSession] sendGamepadButtons:buttons axes:axes];
+}
+
+- (void)toggleGameMode {
+    if (![self.mode isEqualToString:@"control"]) {
+        [self showHint:@"当前为仅观看模式，无法开启游戏模式"];
+        return;
+    }
+    self.gameMode = !self.gameMode;
+    [[LanDeskSession sharedSession] setGameMode:self.gameMode];
+    if (self.gameMode) {
+        [self showHint:@"正在开启游戏模式：低延迟 + 全画质 + 手柄输入"];
+        [self sendGamepadState];
+    } else {
+        [self showHint:@"游戏模式已关闭"];
+    }
 }
 
 - (BOOL)prefersStatusBarHidden {
@@ -401,6 +534,87 @@ static NSString *ldFormatSize(int64_t size) {
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     self.videoLayer.frame = self.view.bounds;
+    if (self.netPanelTopConstraint != nil) {
+        CGFloat top = self.topBar.hidden ? self.view.safeAreaInsets.top + 8.0 : self.topBar.frame.size.height + 8.0;
+        self.netPanelTopConstraint.constant = top;
+    }
+    BOOL compact = self.view.bounds.size.width < 500.0;
+    CGFloat buttonWidth = compact ? 48.0 : 58.0;
+    for (NSLayoutConstraint *constraint in self.row2ButtonWidthConstraints) {
+        constraint.constant = buttonWidth;
+    }
+    self.rowsTrailingConstraint.constant = compact ? -8.0 : -12.0;
+}
+
+- (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
+    [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
+    [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+        [self.view setNeedsLayout];
+    } completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+        self.videoLayer.frame = self.view.bounds;
+        [self.view layoutIfNeeded];
+    }];
+}
+
+- (BOOL)shouldAutorotate {
+    return YES;
+}
+
+- (NSInteger)rotationMode {
+    NSInteger mode = [[NSUserDefaults standardUserDefaults] integerForKey:@"viewer_rotation_mode"];
+    if (mode < 0 || mode > 2) {
+        return 0;
+    }
+    return mode;
+}
+
+- (NSString *)rotationModeLabel {
+    NSInteger mode = [self rotationMode];
+    if (mode == 1) {
+        return @"锁定横屏";
+    }
+    if (mode == 2) {
+        return @"锁定竖屏";
+    }
+    return @"跟随系统";
+}
+
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    NSInteger mode = [self rotationMode];
+    if (mode == 1) {
+        return UIInterfaceOrientationMaskLandscape;
+    }
+    if (mode == 2) {
+        return UIInterfaceOrientationMaskPortrait;
+    }
+    if ([[UIDevice currentDevice] userInterfaceIdiom] == UIUserInterfaceIdiomPad) {
+        return UIInterfaceOrientationMaskAll;
+    }
+    return UIInterfaceOrientationMaskAllButUpsideDown;
+}
+
+- (void)applyRotationMode {
+    if ([self respondsToSelector:@selector(setNeedsUpdateOfSupportedInterfaceOrientations)]) {
+        [self performSelector:@selector(setNeedsUpdateOfSupportedInterfaceOrientations)];
+    }
+    NSInteger mode = [self rotationMode];
+    UIWindowScene *scene = self.view.window.windowScene;
+    if (scene != nil && mode != 0 && [scene respondsToSelector:@selector(requestGeometryUpdateWithPreferences:errorHandler:)]) {
+        Class preferencesClass = NSClassFromString(@"UIWindowSceneGeometryPreferencesIOS");
+        if (preferencesClass != nil) {
+            UIWindowSceneGeometryPreferencesIOS *preferences = [(UIWindowSceneGeometryPreferencesIOS *)[preferencesClass alloc] initWithInterfaceOrientations:[self supportedInterfaceOrientations]];
+            [scene requestGeometryUpdateWithPreferences:preferences errorHandler:^(NSError *error) {
+            }];
+        }
+    } else if (mode == 1) {
+        [[UIDevice currentDevice] setValue:@(UIDeviceOrientationLandscapeLeft) forKey:@"orientation"];
+        [UIViewController attemptRotationToDeviceOrientation];
+    } else if (mode == 2) {
+        [[UIDevice currentDevice] setValue:@(UIDeviceOrientationPortrait) forKey:@"orientation"];
+        [UIViewController attemptRotationToDeviceOrientation];
+    } else {
+        [UIViewController attemptRotationToDeviceOrientation];
+    }
 }
 
 - (UIButton *)overlayButtonWithTitle:(NSString *)title {
@@ -447,10 +661,11 @@ static NSString *ldFormatSize(int64_t size) {
     rows.spacing = 6.0;
     rows.translatesAutoresizingMaskIntoConstraints = NO;
     [self.topBar addSubview:rows];
+    self.rowsTrailingConstraint = [rows.trailingAnchor constraintEqualToAnchor:self.topBar.trailingAnchor constant:-12.0];
     [NSLayoutConstraint activateConstraints:@[
         [rows.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:6.0],
         [rows.leadingAnchor constraintEqualToAnchor:self.topBar.leadingAnchor constant:104.0],
-        [rows.trailingAnchor constraintEqualToAnchor:self.topBar.trailingAnchor constant:-12.0],
+        self.rowsTrailingConstraint,
         [rows.bottomAnchor constraintEqualToAnchor:self.topBar.bottomAnchor constant:-8.0],
     ]];
 
@@ -511,20 +726,25 @@ static NSString *ldFormatSize(int64_t size) {
     self.statsLabel.text = @"已连接";
     self.statsLabel.textColor = ldColor(0x94A3B8);
     self.statsLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightRegular];
+    self.statsLabel.adjustsFontSizeToFitWidth = YES;
+    self.statsLabel.minimumScaleFactor = 0.7;
     [self.statsLabel setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    [self.statsLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
     [row2 addArrangedSubview:self.statsLabel];
     self.zoomButton = [self overlayButtonWithTitle:@"缩放"];
-    [self.zoomButton.widthAnchor constraintEqualToConstant:58.0].active = YES;
+    NSLayoutConstraint *zoomWidth = [self.zoomButton.widthAnchor constraintEqualToConstant:58.0];
     [self.zoomButton addTarget:self action:@selector(showZoomMenu) forControlEvents:UIControlEventTouchUpInside];
     [row2 addArrangedSubview:self.zoomButton];
     self.keyboardButton = [self overlayButtonWithTitle:@"键盘"];
-    [self.keyboardButton.widthAnchor constraintEqualToConstant:58.0].active = YES;
+    NSLayoutConstraint *keyboardWidth = [self.keyboardButton.widthAnchor constraintEqualToConstant:58.0];
     [self.keyboardButton addTarget:self action:@selector(showKeyboardInput) forControlEvents:UIControlEventTouchUpInside];
     [row2 addArrangedSubview:self.keyboardButton];
     self.toolsButton = [self overlayButtonWithTitle:@"工具"];
-    [self.toolsButton.widthAnchor constraintEqualToConstant:58.0].active = YES;
+    NSLayoutConstraint *toolsWidth = [self.toolsButton.widthAnchor constraintEqualToConstant:58.0];
     [self.toolsButton addTarget:self action:@selector(showTools) forControlEvents:UIControlEventTouchUpInside];
     [row2 addArrangedSubview:self.toolsButton];
+    self.row2ButtonWidthConstraints = @[zoomWidth, keyboardWidth, toolsWidth];
+    [NSLayoutConstraint activateConstraints:self.row2ButtonWidthConstraints];
     [rows addArrangedSubview:row2];
 
     self.hintContainer = [[UIView alloc] init];
@@ -553,6 +773,7 @@ static NSString *ldFormatSize(int64_t size) {
     ]];
 
     [self buildKeyboardBar];
+    [self buildNetPanel];
 
     self.keyboardField = [[LDKeyboardField alloc] initWithFrame:CGRectMake(0, 0, 1, 1)];
     self.keyboardField.alpha = 0.01;
@@ -578,6 +799,126 @@ static NSString *ldFormatSize(int64_t size) {
         }
     };
     [self.keyboardField addTarget:self action:@selector(keyboardFieldChanged:) forControlEvents:UIControlEventEditingChanged];
+}
+
+- (void)buildNetPanel {
+    self.netPanel = [[UIView alloc] init];
+    self.netPanel.backgroundColor = [UIColor colorWithRed:0.06 green:0.09 blue:0.16 alpha:0.94];
+    self.netPanel.layer.cornerRadius = 10.0;
+    self.netPanel.layer.borderWidth = 1.0;
+    self.netPanel.layer.borderColor = ldColor(0x38BDF8).CGColor;
+    self.netPanel.translatesAutoresizingMaskIntoConstraints = NO;
+    self.netPanel.hidden = YES;
+    [self.view addSubview:self.netPanel];
+    self.netLabel = [[UILabel alloc] init];
+    self.netLabel.textColor = ldColor(0xE2E8F0);
+    self.netLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightRegular];
+    self.netLabel.numberOfLines = 0;
+    self.netLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.netPanel addSubview:self.netLabel];
+    self.netWarnLabel = [[UILabel alloc] init];
+    self.netWarnLabel.textColor = ldColor(0xF59E0B);
+    self.netWarnLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightBold];
+    self.netWarnLabel.numberOfLines = 0;
+    self.netWarnLabel.hidden = YES;
+    self.netWarnLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.netPanel addSubview:self.netWarnLabel];
+    self.netLowerButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    [self.netLowerButton setTitle:@"降低画质" forState:UIControlStateNormal];
+    [self.netLowerButton setTitleColor:ldColor(0x052E16) forState:UIControlStateNormal];
+    self.netLowerButton.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+    self.netLowerButton.backgroundColor = ldColor(0x38BDF8);
+    self.netLowerButton.layer.cornerRadius = 7.0;
+    self.netLowerButton.hidden = YES;
+    self.netLowerButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.netLowerButton addTarget:self action:@selector(lowerQualityFromPanel) forControlEvents:UIControlEventTouchUpInside];
+    [self.netPanel addSubview:self.netLowerButton];
+    self.netPanelTopConstraint = [self.netPanel.topAnchor constraintEqualToAnchor:self.view.topAnchor constant:60.0];
+    [NSLayoutConstraint activateConstraints:@[
+        self.netPanelTopConstraint,
+        [self.netPanel.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [self.netPanel.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.view.leadingAnchor constant:12.0],
+        [self.netPanel.trailingAnchor constraintLessThanOrEqualToAnchor:self.view.trailingAnchor constant:-12.0],
+        [self.netLabel.topAnchor constraintEqualToAnchor:self.netPanel.topAnchor constant:8.0],
+        [self.netLabel.leadingAnchor constraintEqualToAnchor:self.netPanel.leadingAnchor constant:10.0],
+        [self.netLabel.trailingAnchor constraintEqualToAnchor:self.netPanel.trailingAnchor constant:-10.0],
+        [self.netWarnLabel.topAnchor constraintEqualToAnchor:self.netLabel.bottomAnchor constant:4.0],
+        [self.netWarnLabel.leadingAnchor constraintEqualToAnchor:self.netPanel.leadingAnchor constant:10.0],
+        [self.netWarnLabel.trailingAnchor constraintEqualToAnchor:self.netPanel.trailingAnchor constant:-10.0],
+        [self.netLowerButton.topAnchor constraintEqualToAnchor:self.netWarnLabel.bottomAnchor constant:6.0],
+        [self.netLowerButton.leadingAnchor constraintEqualToAnchor:self.netPanel.leadingAnchor constant:10.0],
+        [self.netLowerButton.heightAnchor constraintEqualToConstant:32.0],
+        [self.netLowerButton.widthAnchor constraintGreaterThanOrEqualToConstant:84.0],
+        [self.netLowerButton.bottomAnchor constraintEqualToAnchor:self.netPanel.bottomAnchor constant:-8.0],
+    ]];
+}
+
+- (NSString *)qualityLabelForNet:(NSString *)quality {
+    if ([quality isEqualToString:@"ultra"]) return @"超清";
+    if ([quality isEqualToString:@"high"]) return @"清晰";
+    if ([quality isEqualToString:@"medium"]) return @"均衡";
+    if ([quality isEqualToString:@"low"]) return @"流畅";
+    if ([quality isEqualToString:@"custom"]) return @"自定义";
+    return quality.length > 0 ? quality : @"";
+}
+
+- (void)updateNetPanelText {
+    self.netLabel.text = [NSString stringWithFormat:@"延迟 %.0f ms · %.0f FPS · %.0f KB/s · %.1f Mbps · 丢帧 %ld · 画质 %@",
+                          self.latencyMs, self.netFps, self.netKbps, self.netKbps * 8.0 / 1024.0, (long)self.netDropped, [self qualityLabelForNet:self.netQuality]];
+}
+
+- (void)showNetPanelWithDuration:(NSTimeInterval)duration {
+    [self updateNetPanelText];
+    self.netPanel.hidden = NO;
+    [self.view bringSubviewToFront:self.netPanel];
+    [self.netHideTimer invalidate];
+    self.netHideTimer = nil;
+    if (duration > 0.0) {
+        self.netHideTimer = [NSTimer scheduledTimerWithTimeInterval:duration target:self selector:@selector(hideNetPanelIfStable) userInfo:nil repeats:NO];
+    }
+}
+
+- (void)hideNetPanelIfStable {
+    self.netHideTimer = nil;
+    if (self.netUnstableCount == 0) {
+        self.netPanel.hidden = YES;
+    }
+}
+
+- (void)updateNetStatus {
+    if (self.netPanel == nil) {
+        return;
+    }
+    BOOL unstable = self.latencyMs > 120.0
+        || (self.netTargetFps > 0 && self.netFps > 0.0 && self.netFps < self.netTargetFps * 0.55)
+        || self.netDropped >= 3;
+    if (unstable) {
+        self.netUnstableCount += 1;
+        self.netWarnLabel.text = self.netUnstableCount >= 3 ? @"网络持续卡顿，建议降低画质" : @"网络不稳定，建议降低画质";
+        self.netWarnLabel.hidden = NO;
+        self.netLowerButton.hidden = self.netUnstableCount < 3;
+        [self showNetPanelWithDuration:0.0];
+    } else {
+        self.netUnstableCount = 0;
+        self.netWarnLabel.hidden = YES;
+        self.netLowerButton.hidden = YES;
+        if (!self.netPanel.hidden) {
+            [self showNetPanelWithDuration:5.0];
+        }
+    }
+}
+
+- (void)lowerQualityFromPanel {
+    NSArray<NSString *> *order = @[@"ultra", @"high", @"medium", @"low"];
+    NSInteger index = [order indexOfObject:self.netQuality];
+    if (index == NSNotFound) {
+        index = 1;
+    }
+    NSString *target = order[MIN((NSInteger)order.count - 1, index + 1)];
+    self.netQuality = target;
+    [[LanDeskSession sharedSession] setVideoQuality:target];
+    [self showHint:[NSString stringWithFormat:@"已降低画质：%@", [self qualityLabelForNet:target]]];
+    [self showNetPanelWithDuration:5.0];
 }
 
 - (UIButton *)keyboardBarButtonWithTitle:(NSString *)title primary:(BOOL)primary {
@@ -743,6 +1084,20 @@ static NSString *ldFormatSize(int64_t size) {
     }
     self.remoteView.cursorX = info.cursorX;
     self.remoteView.cursorY = info.cursorY;
+    self.remoteView.cursorVisible = info.cursorVisible;
+    self.remoteView.cursorRelative = info.cursorRelative;
+    self.gameMode = info.gameMode;
+    self.gamepadAvailable = info.gamepadAvailable;
+    if (info.targetFps > 0) {
+        self.netTargetFps = info.targetFps;
+    }
+    if (info.quality.length > 0) {
+        self.netQuality = info.quality;
+    }
+    if (!self.netInitialShown) {
+        self.netInitialShown = YES;
+        [self showNetPanelWithDuration:5.0];
+    }
     [self updateModeBadge];
     if ([self.mode isEqualToString:@"view"]) {
         if ([info.requestedMode isEqualToString:@"control"] && info.modeReason.length > 0) {
@@ -798,6 +1153,10 @@ static NSString *ldFormatSize(int64_t size) {
     }
     self.finishing = YES;
     [self.hintTimer invalidate];
+    [self.pingTimer invalidate];
+    self.pingTimer = nil;
+    [self.netHideTimer invalidate];
+    self.netHideTimer = nil;
     [self.keyboardField resignFirstResponder];
     [[LanDeskSession sharedSession] disconnect];
     [self popViewer];
@@ -847,6 +1206,10 @@ static NSString *ldFormatSize(int64_t size) {
     self.expandButton.hidden = NO;
     [self.view bringSubviewToFront:self.expandButton];
     [self.view bringSubviewToFront:self.disconnectButton];
+    [self.view setNeedsLayout];
+    if (!self.netPanel.hidden) {
+        [self.view bringSubviewToFront:self.netPanel];
+    }
     [self.remoteView setFullscreen:YES];
     self.videoLayer.videoGravity = AVLayerVideoGravityResizeAspectFill;
     [self setNeedsStatusBarAppearanceUpdate];
@@ -858,6 +1221,10 @@ static NSString *ldFormatSize(int64_t size) {
     self.expandButton.hidden = YES;
     [self.view bringSubviewToFront:self.topBar];
     [self.view bringSubviewToFront:self.disconnectButton];
+    [self.view setNeedsLayout];
+    if (!self.netPanel.hidden) {
+        [self.view bringSubviewToFront:self.netPanel];
+    }
     [self.remoteView setFullscreen:NO];
     self.videoLayer.videoGravity = AVLayerVideoGravityResizeAspect;
     [self setNeedsStatusBarAppearanceUpdate];
@@ -965,6 +1332,14 @@ static NSString *ldFormatSize(int64_t size) {
             [weakSelf showZoomMenu];
         });
     });
+    add([NSString stringWithFormat:@"屏幕旋转（当前：%@）", [self rotationModeLabel]], YES, ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [weakSelf showRotationMenu];
+        });
+    });
+    add([NSString stringWithFormat:@"游戏模式：%@", self.gameMode ? @"开" : @"关"], YES, ^{
+        [weakSelf toggleGameMode];
+    });
     add(@"发送文件到电脑", canControl, ^{ [weakSelf pickFiles]; });
     add(@"手动发送本机剪贴板", canControl, ^{
         NSString *text = [UIPasteboard generalPasteboard].string;
@@ -1036,6 +1411,34 @@ static NSString *ldFormatSize(int64_t size) {
     [self presentViewController:panel animated:YES completion:nil];
 }
 
+- (void)showRotationMenu {
+    NSInteger mode = [self rotationMode];
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"屏幕旋转（当前：%@）", [self rotationModeLabel]]
+                                                                   message:@"跟随系统旋转会随手机自动旋转；也可以锁定横屏或竖屏。"
+                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+    NSArray<NSString *> *titles = @[@"跟随系统旋转", @"锁定横屏", @"锁定竖屏"];
+    __weak typeof(self) weakSelf = self;
+    for (NSInteger i = 0; i < (NSInteger)titles.count; i++) {
+        NSString *title = [NSString stringWithFormat:@"%@%@", titles[(NSUInteger)i], i == mode ? @" ✓" : @""];
+        [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            typeof(self) strongSelf = weakSelf;
+            if (strongSelf == nil) {
+                return;
+            }
+            [[NSUserDefaults standardUserDefaults] setInteger:i forKey:@"viewer_rotation_mode"];
+            [[NSUserDefaults standardUserDefaults] synchronize];
+            [strongSelf applyRotationMode];
+            [strongSelf showHint:[NSString stringWithFormat:@"屏幕旋转：%@", titles[(NSUInteger)i]]];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    if (sheet.popoverPresentationController != nil) {
+        sheet.popoverPresentationController.sourceView = self.toolsButton;
+        sheet.popoverPresentationController.sourceRect = self.toolsButton.bounds;
+    }
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
 - (void)showZoomMenu {
     NSInteger percent = (NSInteger)(self.remoteView.zoom * 100.0 + 0.5);
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"画面缩放 · 当前 %ld%%", (long)percent]
@@ -1093,6 +1496,10 @@ static NSString *ldFormatSize(int64_t size) {
     if (![self.mode isEqualToString:@"control"]) {
         return;
     }
+    if (view.cursorRelative) {
+        [[LanDeskSession sharedSession] sendMouseButtonRelative:@"click" button:@"left"];
+        return;
+    }
     view.cursorX = x;
     view.cursorY = y;
     [[LanDeskSession sharedSession] sendMouseButton:@"click" button:@"left" x:x y:y];
@@ -1101,6 +1508,10 @@ static NSString *ldFormatSize(int64_t size) {
 - (void)remoteView:(RemoteView *)view didBeginDragAtX:(CGFloat)x y:(CGFloat)y {
     [self dismissKeyboardInput];
     if (![self.mode isEqualToString:@"control"]) {
+        return;
+    }
+    if (view.cursorRelative) {
+        [[LanDeskSession sharedSession] sendMouseButtonRelative:@"down" button:@"left"];
         return;
     }
     view.cursorX = x;
@@ -1117,8 +1528,19 @@ static NSString *ldFormatSize(int64_t size) {
     [[LanDeskSession sharedSession] sendMouseMove:x ny:y];
 }
 
+- (void)remoteView:(RemoteView *)view didMoveRelativeX:(CGFloat)dx y:(CGFloat)dy {
+    if (![self.mode isEqualToString:@"control"]) {
+        return;
+    }
+    [[LanDeskSession sharedSession] sendMouseMoveRelativeX:dx y:dy];
+}
+
 - (void)remoteView:(RemoteView *)view didEndDragAtX:(CGFloat)x y:(CGFloat)y {
     if (![self.mode isEqualToString:@"control"]) {
+        return;
+    }
+    if (view.cursorRelative) {
+        [[LanDeskSession sharedSession] sendMouseButtonRelative:@"up" button:@"left"];
         return;
     }
     view.cursorX = x;
@@ -1131,6 +1553,10 @@ static NSString *ldFormatSize(int64_t size) {
     if (![self.mode isEqualToString:@"control"]) {
         return;
     }
+    if (view.cursorRelative) {
+        [[LanDeskSession sharedSession] sendMouseButtonRelative:@"click" button:@"right"];
+        return;
+    }
     view.cursorX = x;
     view.cursorY = y;
     [[LanDeskSession sharedSession] sendMouseButton:@"click" button:@"right" x:x y:y];
@@ -1141,6 +1567,10 @@ static NSString *ldFormatSize(int64_t size) {
     if (![self.mode isEqualToString:@"control"]) {
         return;
     }
+    if (view.cursorRelative) {
+        [[LanDeskSession sharedSession] sendMouseButtonRelative:@"down" button:@"right"];
+        return;
+    }
     view.cursorX = x;
     view.cursorY = y;
     [[LanDeskSession sharedSession] sendMouseButton:@"down" button:@"right" x:x y:y];
@@ -1148,6 +1578,10 @@ static NSString *ldFormatSize(int64_t size) {
 
 - (void)remoteView:(RemoteView *)view didRightMouseUpAtX:(CGFloat)x y:(CGFloat)y {
     if (![self.mode isEqualToString:@"control"]) {
+        return;
+    }
+    if (view.cursorRelative) {
+        [[LanDeskSession sharedSession] sendMouseButtonRelative:@"up" button:@"right"];
         return;
     }
     view.cursorX = x;
@@ -1167,6 +1601,40 @@ static NSString *ldFormatSize(int64_t size) {
 }
 
 #pragma mark - LDSessionDelegate
+
+- (void)session:(LanDeskSession *)session didUpdateCursorVisible:(BOOL)visible relative:(BOOL)relative {
+    self.remoteView.cursorVisible = visible;
+    self.remoteView.cursorRelative = relative;
+}
+
+- (void)session:(LanDeskSession *)session didChangeGameMode:(BOOL)enabled gamepadAvailable:(BOOL)gamepadAvailable {
+    self.gameMode = enabled;
+    self.gamepadAvailable = gamepadAvailable;
+    if (enabled) {
+        [self showHint:@"游戏模式已开启：低延迟 + 全画质 + 手柄输入"];
+        [self sendGamepadState];
+    } else {
+        [self showHint:@"游戏模式已关闭"];
+    }
+}
+
+- (void)session:(LanDeskSession *)session didUpdateLatency:(CGFloat)latencyMs {
+    self.latencyMs = latencyMs;
+    [self updateNetStatus];
+}
+
+- (void)session:(LanDeskSession *)session didUpdateNetworkStats:(CGFloat)fps kbps:(CGFloat)kbps dropped:(NSInteger)dropped targetFps:(NSInteger)targetFps quality:(NSString *)quality {
+    self.netFps = fps;
+    self.netKbps = kbps;
+    self.netDropped = dropped;
+    if (targetFps > 0) {
+        self.netTargetFps = targetFps;
+    }
+    if (quality.length > 0) {
+        self.netQuality = quality;
+    }
+    [self updateNetStatus];
+}
 
 - (void)session:(LanDeskSession *)session didChangeState:(LDSessionState)state message:(NSString *)message {
     if (state == LDSessionStateDisconnected || state == LDSessionStateError) {

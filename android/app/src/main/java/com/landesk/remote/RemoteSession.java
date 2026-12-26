@@ -76,6 +76,18 @@ public final class RemoteSession {
         void onFileError(String name, String message);
 
         void onFileBatchDone(int count, long totalSize);
+
+        default void onCursorState(boolean visible, boolean relative) {
+        }
+
+        default void onGameModeChanged(boolean enabled, boolean gamepadAvailable) {
+        }
+
+        default void onNetworkStats(float fps, float kbps, int dropped, int targetFps, String quality) {
+        }
+
+        default void onLatency(float latencyMs) {
+        }
     }
 
     public static final class HelloInfo {
@@ -94,6 +106,12 @@ public final class RemoteSession {
         public String version = "";
         public float cursorX = 0.5f;
         public float cursorY = 0.5f;
+        public boolean cursorVisible = true;
+        public boolean cursorRelative = false;
+        public boolean gameMode = false;
+        public boolean gamepadAvailable = false;
+        public int targetFps = Protocol.DEFAULT_FPS;
+        public String quality = "high";
     }
 
     private static final class FrameData {
@@ -469,6 +487,70 @@ public final class RemoteSession {
                 });
                 break;
             }
+            case "stats": {
+                final float fps = (float) message.optDouble("fps", 0.0);
+                final float kbps = (float) message.optDouble("kbps", 0.0);
+                final int dropped = message.optInt("dropped", 0);
+                final int targetFps = message.optInt("target_fps", requestedFps);
+                final String quality = message.optString("quality", "high");
+                HelloInfo current = info;
+                if (current != null) {
+                    current.targetFps = targetFps;
+                    current.quality = quality;
+                }
+                mainHandler.post(() -> {
+                    Listener l = listener;
+                    if (l != null) {
+                        l.onNetworkStats(fps, kbps, dropped, targetFps, quality);
+                    }
+                });
+                break;
+            }
+            case "pong": {
+                double sent = message.optDouble("t", 0.0);
+                if (sent > 0.0) {
+                    final float latency = (float) Math.max(0.0, (System.currentTimeMillis() / 1000.0 - sent) * 1000.0);
+                    mainHandler.post(() -> {
+                        Listener l = listener;
+                        if (l != null) {
+                            l.onLatency(latency);
+                        }
+                    });
+                }
+                break;
+            }
+            case "cursor_state": {
+                final boolean visible = message.optBoolean("visible", true);
+                final boolean relative = message.optBoolean("relative", !visible);
+                HelloInfo current = info;
+                if (current != null) {
+                    current.cursorVisible = visible;
+                    current.cursorRelative = relative;
+                }
+                mainHandler.post(() -> {
+                    Listener l = listener;
+                    if (l != null) {
+                        l.onCursorState(visible, relative);
+                    }
+                });
+                break;
+            }
+            case "game_mode_changed": {
+                final boolean enabled = message.optBoolean("enabled", false);
+                final boolean gamepadAvailable = message.optBoolean("gamepad_available", false);
+                HelloInfo current = info;
+                if (current != null) {
+                    current.gameMode = enabled;
+                    current.gamepadAvailable = gamepadAvailable;
+                }
+                mainHandler.post(() -> {
+                    Listener l = listener;
+                    if (l != null) {
+                        l.onGameModeChanged(enabled, gamepadAvailable);
+                    }
+                });
+                break;
+            }
             default:
                 break;
         }
@@ -541,6 +623,12 @@ public final class RemoteSession {
         hello.version = message.optString("version", "");
         hello.cursorX = (float) message.optDouble("cursor_x", 0.5);
         hello.cursorY = (float) message.optDouble("cursor_y", 0.5);
+        hello.cursorVisible = message.optBoolean("cursor_visible", true);
+        hello.cursorRelative = message.optBoolean("cursor_relative", false);
+        hello.gameMode = message.optBoolean("game_mode", false);
+        hello.gamepadAvailable = message.optBoolean("gamepad_available", false);
+        hello.targetFps = message.optInt("target_fps", hello.fps);
+        hello.quality = message.optString("quality", "high");
         return hello;
     }
 
@@ -967,6 +1055,72 @@ public final class RemoteSession {
             obj.put("action", "move");
             obj.put("x", round5(clamp01(nx)));
             obj.put("y", round5(clamp01(ny)));
+            send(obj);
+        } catch (JSONException ignored) {
+        }
+    }
+
+    public void sendMouseMoveRelative(float dx, float dy) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("type", "mouse");
+            obj.put("action", "move");
+            obj.put("relative", true);
+            obj.put("dx", round5(dx));
+            obj.put("dy", round5(dy));
+            send(obj);
+        } catch (JSONException ignored) {
+        }
+    }
+
+    public void sendMouseButtonRelative(String action, String button) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("type", "mouse");
+            obj.put("action", action);
+            obj.put("button", button);
+            obj.put("relative", true);
+            send(obj);
+        } catch (JSONException ignored) {
+        }
+    }
+
+    public void sendPing() {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("type", "ping");
+            obj.put("t", System.currentTimeMillis() / 1000.0);
+            send(obj);
+        } catch (JSONException ignored) {
+        }
+    }
+
+    public void setVideoQuality(String quality) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("type", "set_video");
+            obj.put("quality", quality);
+            send(obj);
+        } catch (JSONException ignored) {
+        }
+    }
+
+    public void setGameMode(boolean enabled) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("type", "set_game_mode");
+            obj.put("enabled", enabled);
+            send(obj);
+        } catch (JSONException ignored) {
+        }
+    }
+
+    public void sendGamepad(JSONObject buttons, JSONObject axes) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("type", "gamepad");
+            obj.put("buttons", buttons);
+            obj.put("axes", axes);
             send(obj);
         } catch (JSONException ignored) {
         }

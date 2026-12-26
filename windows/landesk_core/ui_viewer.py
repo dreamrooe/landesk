@@ -14,6 +14,7 @@ from PIL import Image, ImageTk
 from . import edition as E
 from . import ui_theme as T
 from .config import recordings_dir, save_config
+from .gamepad_input_win import XInputReader
 from .protocol import (
     CODEC_LABELS,
     COLOR_LABELS,
@@ -116,6 +117,26 @@ class ViewerWindow:
         self._last_norm: tuple[float, float] = (0.5, 0.5)
         self._last_move_sent: tuple[Optional[float], Optional[float]] = (None, None)
         self._last_move_time = 0.0
+        self._cursor_visible = bool(info.get("cursor_visible", True))
+        self._cursor_relative = bool(info.get("cursor_relative", False))
+        self._relative_center: Optional[tuple[int, int]] = None
+        self._recentering_pointer = False
+        self._game_mode = bool(info.get("game_mode", False))
+        self._gamepad_available = bool(info.get("gamepad_available", False))
+        self._gamepad_backend = str(info.get("gamepad_backend") or "")
+        self._gamepad_poll_after = None
+        self._last_gamepad_state: Optional[tuple] = None
+        self._xinput = XInputReader()
+        self._net_fps = 0.0
+        self._net_kbps = 0.0
+        self._net_dropped = 0
+        self._net_target_fps = self.fps
+        self._net_quality = self.quality
+        self._net_unstable_count = 0
+        self._net_quality_prompted = False
+        self._net_panel_visible = False
+        self._net_panel_after = None
+        self._net_warning = ""
         self._closing = False
         self._closed = False
         self._fullscreen = False
@@ -164,8 +185,10 @@ class ViewerWindow:
         self.status = tk.Label(self.win, text="", font=T.font(9), fg=T.MUTED, bg=T.CARD, anchor="w", padx=12, pady=5, highlightbackground=T.BORDER, highlightthickness=1)
         self.status.pack(fill="x", side="bottom")
         self._create_fs_controls()
+        self._build_net_panel()
         self._update_mode_ui()
         self._set_status(self._default_hint(), T.MUTED)
+        self.win.after(250, lambda: self._show_net_panel(5000))
 
         self.win.bind("<Configure>", self._on_win_configure, add="+")
         self.win.bind("<KeyPress>", self._on_key_press)
@@ -199,6 +222,8 @@ class ViewerWindow:
         self.host_label.pack(side="left", padx=(10, 0))
         self.stats_label = tk.Label(left, text="已连接", font=T.font(9), fg=T.MUTED, bg=T.CARD)
         self.stats_label.pack(side="left", padx=(12, 0))
+        self.cursor_label = tk.Label(left, text="", font=T.font(9), fg=T.MUTED, bg=T.CARD)
+        self.cursor_label.pack(side="left", padx=(12, 0))
 
         right = tk.Frame(self.toolbar, bg=T.CARD)
         right.pack(side="right", fill="y", padx=(0, 10))
@@ -222,6 +247,8 @@ class ViewerWindow:
         self.audio_btn.pack(side="left", padx=3, pady=8)
         self.mic_btn = T.make_button(right, "麦克风：关", self._toggle_mic, kind="secondary", small=True, takefocus=0)
         self.mic_btn.pack(side="left", padx=3, pady=8)
+        self.game_btn = T.make_button(right, "游戏模式：关", self._toggle_game_mode, kind="secondary", small=True, takefocus=0)
+        self.game_btn.pack(side="left", padx=3, pady=8)
         self.more_btn = tk.Menubutton(right, text="更多 ▾", bg=T.FIELD, fg=T.TEXT, activebackground=T.CARD_ALT, activeforeground=T.TEXT, relief="flat", bd=0, font=T.font(9), cursor="hand2", padx=8, pady=4)
         self.more_menu = self._build_more_menu(self.more_btn)
         self.more_btn.configure(menu=self.more_menu)
@@ -256,6 +283,7 @@ class ViewerWindow:
         menu.add_command(label="发送图片剪贴板", command=self._send_clipboard_image)
         menu.add_command(label="批注：开/关", command=self._toggle_annotation)
         menu.add_command(label="录制会话：开/关", command=self._toggle_recording)
+        menu.add_command(label="游戏模式：开/关", command=self._toggle_game_mode)
         menu.add_separator()
         menu.add_command(label="锁定远端", command=lambda: self._send_power("lock"))
         menu.add_command(label="重启远端", command=lambda: self._send_power("reboot"))
@@ -360,6 +388,233 @@ class ViewerWindow:
         except Exception:
             pass
 
+    def _build_net_panel(self) -> None:
+        self.net_panel = tk.Frame(self.win, bg="#0F172A", highlightbackground=T.ACCENT, highlightthickness=1)
+        self.net_label = tk.Label(self.net_panel, text="", font=T.font(9), fg=T.TEXT, bg="#0F172A", justify="left")
+        self.net_label.pack(padx=10, pady=(8, 4))
+        self.net_warning = tk.Label(self.net_panel, text="", font=T.font(9, "bold"), fg="#F59E0B", bg="#0F172A")
+        self.net_warning.pack(padx=10, pady=(0, 4))
+        self.net_lower_btn = T.make_button(self.net_panel, "降低画质", self._lower_quality_from_panel, kind="primary", small=True, takefocus=0)
+        self.net_lower_btn.pack(padx=10, pady=(0, 8))
+        self.net_warning.pack_forget()
+        self.net_lower_btn.pack_forget()
+
+    def _place_net_panel(self) -> None:
+        if not self._net_panel_visible:
+            return
+        try:
+            self.net_panel.place(relx=1.0, rely=1.0, anchor="se", x=-12, y=-12 if self._fullscreen else -40)
+            self.net_panel.lift()
+        except tk.TclError:
+            pass
+
+    def _net_panel_text(self) -> str:
+        mbps = self._net_kbps * 8.0 / 1024.0
+        quality = _QUALITY_SHORT.get(self._net_quality, self._net_quality)
+        return f"延迟 {self._latency_ms:.0f} ms · {self._net_fps:.0f} FPS · {self._net_kbps:.0f} KB/s · {mbps:.1f} Mbps · 丢帧 {self._net_dropped} · 画质 {quality}"
+
+    def _show_net_panel(self, duration_ms: Optional[int] = None) -> None:
+        if self._closed:
+            return
+        try:
+            self.net_label.configure(text=self._net_panel_text())
+            self.net_panel.place(relx=1.0, rely=1.0, anchor="se", x=-12, y=-12 if self._fullscreen else -40)
+            self.net_panel.lift()
+            self._net_panel_visible = True
+        except tk.TclError:
+            return
+        if self._net_panel_after is not None:
+            try:
+                self.win.after_cancel(self._net_panel_after)
+            except tk.TclError:
+                pass
+            self._net_panel_after = None
+        if duration_ms is not None:
+            try:
+                self._net_panel_after = self.win.after(duration_ms, self._hide_net_panel_if_stable)
+            except tk.TclError:
+                self._net_panel_after = None
+
+    def _hide_net_panel_if_stable(self) -> None:
+        self._net_panel_after = None
+        if self._net_unstable_count == 0:
+            self._hide_net_panel()
+
+    def _hide_net_panel(self) -> None:
+        self._net_panel_visible = False
+        try:
+            self.net_panel.place_forget()
+        except tk.TclError:
+            pass
+
+    def _update_net_status(self) -> None:
+        if self._closed:
+            return
+        unstable = False
+        if self._latency_ms > 120.0:
+            unstable = True
+        if self._net_target_fps > 0 and self._net_fps > 0 and self._net_fps < self._net_target_fps * 0.55:
+            unstable = True
+        if self._net_dropped >= 3:
+            unstable = True
+        if unstable:
+            self._net_unstable_count += 1
+            self._net_warning = "网络不稳定，建议降低画质" if self._net_unstable_count < 3 else "网络持续卡顿，建议降低画质"
+            try:
+                self.net_warning.configure(text=self._net_warning)
+                self.net_warning.pack(padx=10, pady=(0, 4))
+                if self._net_unstable_count >= 3:
+                    self.net_lower_btn.pack(padx=10, pady=(0, 8))
+                else:
+                    self.net_lower_btn.pack_forget()
+            except tk.TclError:
+                pass
+            self._show_net_panel()
+        else:
+            self._net_unstable_count = 0
+            self._net_quality_prompted = False
+            self._net_warning = ""
+            try:
+                self.net_warning.pack_forget()
+                self.net_lower_btn.pack_forget()
+            except tk.TclError:
+                pass
+            if self._net_panel_visible:
+                self._show_net_panel(5000)
+
+    def _lower_quality_from_panel(self) -> None:
+        order = ["ultra", "high", "medium", "low"]
+        current = normalize_quality(self.quality, "high")
+        try:
+            index = order.index(current)
+        except ValueError:
+            index = 1
+        target = order[min(len(order) - 1, index + 1)]
+        self.quality = target
+        self.quality_var.set(_QUALITY_SHORT.get(target, target))
+        if hasattr(self.client, "set_video"):
+            self.client.set_video(quality=target)
+        self._net_quality_prompted = True
+        self._show_toast(f"已降低画质：{_QUALITY_SHORT.get(target, target)}")
+        self._show_net_panel(5000)
+
+    def _refresh_game_button(self) -> None:
+        try:
+            enabled = self.mode == "control"
+            T.set_button_enabled(self.game_btn, enabled, "success" if self._game_mode else "secondary")
+            self.game_btn.configure(text="游戏模式：开" if self._game_mode else "游戏模式：关")
+        except Exception:
+            pass
+
+    def _refresh_cursor_label(self) -> None:
+        try:
+            if self._cursor_relative:
+                self.cursor_label.configure(text="鼠标：隐藏（相对）", fg=T.ACCENT)
+            else:
+                self.cursor_label.configure(text="鼠标：显示", fg=T.MUTED)
+        except Exception:
+            pass
+
+    def _set_cursor_state(self, visible: bool, relative: bool) -> None:
+        visible = bool(visible)
+        relative = bool(relative)
+        if visible == self._cursor_visible and relative == self._cursor_relative:
+            return
+        self._cursor_visible = visible
+        self._cursor_relative = relative
+        self._relative_center = None
+        if relative and self.mode == "control":
+            self._recenter_pointer()
+        self._refresh_cursor_label()
+
+    def _recenter_pointer(self) -> None:
+        if self._closed:
+            return
+        try:
+            import win32api
+            cw = max(1, self.canvas.winfo_width())
+            ch = max(1, self.canvas.winfo_height())
+            cx = self.canvas.winfo_rootx() + cw // 2
+            cy = self.canvas.winfo_rooty() + ch // 2
+            win32api.SetCursorPos((cx, cy))
+            self._relative_center = (cw // 2, ch // 2)
+        except Exception:
+            self._relative_center = None
+
+    def _toggle_game_mode(self) -> None:
+        if self.mode != "control":
+            self._show_toast("仅观看模式无法开启游戏模式")
+            return
+        target = not self._game_mode
+        self._game_mode = target
+        self._refresh_game_button()
+        if hasattr(self.client, "set_game_mode"):
+            self.client.set_game_mode(target)
+        if target:
+            self._last_gamepad_state = None
+            self._poll_gamepad()
+            self._show_toast("正在开启游戏模式：低延迟 + 全画质 + 手柄输入")
+        else:
+            self._stop_gamepad_poll()
+            self._show_toast("游戏模式已关闭")
+        self._focus_canvas()
+
+    def _apply_game_mode_payload(self, payload: dict) -> None:
+        if not isinstance(payload, dict):
+            return
+        enabled = bool(payload.get("enabled"))
+        self._game_mode = enabled
+        self._gamepad_available = bool(payload.get("gamepad_available", self._gamepad_available))
+        self._gamepad_backend = str(payload.get("gamepad_backend") or self._gamepad_backend)
+        if "quality" in payload:
+            self.quality = normalize_quality(payload.get("quality"), self.quality)
+            self.quality_var.set(_QUALITY_SHORT.get(self.quality, self.quality))
+        if "resolution" in payload:
+            self.resolution = normalize_resolution(payload.get("resolution"), self.resolution)
+        if "color_mode" in payload:
+            self.color_mode = normalize_color_mode(payload.get("color_mode"), self.color_mode)
+        if "hardware" in payload:
+            self.hardware = bool(payload.get("hardware"))
+        if "bitrate_kbps" in payload:
+            try:
+                self.bitrate_kbps = max(0, int(payload.get("bitrate_kbps") or 0))
+            except (TypeError, ValueError):
+                pass
+        self._refresh_game_button()
+        if enabled:
+            self._last_gamepad_state = None
+            self._poll_gamepad()
+            backend = "ViGEm 虚拟手柄" if self._gamepad_backend == "vigem" else "键盘鼠标映射"
+            self._show_toast(f"游戏模式已开启：低延迟 + 全画质 + 手柄输入（{backend}）")
+        else:
+            self._stop_gamepad_poll()
+            self._show_toast("游戏模式已关闭")
+
+    def _poll_gamepad(self) -> None:
+        self._gamepad_poll_after = None
+        if self._closed or not self._game_mode or self.mode != "control":
+            return
+        state = self._xinput.read()
+        if state is not None:
+            buttons, axes = state
+            key = (tuple(sorted(buttons.items())), tuple(sorted(axes.items())))
+            if key != self._last_gamepad_state:
+                self._last_gamepad_state = key
+                self.client.send_gamepad(buttons, axes)
+        try:
+            self._gamepad_poll_after = self.win.after(16, self._poll_gamepad)
+        except tk.TclError:
+            self._gamepad_poll_after = None
+
+    def _stop_gamepad_poll(self) -> None:
+        if self._gamepad_poll_after is not None:
+            try:
+                self.win.after_cancel(self._gamepad_poll_after)
+            except tk.TclError:
+                pass
+            self._gamepad_poll_after = None
+        self._last_gamepad_state = None
+
     def _update_mode_ui(self) -> None:
         if self.mode == "control":
             self.mode_badge.configure(text="控制模式", fg=T.WHITE, bg=T.GREEN)
@@ -371,6 +626,8 @@ class ViewerWindow:
         for button, kind in self.input_buttons:
             T.set_button_enabled(button, enabled, kind)
         self._refresh_audio_buttons()
+        self._refresh_game_button()
+        self._refresh_cursor_label()
         banner_text = ""
         banner_fg = T.ACCENT_DARK
         banner_bg = "#DBEAFE"
@@ -460,7 +717,24 @@ class ViewerWindow:
     def _handle_event(self, kind: str, *args) -> None:
         if kind == "stats":
             fps, kbps = args
+            self._net_fps = float(fps)
+            self._net_kbps = float(kbps)
             self.stats_label.configure(text=f"{fps:.0f} FPS · {kbps:.0f} KB/s")
+            self._update_net_status()
+        elif kind == "host_stats":
+            payload = args[0] if args else {}
+            if isinstance(payload, dict):
+                try:
+                    self._net_target_fps = int(payload.get("target_fps") or self._net_target_fps)
+                except (TypeError, ValueError):
+                    pass
+                try:
+                    self._net_dropped = int(payload.get("dropped") or 0)
+                except (TypeError, ValueError):
+                    self._net_dropped = 0
+                if payload.get("quality"):
+                    self._net_quality = normalize_quality(payload.get("quality"), self._net_quality)
+                self._update_net_status()
         elif kind == "toast":
             self._show_toast(str(args[0]))
         elif kind == "clipboard":
@@ -491,6 +765,13 @@ class ViewerWindow:
         elif kind == "latency":
             self._latency_ms = float(args[0])
             self._update_latency_state()
+            self._update_net_status()
+        elif kind == "cursor_state":
+            visible = bool(args[0]) if args else True
+            relative = bool(args[1]) if len(args) > 1 else (not visible)
+            self._set_cursor_state(visible, relative)
+        elif kind == "game_mode_changed":
+            self._apply_game_mode_payload(args[0] if args else {})
         elif kind == "chat":
             self._append_chat(args[0] if args else {})
         elif kind == "annotation":
@@ -706,6 +987,18 @@ class ViewerWindow:
             return
         if not self._input_allowed():
             return
+        if self._cursor_relative:
+            if self._relative_center is None:
+                self._recenter_pointer()
+                return
+            cx, cy = self._relative_center
+            dx = event.x - cx
+            dy = event.y - cy
+            if dx == 0 and dy == 0:
+                return
+            self.client.send_mouse_move_relative(dx, dy)
+            self._recenter_pointer()
+            return
         norm = self._norm(event)
         if norm is None:
             return
@@ -725,6 +1018,10 @@ class ViewerWindow:
             return "break"
         if not self._input_allowed():
             return "break"
+        if self._cursor_relative:
+            self._buttons_down.add(button)
+            self.client.send_mouse_button_relative("down", button)
+            return "break"
         norm = self._norm(event)
         if norm is None:
             return "break"
@@ -742,6 +1039,11 @@ class ViewerWindow:
             self._draw_annotation()
             return "break"
         if not self._input_allowed():
+            return "break"
+        if self._cursor_relative:
+            if button in self._buttons_down:
+                self._buttons_down.discard(button)
+                self.client.send_mouse_button_relative("up", button)
             return "break"
         norm = self._norm(event) or self._last_norm
         self._last_norm = norm
@@ -816,7 +1118,10 @@ class ViewerWindow:
                 if key:
                     self.client.send_key("up", key)
             for button in list(self._buttons_down):
-                self.client.send_mouse_button("up", button, *self._last_norm)
+                if self._cursor_relative:
+                    self.client.send_mouse_button_relative("up", button)
+                else:
+                    self.client.send_mouse_button("up", button, *self._last_norm)
         self._pressed_keys.clear()
         self._buttons_down.clear()
 
@@ -1621,6 +1926,7 @@ class ViewerWindow:
             if self.mode == "view":
                 self.banner.pack(fill="x", before=self.canvas)
         self.fullscreen_btn.configure(text="退出全屏" if self._fullscreen else "全屏")
+        self._place_net_panel()
         self._focus_canvas()
         if self._last_jpeg is not None:
             self.win.after(50, self._rerender_last)
@@ -1657,7 +1963,8 @@ class ViewerWindow:
             except Exception:
                 pass
         self._cancel_fs_collapse()
-        for after_id in (self._poll_after, self._toast_after, self._resize_after, self._clipboard_after):
+        self._stop_gamepad_poll()
+        for after_id in (self._poll_after, self._toast_after, self._resize_after, self._clipboard_after, self._gamepad_poll_after, self._net_panel_after):
             if after_id is not None:
                 try:
                     self.win.after_cancel(after_id)

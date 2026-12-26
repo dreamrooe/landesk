@@ -120,6 +120,9 @@ class RemoteClient:
         on_file_list: Optional[Callable[[dict], None]] = None,
         on_latency: Optional[Callable[[float], None]] = None,
         on_approval_pending: Optional[Callable[[str], None]] = None,
+        on_cursor_state: Optional[Callable[[bool, bool], None]] = None,
+        on_game_mode_changed: Optional[Callable[[dict], None]] = None,
+        on_host_stats: Optional[Callable[[dict], None]] = None,
     ):
         self.on_frame = on_frame
         self.on_image = on_image
@@ -142,7 +145,15 @@ class RemoteClient:
         self.on_file_list = on_file_list
         self.on_latency = on_latency
         self.on_approval_pending = on_approval_pending
+        self.on_cursor_state = on_cursor_state
+        self.on_game_mode_changed = on_game_mode_changed
+        self.on_host_stats = on_host_stats
         self.info: dict = {}
+        self.cursor_visible = True
+        self.cursor_relative = False
+        self.game_mode = False
+        self.gamepad_available = False
+        self.gamepad_backend = ""
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._thread: Optional[threading.Thread] = None
         self._ws = None
@@ -388,6 +399,11 @@ class RemoteClient:
                 response["ipv6"] = ":" in host
                 response["encrypted"] = bool(self._tls)
                 self.info = response
+                self.cursor_visible = bool(response.get("cursor_visible", True))
+                self.cursor_relative = bool(response.get("cursor_relative", False))
+                self.game_mode = bool(response.get("game_mode", False))
+                self.gamepad_available = bool(response.get("gamepad_available", False))
+                self.gamepad_backend = str(response.get("gamepad_backend") or "")
                 self._codec = str(response.get("codec") or "jpeg")
                 self._stats_frames = 0
                 self._stats_bytes = 0
@@ -692,6 +708,33 @@ class RemoteClient:
                     self.on_video_changed(message)
                 except Exception:
                     pass
+        elif kind == "stats":
+            if self.on_host_stats is not None:
+                try:
+                    self.on_host_stats(message)
+                except Exception:
+                    pass
+        elif kind == "cursor_state":
+            self.cursor_visible = bool(message.get("visible", True))
+            self.cursor_relative = bool(message.get("relative", not self.cursor_visible))
+            self.info["cursor_visible"] = self.cursor_visible
+            self.info["cursor_relative"] = self.cursor_relative
+            if self.on_cursor_state is not None:
+                try:
+                    self.on_cursor_state(self.cursor_visible, self.cursor_relative)
+                except Exception:
+                    pass
+        elif kind == "game_mode_changed":
+            self.game_mode = bool(message.get("enabled"))
+            self.gamepad_available = bool(message.get("gamepad_available", self.gamepad_available))
+            self.gamepad_backend = str(message.get("gamepad_backend") or self.gamepad_backend)
+            self.info.update({key: message.get(key) for key in ("quality", "resolution", "color_mode", "hardware", "bitrate_kbps") if key in message})
+            self.info["game_mode"] = self.game_mode
+            if self.on_game_mode_changed is not None:
+                try:
+                    self.on_game_mode_changed(message)
+                except Exception:
+                    pass
         elif kind == "monitor_changed":
             monitor = int(message.get("monitor") or 0)
             self.info["monitor"] = monitor
@@ -823,6 +866,9 @@ class RemoteClient:
     def send_mouse_move(self, nx: float, ny: float) -> None:
         self._send({"type": "mouse", "action": "move", "x": round(clamp01(nx), 5), "y": round(clamp01(ny), 5)})
 
+    def send_mouse_move_relative(self, dx: float, dy: float) -> None:
+        self._send({"type": "mouse", "action": "move", "relative": True, "dx": round(float(dx), 3), "dy": round(float(dy), 3)})
+
     def send_mouse_button(self, action: str, button: str, nx: float, ny: float) -> None:
         self._send(
             {
@@ -833,6 +879,16 @@ class RemoteClient:
                 "y": round(clamp01(ny), 5),
             }
         )
+
+    def send_mouse_button_relative(self, action: str, button: str) -> None:
+        self._send({"type": "mouse", "action": action, "button": button, "relative": True})
+
+    def set_game_mode(self, enabled: bool) -> None:
+        self.game_mode = bool(enabled)
+        self._send({"type": "set_game_mode", "enabled": self.game_mode})
+
+    def send_gamepad(self, buttons: dict, axes: dict) -> None:
+        self._send({"type": "gamepad", "buttons": dict(buttons), "axes": dict(axes)})
 
     def send_wheel(self, delta: int) -> None:
         self._send({"type": "wheel", "delta": int(delta)})
