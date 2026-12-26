@@ -4,6 +4,7 @@ cd /d "%~dp0"
 python -m PyInstaller --noconfirm --clean --onefile --windowed --name LanDesk ^
   --icon assets\landesk.ico ^
   --add-data "assets;assets" ^
+  --add-data "landesk_coreigem;landesk_core/vigem" ^
   --hidden-import PIL._tkinter_finder ^
   --hidden-import dxcam.processor._numpy_kernels ^
   --hidden-import win32clipboard ^

@@ -1,7 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_all
 
-datas = [('assets', 'assets')]
+datas = [('assets', 'assets'), ('landesk_core/vigem', 'landesk_core/vigem')]
 binaries = []
 hiddenimports = ['PIL._tkinter_finder', 'dxcam.processor._numpy_kernels', 'win32clipboard', 'win32api', 'win32con']
 tmp_ret = collect_all('tkinterdnd2')
