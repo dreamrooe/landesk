@@ -508,7 +508,15 @@ class HostV2Tests(unittest.IsolatedAsyncioTestCase):
             probe.close()
             self.skipTest("IPv6 loopback unavailable")
         probe.close()
+        from landesk_core import edition as E
         self.start_server(bind_host="0.0.0.0")
+        if not E.SUPPORTS_PUBLIC_IPV6:
+            self.assertEqual(len(self.server._servers), 1)
+            client = RemoteClient()
+            with self.assertRaises(Exception):
+                client.connect("::1", self.port, "view", "IPv6Test", timeout=5)
+            client.disconnect()
+            return
         self.assertEqual(len(self.server._servers), 2)
         frames = []
         client = RemoteClient(on_frame=lambda *args: frames.append(args))

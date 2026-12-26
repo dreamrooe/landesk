@@ -154,7 +154,7 @@ static UIColor *ldColor(uint32_t hex) {
         [self.stackView.widthAnchor constraintEqualToAnchor:self.scrollView.frameLayoutGuide.widthAnchor constant:-40.0],
     ]];
 
-    UILabel *title = [self labelWithText:@"蓝桌" size:32 weight:UIFontWeightHeavy color:ldColor(0x38BDF8)];
+    UILabel *title = [self labelWithText:@"蓝桌局域网版" size:32 weight:UIFontWeightHeavy color:ldColor(0x38BDF8)];
     [self.stackView addArrangedSubview:title];
     UILabel *subtitle = [self labelWithText:@"局域网远程桌面 · 苹果手机控制端" size:16 weight:UIFontWeightSemibold color:ldColor(0xE2E8F0)];
     [self.stackView addArrangedSubview:subtitle];
@@ -245,7 +245,7 @@ static UIColor *ldColor(uint32_t hex) {
     [form addArrangedSubview:fpsRow];
     UILabel *fpsNote = [self labelWithText:@"刷新率由控制端选择，默认 120 帧/秒；带宽不足时自动降低码率并跳帧，分辨率不变。" size:12 weight:UIFontWeightRegular color:ldColor(0x94A3B8)];
     [form addArrangedSubview:fpsNote];
-    UILabel *noPasswordLabel = [self labelWithText:@"无需密码：输入网络地址和端口即可直接连接；使用公网第六版地址时会提醒加密风险。" size:12 weight:UIFontWeightRegular color:ldColor(0x94A3B8)];
+    UILabel *noPasswordLabel = [self labelWithText:@"无需密码：输入网络地址和端口即可直接连接；局域网版仅支持同一局域网内连接。" size:12 weight:UIFontWeightRegular color:ldColor(0x94A3B8)];
     [form addArrangedSubview:noPasswordLabel];
 
     UILabel *modeLabel = [self labelWithText:@"连接模式" size:12 weight:UIFontWeightRegular color:ldColor(0x94A3B8)];
@@ -481,14 +481,8 @@ static UIColor *ldColor(uint32_t hex) {
         return;
     }
     if ([ip containsString:@":"]) {
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"公网连接安全提醒"
-                                                                       message:@"你正在使用公网第六版地址连接，手机端当前未提供加密传输，画面、键盘和文件可能被网络中的其他人截获。\n\n建议仅在可信网络使用，或改用电脑客户端开启加密传输。\n\n仍要继续连接吗？"
-                                                                preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-        [alert addAction:[UIAlertAction actionWithTitle:@"继续连接" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-            [self startConnectWithIP:ip port:port];
-        }]];
-        [self presentViewController:alert animated:YES completion:nil];
+        [self setStatus:@"局域网版仅支持局域网 IPv4 地址，公网直连请使用公网版。" color:ldColor(0xEF4444)];
+        [self.ipField becomeFirstResponder];
         return;
     }
     [self startConnectWithIP:ip port:port];

@@ -38,7 +38,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:fontFamily="sans-serif-medium"
-                    android:text="蓝桌"
+                    android:text="蓝桌局域网版"
                     android:textColor="@color/white"
                     android:textSize="28sp"
                     android:textStyle="bold" />
@@ -102,7 +102,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="请确保手机 / 电视与电脑连接在同一局域网，或输入公网第六版地址。"
+                    android:text="请确保手机 / 电视与电脑连接在同一局域网。"
                     android:textColor="@color/muted"
                     android:textSize="12sp" />
             </LinearLayout>
@@ -279,7 +279,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:text="无需密码：输入网络地址和端口即可直接连接；使用公网第六版地址时会提醒加密风险。"
+                android:text="无需密码：输入网络地址和端口即可直接连接；局域网版仅支持同一局域网内连接。"
                 android:textColor="@color/muted"
                 android:textSize="12sp" />
 

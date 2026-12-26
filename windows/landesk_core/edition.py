@@ -7,7 +7,7 @@ advertises local network addresses.
 
 from __future__ import annotations
 
-EDITION = "public"
+EDITION = "lan"
 IS_PUBLIC = EDITION == "public"
 IS_LAN = EDITION == "lan"
 SUPPORTS_PUBLIC_IPV6 = IS_PUBLIC
