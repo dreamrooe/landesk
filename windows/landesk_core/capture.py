@@ -1,0 +1,386 @@
+"""Screen capture and JPEG encoding for the host."""
+
+from __future__ import annotations
+
+import ctypes
+import io
+import os
+import threading
+import time
+from typing import Callable, Optional
+
+from PIL import Image, ImageDraw, ImageGrab
+
+from .winapi import get_cursor_pos, get_virtual_screen_rect
+
+try:
+    import numpy as np
+except Exception:  # pragma: no cover - optional fast path
+    np = None
+
+try:
+    import simplejpeg
+except Exception:  # pragma: no cover - optional fast path
+    simplejpeg = None
+
+try:
+    import dxcam
+except Exception:  # pragma: no cover - optional fast path
+    dxcam = None
+
+try:
+    import mss
+except Exception:  # pragma: no cover - optional fast path
+    mss = None
+
+_CURSOR_POLYGON = [(0, 0), (0, 17), (4.5, 13), (7.5, 20), (10.2, 19), (7.2, 12), (13, 12)]
+
+try:
+    _winmm = ctypes.windll.winmm
+except Exception:  # pragma: no cover - non-Windows
+    _winmm = None
+
+
+def _make_cursor_overlay():
+    if np is None:
+        return None
+    image = Image.new("RGBA", (14, 21), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    points = [(x, y) for x, y in _CURSOR_POLYGON]
+    draw.polygon(points, fill=(255, 255, 255, 255))
+    draw.line(points + [points[0]], fill=(0, 0, 0, 255), width=2)
+    return np.array(image, dtype=np.uint8)
+
+
+_CURSOR_OVERLAY = _make_cursor_overlay()
+
+
+def _debug_log(message: str) -> None:
+    path = os.environ.get("LANDESK_CAPTURE_LOG")
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(message + "\n")
+    except Exception:
+        pass
+
+
+def _subsampling_name(value: int) -> str:
+    if value == 0:
+        return "444"
+    if value == 1:
+        return "422"
+    return "420"
+
+
+def encode_jpeg_rgb(frame, quality: int = 90, subsampling: int = 2) -> bytes:
+    if simplejpeg is not None and np is not None:
+        return simplejpeg.encode_jpeg(
+            frame,
+            quality=max(1, min(100, int(quality))),
+            colorspace="RGB",
+            colorsubsampling=_subsampling_name(int(subsampling)),
+        )
+    buf = io.BytesIO()
+    Image.fromarray(frame).save(buf, format="JPEG", quality=max(1, min(100, int(quality))), subsampling=int(subsampling))
+    return buf.getvalue()
+
+
+class ScreenCapturer:
+    def __init__(self, max_width: Optional[int] = None, quality: int = 100, subsampling: int = 0, draw_cursor: bool = True):
+        self.max_width = max_width
+        self.quality = quality
+        self.subsampling = subsampling
+        self.draw_cursor = draw_cursor
+        self._dxcam = None
+        self._dxcam_failed = False
+        self._mss = None
+        self._mss_failed = False
+
+    def _draw_cursor_numpy(self, frame, px: float, py: float) -> None:
+        overlay = _CURSOR_OVERLAY
+        if overlay is None or np is None:
+            return
+        height, width = frame.shape[:2]
+        overlay_height, overlay_width = overlay.shape[:2]
+        x = int(round(px))
+        y = int(round(py))
+        x0 = max(0, x)
+        y0 = max(0, y)
+        x1 = min(width, x + overlay_width)
+        y1 = min(height, y + overlay_height)
+        if x1 <= x0 or y1 <= y0:
+            return
+        sub = overlay[y0 - y:y1 - y, x0 - x:x1 - x]
+        alpha = sub[:, :, 3:4].astype(np.float32) / 255.0
+        region = frame[y0:y1, x0:x1, :3].astype(np.float32)
+        frame[y0:y1, x0:x1, :3] = (region * (1.0 - alpha) + sub[:, :, :3].astype(np.float32) * alpha).astype(np.uint8)
+
+    def _capture_dxcam_raw(self, vx: int, vy: int, vw: int, vh: int):
+        if dxcam is None or np is None or self.max_width is not None:
+            return None
+        if self._dxcam_failed:
+            return None
+        if self._dxcam is None:
+            try:
+                self._dxcam = dxcam.create(output_idx=0, output_color="RGB", processor_backend="numpy")
+            except Exception as exc:
+                _debug_log(f"dxcam create failed: {exc!r}")
+                self._dxcam_failed = True
+                return None
+        try:
+            frame = self._dxcam.grab(new_frame_only=False)
+        except Exception as exc:
+            _debug_log(f"dxcam grab failed: {exc!r}")
+            self._dxcam_failed = True
+            self._dxcam = None
+            return None
+        if frame is None:
+            return None
+        height, width = frame.shape[:2]
+        if vx != 0 or vy != 0 or width != vw or height != vh:
+            _debug_log(f"dxcam size mismatch: frame={width}x{height} virtual={vw}x{vh} origin={vx},{vy}")
+            self._dxcam_failed = True
+            return None
+        if self.draw_cursor:
+            cx, cy = get_cursor_pos()
+            self._draw_cursor_numpy(frame, cx - vx, cy - vy)
+        return frame, width, height
+
+    def _capture_mss_raw(self, vx: int, vy: int, vw: int, vh: int):
+        if mss is None or np is None:
+            return None
+        if self._mss_failed:
+            return None
+        if self._mss is None:
+            try:
+                self._mss = mss.mss()
+            except Exception as exc:
+                _debug_log(f"mss create failed: {exc!r}")
+                self._mss_failed = True
+                return None
+        try:
+            shot = self._mss.grab({"left": vx, "top": vy, "width": vw, "height": vh})
+        except Exception as exc:
+            _debug_log(f"mss grab failed: {exc!r}")
+            self._mss_failed = True
+            self._mss = None
+            return None
+        try:
+            bgra = np.frombuffer(shot.bgra, dtype=np.uint8).reshape(shot.height, shot.width, 4)
+            frame = np.ascontiguousarray(bgra[:, :, :3][:, :, ::-1])
+            if self.draw_cursor:
+                cx, cy = get_cursor_pos()
+                self._draw_cursor_numpy(frame, cx - vx, cy - vy)
+            if self.max_width and frame.shape[1] > self.max_width:
+                scale = self.max_width / float(frame.shape[1])
+                new_size = (max(1, round(frame.shape[1] * scale)), max(1, round(frame.shape[0] * scale)))
+                frame = np.asarray(Image.fromarray(frame).resize(new_size, Image.Resampling.BILINEAR))
+            return frame, frame.shape[1], frame.shape[0]
+        except Exception as exc:
+            _debug_log(f"mss raw failed: {exc!r}")
+            self._mss_failed = True
+            return None
+
+    def _capture_pil_raw(self, vx: int, vy: int):
+        try:
+            image = ImageGrab.grab(all_screens=True)
+        except Exception:
+            return None
+        if image.mode != "RGB":
+            image = image.convert("RGB")
+        width, height = image.size
+        scale = 1.0
+        if self.max_width and width > self.max_width:
+            scale = self.max_width / float(width)
+            new_size = (max(1, round(width * scale)), max(1, round(height * scale)))
+            image = image.resize(new_size, Image.Resampling.BILINEAR)
+        if self.draw_cursor:
+            cx, cy = get_cursor_pos()
+            px = (cx - vx) * scale
+            py = (cy - vy) * scale
+            if -20 <= px <= image.width + 20 and -20 <= py <= image.height + 20:
+                draw = ImageDraw.Draw(image)
+                points = [(px + x, py + y) for x, y in _CURSOR_POLYGON]
+                draw.polygon(points, fill=(255, 255, 255), outline=(0, 0, 0))
+                draw.line(points + [points[0]], fill=(0, 0, 0), width=2)
+        if np is None:
+            return image, image.width, image.height
+        return np.asarray(image), image.width, image.height
+
+    def capture_raw(self):
+        vx, vy, vw, vh = get_virtual_screen_rect()
+        backend = os.environ.get("LANDESK_CAPTURE_BACKEND", "auto").strip().lower()
+        if backend in ("auto", "dxcam"):
+            result = self._capture_dxcam_raw(vx, vy, vw, vh)
+            if result is not None:
+                return result
+        if backend in ("auto", "mss"):
+            result = self._capture_mss_raw(vx, vy, vw, vh)
+            if result is not None:
+                return result
+        return self._capture_pil_raw(vx, vy)
+
+    def capture(self) -> Optional[tuple[bytes, int, int]]:
+        result = self.capture_raw()
+        if result is None:
+            return None
+        frame, width, height = result
+        if isinstance(frame, Image.Image):
+            buf = io.BytesIO()
+            frame.save(buf, format="JPEG", quality=self.quality, subsampling=self.subsampling)
+            return buf.getvalue(), width, height
+        try:
+            if simplejpeg is not None and np is not None:
+                jpeg = simplejpeg.encode_jpeg(
+                    frame,
+                    quality=self.quality,
+                    colorspace="RGB",
+                    colorsubsampling=_subsampling_name(self.subsampling),
+                )
+            else:
+                buf = io.BytesIO()
+                Image.fromarray(frame).save(buf, format="JPEG", quality=self.quality, subsampling=self.subsampling)
+                jpeg = buf.getvalue()
+        except Exception as exc:
+            _debug_log(f"encode failed: {exc!r}")
+            return None
+        return jpeg, width, height
+
+
+class CaptureWorker:
+    """Runs screen capture on a background thread while at least one client is connected."""
+
+    def __init__(self, capturer: ScreenCapturer, on_frame: Callable, fps: float = 120.0, raw_encoder: Optional[Callable] = None):
+        self.capturer = capturer
+        self.on_frame = on_frame
+        self.raw_encoder = raw_encoder
+        self.interval = 1.0 / max(1.0, fps)
+        self._quality = 100
+        self._stop = threading.Event()
+        self._active = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        self._lock = threading.Lock()
+        self._fps = 0.0
+        self._seq = 0
+        self._timer_active = False
+
+    @property
+    def fps(self) -> float:
+        with self._lock:
+            return self._fps
+
+    def set_fps(self, fps: float) -> None:
+        with self._lock:
+            self.interval = 1.0 / max(1.0, float(fps))
+
+    def set_quality(self, quality: int) -> None:
+        quality = max(30, min(100, int(quality)))
+        with self._lock:
+            self._quality = quality
+        try:
+            self.capturer.quality = quality
+        except Exception:
+            pass
+
+    @property
+    def quality(self) -> int:
+        with self._lock:
+            return self._quality
+
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self._stop.clear()
+        if _winmm is not None and not self._timer_active:
+            try:
+                _winmm.timeBeginPeriod(1)
+                self._timer_active = True
+            except Exception:
+                pass
+        self._thread = threading.Thread(target=self._run, name="LanDeskCapture", daemon=True)
+        self._thread.start()
+
+    def set_active(self, active: bool) -> None:
+        if active:
+            self._active.set()
+        else:
+            self._active.clear()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._active.set()
+        thread = self._thread
+        if thread and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=2.0)
+        self._thread = None
+        if _winmm is not None and self._timer_active:
+            try:
+                _winmm.timeEndPeriod(1)
+            except Exception:
+                pass
+            self._timer_active = False
+
+    def _wait_until(self, deadline: float) -> bool:
+        remaining = deadline - time.perf_counter()
+        if remaining <= 0.003:
+            return False
+        if self._stop.wait(remaining - 0.001):
+            return True
+        while not self._stop.is_set() and time.perf_counter() < deadline:
+            pass
+        return self._stop.is_set()
+
+    def _run(self) -> None:
+        window_start = time.perf_counter()
+        window_frames = 0
+        while not self._stop.is_set():
+            if not self._active.wait(0.2):
+                window_start = time.perf_counter()
+                window_frames = 0
+                continue
+            started = time.perf_counter()
+            if self.raw_encoder is not None and hasattr(self.capturer, "capture_raw"):
+                try:
+                    raw = self.capturer.capture_raw()
+                except Exception as exc:
+                    _debug_log(f"capture raw failed: {exc!r}")
+                    raw = None
+                if raw is not None and self._active.is_set() and not self._stop.is_set():
+                    frame, width, height = raw
+                    self._seq = (self._seq + 1) & 0xFFFFFFFF
+                    try:
+                        outputs = self.raw_encoder(frame, width, height, self._seq)
+                    except Exception as exc:
+                        _debug_log(f"raw encode failed: {exc!r}")
+                        outputs = []
+                    for item in outputs or []:
+                        try:
+                            self.on_frame(*item)
+                        except Exception:
+                            pass
+                    if outputs:
+                        window_frames += 1
+            else:
+                try:
+                    result = self.capturer.capture()
+                except Exception as exc:
+                    _debug_log(f"capture worker failed: {exc!r}")
+                    result = None
+                if result is not None and self._active.is_set() and not self._stop.is_set():
+                    jpeg, width, height = result
+                    self._seq = (self._seq + 1) & 0xFFFFFFFF
+                    try:
+                        self.on_frame(jpeg, width, height, self._seq)
+                    except Exception:
+                        pass
+                    window_frames += 1
+            now = time.perf_counter()
+            if now - window_start >= 1.0:
+                with self._lock:
+                    self._fps = window_frames / (now - window_start)
+                window_start = now
+                window_frames = 0
+            if self._wait_until(started + self.interval):
+                break

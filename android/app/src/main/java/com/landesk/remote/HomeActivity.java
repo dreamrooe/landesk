@@ -1,0 +1,487 @@
+package com.landesk.remote;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.KeyEvent;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
+import android.widget.Spinner;
+import android.widget.TextView;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** Home screen: discover hosts, enter IP/port, choose control or view-only mode. */
+public class HomeActivity extends Activity implements RemoteSession.Listener {
+    private RemoteSession session;
+    private EditText etIp;
+    private EditText etPort;
+    private Spinner spFps;
+    private RadioGroup rgMode;
+    private RadioButton rbControl;
+    private RadioButton rbView;
+    private TextView tvModeDesc;
+    private TextView tvConnectStatus;
+    private TextView tvHostsEmpty;
+    private LinearLayout hostsContainer;
+    private Button btnConnect;
+    private Button btnRefresh;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private ExecutorService executor;
+    private SharedPreferences prefs;
+    private final List<Discovery.Host> discovered = new ArrayList<>();
+    private boolean discovering = false;
+    private boolean launchingViewer = false;
+    private boolean resumed = false;
+    private boolean hasTouchscreen = true;
+    private int selectedFps = Protocol.DEFAULT_FPS;
+
+    private final Runnable discoveryRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!resumed) {
+                return;
+            }
+            refreshHosts();
+            handler.postDelayed(this, 4500);
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_home);
+        session = RemoteSession.getInstance();
+        prefs = getSharedPreferences("landesk", MODE_PRIVATE);
+        executor = Executors.newSingleThreadExecutor();
+        hasTouchscreen = getPackageManager().hasSystemFeature("android.hardware.touchscreen");
+
+        etIp = findViewById(R.id.etIp);
+        etPort = findViewById(R.id.etPort);
+        spFps = findViewById(R.id.spFps);
+        rgMode = findViewById(R.id.rgMode);
+        rbControl = findViewById(R.id.rbControl);
+        rbView = findViewById(R.id.rbView);
+        tvModeDesc = findViewById(R.id.tvModeDesc);
+        tvConnectStatus = findViewById(R.id.tvConnectStatus);
+        tvHostsEmpty = findViewById(R.id.tvHostsEmpty);
+        hostsContainer = findViewById(R.id.hostsContainer);
+        btnConnect = findViewById(R.id.btnConnect);
+        btnRefresh = findViewById(R.id.btnRefresh);
+
+        etIp.setText(prefs.getString("last_ip", ""));
+        etPort.setText(String.valueOf(prefs.getInt("last_port", Protocol.DEFAULT_PORT)));
+        setupFpsSpinner();
+        String lastMode = prefs.getString("last_mode", "control");
+        rbControl.setChecked(!"view".equals(lastMode));
+        rbView.setChecked("view".equals(lastMode));
+        updateModeDesc();
+
+        btnRefresh.setOnClickListener(v -> refreshHosts());
+        btnConnect.setOnClickListener(v -> attemptConnect());
+        rgMode.setOnCheckedChangeListener((group, checkedId) -> {
+            updateModeDesc();
+            prefs.edit().putString("last_mode", rbView.isChecked() ? "view" : "control").apply();
+        });
+        etIp.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_NEXT) {
+                etPort.requestFocus();
+                return true;
+            }
+            return false;
+        });
+        etPort.setOnEditorActionListener((v, actionId, event) -> {
+            boolean enter = event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER && event.getAction() == KeyEvent.ACTION_DOWN;
+            if (actionId == EditorInfo.IME_ACTION_DONE || enter) {
+                attemptConnect();
+                return true;
+            }
+            return false;
+        });
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private void setupFpsSpinner() {
+        final String[] labels = new String[Protocol.FPS_OPTIONS.length];
+        for (int i = 0; i < Protocol.FPS_OPTIONS.length; i++) {
+            labels[i] = Protocol.FPS_OPTIONS[i] + " fps";
+        }
+        ArrayAdapter<String> adapter = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, labels) {
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                TextView view = (TextView) super.getView(position, convertView, parent);
+                view.setTextColor(getColor(R.color.text));
+                view.setTextSize(14);
+                view.setPadding(dp(8), 0, dp(8), 0);
+                return view;
+            }
+
+            @Override
+            public View getDropDownView(int position, View convertView, ViewGroup parent) {
+                TextView view = (TextView) super.getDropDownView(position, convertView, parent);
+                view.setTextColor(getColor(R.color.text));
+                view.setTextSize(14);
+                view.setBackgroundColor(getColor(R.color.card));
+                view.setPadding(dp(12), dp(10), dp(12), dp(10));
+                return view;
+            }
+        };
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spFps.setAdapter(adapter);
+        int savedFps = prefs.getInt("last_fps", Protocol.DEFAULT_FPS);
+        if (!Protocol.isValidFps(savedFps)) {
+            savedFps = Protocol.DEFAULT_FPS;
+        }
+        selectedFps = savedFps;
+        int selectedIndex = 0;
+        for (int i = 0; i < Protocol.FPS_OPTIONS.length; i++) {
+            if (Protocol.FPS_OPTIONS[i] == savedFps) {
+                selectedIndex = i;
+                break;
+            }
+        }
+        spFps.setSelection(selectedIndex, false);
+        spFps.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (position >= 0 && position < Protocol.FPS_OPTIONS.length) {
+                    selectedFps = Protocol.FPS_OPTIONS[position];
+                    prefs.edit().putInt("last_fps", selectedFps).apply();
+                }
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        resumed = true;
+        if (launchingViewer) {
+            launchingViewer = false;
+            setConnectingUi(false);
+            if (session.getState() == RemoteSession.State.CONNECTED) {
+                session.disconnect();
+            }
+            tvConnectStatus.setText("已断开连接。");
+            tvConnectStatus.setTextColor(getColor(R.color.muted));
+        } else if (session.getState() == RemoteSession.State.CONNECTED) {
+            session.disconnect();
+        }
+        session.setListener(this);
+        handler.removeCallbacks(discoveryRunnable);
+        handler.post(discoveryRunnable);
+    }
+
+    @Override
+    protected void onPause() {
+        resumed = false;
+        handler.removeCallbacks(discoveryRunnable);
+        session.clearListener(this);
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        handler.removeCallbacksAndMessages(null);
+        session.clearListener(this);
+        if (executor != null) {
+            executor.shutdownNow();
+        }
+        if (isFinishing()) {
+            RemoteSession.State state = session.getState();
+            if (state == RemoteSession.State.CONNECTED || state == RemoteSession.State.CONNECTING || state == RemoteSession.State.AUTHENTICATING) {
+                session.disconnect();
+            }
+        }
+        super.onDestroy();
+    }
+
+    @Override
+    public void onBackPressed() {
+        RemoteSession.State state = session.getState();
+        if (state == RemoteSession.State.CONNECTING || state == RemoteSession.State.AUTHENTICATING) {
+            session.disconnect();
+        }
+        super.onBackPressed();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && !hasTouchscreen && getCurrentFocus() == null) {
+            if (hostsContainer.getChildCount() > 0) {
+                hostsContainer.getChildAt(0).requestFocus();
+            } else {
+                btnRefresh.requestFocus();
+            }
+        }
+    }
+
+    private void updateModeDesc() {
+        if (rbView.isChecked()) {
+            tvModeDesc.setText("只接收电脑画面和剪贴板，不向电脑发送任何鼠标、键盘、文件或剪贴板操作。");
+        } else {
+            tvModeDesc.setText("可操作电脑的鼠标键盘、发送文件，剪贴板自动双向同步；若已有其他控制端，会自动降为仅观看。");
+        }
+    }
+
+    private void refreshHosts() {
+        if (discovering) {
+            return;
+        }
+        discovering = true;
+        if (discovered.isEmpty()) {
+            tvHostsEmpty.setText("正在搜索局域网内的电脑…");
+            tvHostsEmpty.setVisibility(View.VISIBLE);
+        }
+        executor.execute(() -> {
+            final List<Discovery.Host> hosts = Discovery.discover(getApplicationContext(), 1200);
+            runOnUiThread(() -> {
+                discovering = false;
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                updateHosts(hosts);
+            });
+        });
+    }
+
+    private boolean sameHosts(List<Discovery.Host> a, List<Discovery.Host> b) {
+        if (a.size() != b.size()) {
+            return false;
+        }
+        for (int i = 0; i < a.size(); i++) {
+            Discovery.Host x = a.get(i);
+            Discovery.Host y = b.get(i);
+            if (!x.name.equals(y.name) || !x.ip.equals(y.ip) || x.port != y.port
+                    || x.screenW != y.screenW || x.screenH != y.screenH || x.allowControl != y.allowControl) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void updateHosts(List<Discovery.Host> hosts) {
+        if (sameHosts(discovered, hosts)) {
+            if (hosts.isEmpty()) {
+                tvHostsEmpty.setText("未发现电脑，可手动输入 IP 或点击刷新。");
+                tvHostsEmpty.setVisibility(View.VISIBLE);
+            } else {
+                tvHostsEmpty.setVisibility(View.GONE);
+            }
+            return;
+        }
+        discovered.clear();
+        discovered.addAll(hosts);
+        hostsContainer.removeAllViews();
+        LayoutInflater inflater = LayoutInflater.from(this);
+        for (final Discovery.Host host : hosts) {
+            View row = inflater.inflate(R.layout.item_host, hostsContainer, false);
+            TextView name = row.findViewById(R.id.tvHostName);
+            TextView addr = row.findViewById(R.id.tvHostAddr);
+            TextView meta = row.findViewById(R.id.tvHostMeta);
+            TextView badge = row.findViewById(R.id.tvHostBadge);
+            name.setText(host.name);
+            addr.setText(host.ip + ":" + host.port);
+            String screen = host.screenW > 0 && host.screenH > 0 ? host.screenW + "×" + host.screenH + "  ·  " : "";
+            meta.setText(screen + "点击填入地址");
+            if (host.allowControl) {
+                badge.setText("可控制");
+                badge.setBackgroundResource(R.drawable.bg_badge_green);
+                badge.setTextColor(getColor(R.color.green_dark));
+            } else {
+                badge.setText("仅观看");
+                badge.setBackgroundResource(R.drawable.bg_badge_blue);
+                badge.setTextColor(getColor(R.color.blue_dark));
+            }
+            row.setOnClickListener(v -> selectHost(host));
+            hostsContainer.addView(row);
+        }
+        if (hosts.isEmpty()) {
+            tvHostsEmpty.setText("未发现电脑，可手动输入 IP 或点击刷新。");
+            tvHostsEmpty.setVisibility(View.VISIBLE);
+        } else {
+            tvHostsEmpty.setVisibility(View.GONE);
+            if (!hasTouchscreen && getCurrentFocus() == null) {
+                hostsContainer.getChildAt(0).requestFocus();
+            }
+        }
+    }
+
+    private void selectHost(Discovery.Host host) {
+        etIp.setText(host.ip);
+        etPort.setText(String.valueOf(host.port));
+        tvConnectStatus.setText("已选择 " + host.name + "，点击连接即可。");
+        tvConnectStatus.setTextColor(getColor(R.color.accent));
+        btnConnect.requestFocus();
+    }
+
+    private void setConnectingUi(boolean connecting) {
+        btnConnect.setEnabled(!connecting);
+        btnConnect.setText(connecting ? "正在连接…" : "连接");
+        btnConnect.setAlpha(connecting ? 0.65f : 1f);
+        etIp.setEnabled(!connecting);
+        etPort.setEnabled(!connecting);
+        spFps.setEnabled(!connecting);
+        spFps.setAlpha(connecting ? 0.65f : 1f);
+        rbControl.setEnabled(!connecting);
+        rbView.setEnabled(!connecting);
+        btnRefresh.setEnabled(!connecting);
+        btnRefresh.setAlpha(connecting ? 0.65f : 1f);
+    }
+
+    private void setStatus(String text, int colorRes) {
+        tvConnectStatus.setText(text);
+        tvConnectStatus.setTextColor(getColor(colorRes));
+    }
+
+    private void attemptConnect() {
+        RemoteSession.State state = session.getState();
+        if (launchingViewer || state == RemoteSession.State.CONNECTING || state == RemoteSession.State.AUTHENTICATING || state == RemoteSession.State.CONNECTED) {
+            return;
+        }
+        String ip = etIp.getText().toString().trim();
+        String portText = etPort.getText().toString().trim();
+        if (ip.isEmpty()) {
+            setStatus("请输入电脑的 IP 地址，或从上方列表选择发现的电脑。", R.color.red);
+            etIp.requestFocus();
+            return;
+        }
+        int port;
+        try {
+            port = Integer.parseInt(portText);
+        } catch (NumberFormatException e) {
+            setStatus("端口必须是 1-65535 的数字。", R.color.red);
+            etPort.requestFocus();
+            return;
+        }
+        if (port < 1 || port > 65535) {
+            setStatus("端口必须是 1-65535 的数字。", R.color.red);
+            etPort.requestFocus();
+            return;
+        }
+        String mode = rbView.isChecked() ? "view" : "control";
+        int fps = Protocol.isValidFps(selectedFps) ? selectedFps : Protocol.DEFAULT_FPS;
+        prefs.edit()
+                .putString("last_ip", ip)
+                .putInt("last_port", port)
+                .putString("last_mode", mode)
+                .putInt("last_fps", fps)
+                .apply();
+        setConnectingUi(true);
+        setStatus(String.format(Locale.ROOT, "正在连接 %s:%d…", ip, port), R.color.accent);
+        String name = (android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL).trim();
+        if (name.length() > 40) {
+            name = name.substring(0, 40);
+        }
+        session.connect(ip, port, mode, name, fps);
+    }
+
+    // ------------------------------------------------------------ session events
+    @Override
+    public void onStateChanged(RemoteSession.State state, String message) {
+        switch (state) {
+            case CONNECTING:
+                setStatus("正在连接…", R.color.accent);
+                break;
+            case AUTHENTICATING:
+                setStatus("正在连接…", R.color.accent);
+                break;
+            case CONNECTED:
+                setStatus("已连接，正在打开画面…", R.color.green);
+                break;
+            case ERROR:
+                launchingViewer = false;
+                setConnectingUi(false);
+                setStatus("连接失败：" + (message == null || message.isEmpty() ? "未知错误" : message), R.color.red);
+                break;
+            case DISCONNECTED:
+                if (!launchingViewer) {
+                    setConnectingUi(false);
+                    setStatus(message == null || message.isEmpty() ? "已断开连接。" : message, R.color.muted);
+                }
+                break;
+            default:
+                break;
+        }
+    }
+
+    @Override
+    public void onAuthenticated(RemoteSession.HelloInfo info) {
+        if (launchingViewer) {
+            return;
+        }
+        launchingViewer = true;
+        setStatus("已连接，正在打开画面…", R.color.green);
+        Intent intent = new Intent(this, ViewerActivity.class);
+        startActivity(intent);
+    }
+
+    @Override
+    public void onFrame(Bitmap bitmap, int seq) {
+        if (bitmap != null && !bitmap.isRecycled()) {
+            bitmap.recycle();
+        }
+    }
+
+    @Override
+    public void onStats(float fps, float kbps) {
+    }
+
+    @Override
+    public void onClipboard(String text) {
+    }
+
+    @Override
+    public void onToast(String text) {
+    }
+
+    @Override
+    public void onModeChanged(String mode, String reason) {
+    }
+
+    @Override
+    public void onFileStarted(String name, long size, int index, int total) {
+    }
+
+    @Override
+    public void onFileProgress(String name, long sent, long total, int index, int totalFiles) {
+    }
+
+    @Override
+    public void onFileDone(String name, int index, int total) {
+    }
+
+    @Override
+    public void onFileError(String name, String message) {
+    }
+
+    @Override
+    public void onFileBatchDone(int count, long totalSize) {
+    }
+}
