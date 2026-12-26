@@ -156,7 +156,7 @@ static UIColor *ldColor(uint32_t hex) {
 
     UILabel *title = [self labelWithText:@"蓝桌局域网版" size:32 weight:UIFontWeightHeavy color:ldColor(0x38BDF8)];
     [self.stackView addArrangedSubview:title];
-    UILabel *subtitle = [self labelWithText:@"局域网远程桌面 · 苹果手机控制端" size:16 weight:UIFontWeightSemibold color:ldColor(0xE2E8F0)];
+    UILabel *subtitle = [self labelWithText:@"局域网版 · 苹果手机控制端" size:16 weight:UIFontWeightSemibold color:ldColor(0xE2E8F0)];
     [self.stackView addArrangedSubview:subtitle];
     UILabel *note = [self labelWithText:@"仅作为控制端，不能被其他设备控制 · 支持控制 / 仅观看" size:12 weight:UIFontWeightRegular color:ldColor(0x94A3B8)];
     [self.stackView addArrangedSubview:note];
@@ -243,7 +243,7 @@ static UIColor *ldColor(uint32_t hex) {
     [self.fpsButton setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
     [fpsRow addArrangedSubview:self.fpsButton];
     [form addArrangedSubview:fpsRow];
-    UILabel *fpsNote = [self labelWithText:@"刷新率由控制端选择，默认 120 帧/秒；带宽不足时自动降低码率并跳帧，分辨率不变。" size:12 weight:UIFontWeightRegular color:ldColor(0x94A3B8)];
+    UILabel *fpsNote = [self labelWithText:@"刷新率由控制端选择，默认 120 FPS；带宽不足时自动降低码率并跳帧，分辨率不变。" size:12 weight:UIFontWeightRegular color:ldColor(0x94A3B8)];
     [form addArrangedSubview:fpsNote];
     UILabel *noPasswordLabel = [self labelWithText:@"无需密码：输入网络地址和端口即可直接连接；局域网版仅支持同一局域网内连接。" size:12 weight:UIFontWeightRegular color:ldColor(0x94A3B8)];
     [form addArrangedSubview:noPasswordLabel];
@@ -306,17 +306,17 @@ static UIColor *ldColor(uint32_t hex) {
 }
 
 - (void)updateFpsButtonTitle {
-    [self.fpsButton setTitle:[NSString stringWithFormat:@"%ld 帧/秒", (long)self.selectedFps] forState:UIControlStateNormal];
+    [self.fpsButton setTitle:[NSString stringWithFormat:@"%ld FPS", (long)self.selectedFps] forState:UIControlStateNormal];
 }
 
 - (void)showFpsPicker {
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"刷新率（当前 %ld 帧/秒）", (long)self.selectedFps]
-                                                                   message:@"由控制端选择，默认 120 帧/秒；带宽不足时自动降低码率并跳帧"
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"刷新率（当前 %ld FPS）", (long)self.selectedFps]
+                                                                   message:@"由控制端选择，默认 120 FPS；带宽不足时自动降低码率并跳帧"
                                                             preferredStyle:UIAlertControllerStyleActionSheet];
     __weak typeof(self) weakSelf = self;
     for (NSNumber *number in [LanDeskSession fpsOptions]) {
         NSInteger fps = number.integerValue;
-        NSString *title = [NSString stringWithFormat:@"%ld 帧/秒%@", (long)fps, fps == self.selectedFps ? @" ✓" : @""];
+        NSString *title = [NSString stringWithFormat:@"%ld FPS%@", (long)fps, fps == self.selectedFps ? @" ✓" : @""];
         [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
             typeof(self) strongSelf = weakSelf;
             if (strongSelf == nil) {

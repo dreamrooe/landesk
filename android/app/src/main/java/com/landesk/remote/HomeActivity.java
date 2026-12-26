@@ -126,7 +126,7 @@ public class HomeActivity extends Activity implements RemoteSession.Listener {
     private void setupFpsSpinner() {
         final String[] labels = new String[Protocol.FPS_OPTIONS.length];
         for (int i = 0; i < Protocol.FPS_OPTIONS.length; i++) {
-            labels[i] = Protocol.FPS_OPTIONS[i] + " 帧/秒";
+            labels[i] = Protocol.FPS_OPTIONS[i] + " FPS";
         }
         ArrayAdapter<String> adapter = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, labels) {
             @Override

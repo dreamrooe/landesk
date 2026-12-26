@@ -56,6 +56,9 @@ def default_config() -> dict:
         "adaptive_bitrate": True,
         "bandwidth_limit_kbps": 0,
         "high_latency_input_block_ms": 0,
+        "viewer_shortcuts_enabled": False,
+        "viewer_shortcut_menu": "F10",
+        "viewer_shortcut_disconnect": "Ctrl+Shift+Q",
         "audio": True,
         "mic": False,
         "monitor": 0,
@@ -118,6 +121,12 @@ def load_config() -> dict:
                     cfg[key] = data[key]
             if isinstance(data.get("custom_crf"), int):
                 cfg["custom_crf"] = max(12, min(40, data["custom_crf"]))
+            if isinstance(data.get("viewer_shortcuts_enabled"), bool):
+                cfg["viewer_shortcuts_enabled"] = data["viewer_shortcuts_enabled"]
+            if isinstance(data.get("viewer_shortcut_menu"), str) and data["viewer_shortcut_menu"].strip():
+                cfg["viewer_shortcut_menu"] = data["viewer_shortcut_menu"].strip()[:40]
+            if isinstance(data.get("viewer_shortcut_disconnect"), str) and data["viewer_shortcut_disconnect"].strip():
+                cfg["viewer_shortcut_disconnect"] = data["viewer_shortcut_disconnect"].strip()[:40]
             cfg["codec"] = normalize_codec(data.get("codec"), cfg["codec"])
             cfg["quality"] = normalize_quality(data.get("quality"), cfg["quality"])
             cfg["resolution"] = normalize_resolution(data.get("resolution"), cfg["resolution"])

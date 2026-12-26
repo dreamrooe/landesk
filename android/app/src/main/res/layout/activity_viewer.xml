@@ -25,27 +25,10 @@
         android:background="@drawable/bg_toolbar"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingLeft="8dp"
+        android:paddingLeft="104dp"
         android:paddingTop="6dp"
         android:paddingRight="8dp"
         android:paddingBottom="6dp">
-
-        <Button
-            android:id="@+id/btnDisconnect"
-            android:layout_width="wrap_content"
-            android:layout_height="38dp"
-            android:background="@drawable/bg_button_danger"
-            android:clickable="true"
-            android:focusable="false"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:paddingLeft="8dp"
-            android:paddingRight="8dp"
-            android:stateListAnimator="@null"
-            android:text="断开"
-            android:textColor="@color/btn_danger_text"
-            android:textSize="12sp"
-            android:textStyle="bold" />
 
         <Button
             android:id="@+id/btnCollapseBar"
@@ -166,11 +149,32 @@
     </LinearLayout>
 
     <Button
+        android:id="@+id/btnDisconnect"
+        android:layout_width="wrap_content"
+        android:layout_height="38dp"
+        android:layout_gravity="top|start"
+        android:layout_marginStart="8dp"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/bg_button_danger"
+        android:clickable="true"
+        android:elevation="6dp"
+        android:focusable="false"
+        android:minWidth="0dp"
+        android:minHeight="0dp"
+        android:paddingLeft="10dp"
+        android:paddingRight="10dp"
+        android:stateListAnimator="@null"
+        android:text="退出远控"
+        android:textColor="@color/btn_danger_text"
+        android:textSize="12sp"
+        android:textStyle="bold" />
+
+    <Button
         android:id="@+id/btnExpandBar"
         android:layout_width="wrap_content"
         android:layout_height="34dp"
         android:layout_gravity="top|start"
-        android:layout_marginStart="8dp"
+        android:layout_marginStart="104dp"
         android:layout_marginTop="8dp"
         android:alpha="0.9"
         android:background="@drawable/bg_button_secondary"

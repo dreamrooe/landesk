@@ -330,6 +330,11 @@ class HostServer:
         with self._config_lock:
             return str(self._config.get("host_name") or default_host_name())
 
+    def set_host_name(self, name: str) -> None:
+        value = str(name or "").strip() or default_host_name()
+        with self._config_lock:
+            self._config["host_name"] = value
+
     @property
     def is_running(self) -> bool:
         return self._running

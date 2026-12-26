@@ -137,10 +137,11 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
             } else {
                 rightInset = insets.getSystemWindowInsetRight();
             }
-            v.setPadding(dp(8), dp(6), dp(8) + rightInset, dp(6));
+            v.setPadding(dp(104), dp(6), dp(8) + rightInset, dp(6));
             return insets;
         });
         btnDisconnect = findViewById(R.id.btnDisconnect);
+        btnDisconnect.bringToFront();
         btnKeyboard = findViewById(R.id.btnKeyboard);
         btnZoom = findViewById(R.id.btnZoom);
         btnTools = findViewById(R.id.btnTools);
@@ -448,7 +449,7 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
 
     @Override
     public void onStats(float fps, float kbps) {
-        tvViewerStats.setText(String.format(Locale.US, "%.0f 帧/秒 · %.0f 千字节/秒", fps, kbps));
+        tvViewerStats.setText(String.format(Locale.US, "%.0f FPS · %.0f KB/s", fps, kbps));
     }
 
     @Override
@@ -650,6 +651,7 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         topBar.setVisibility(View.GONE);
         btnExpandBar.setVisibility(View.VISIBLE);
         btnExpandBar.bringToFront();
+        btnDisconnect.bringToFront();
         remoteView.setFullscreen(true);
         enterImmersiveMode();
     }
@@ -658,6 +660,7 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         topBar.setVisibility(View.VISIBLE);
         btnExpandBar.setVisibility(View.GONE);
         topBar.bringToFront();
+        btnDisconnect.bringToFront();
         remoteView.setFullscreen(false);
         enterImmersiveMode();
     }
@@ -887,7 +890,7 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         final String[] labels = new String[options.length];
         int checked = 0;
         for (int i = 0; i < options.length; i++) {
-            labels[i] = options[i] + " 帧/秒";
+            labels[i] = options[i] + " FPS";
             if (options[i] == currentFps) {
                 checked = i;
             }
@@ -900,7 +903,7 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
                         currentFps = fps;
                         SharedPreferences prefs = getSharedPreferences("landesk", MODE_PRIVATE);
                         prefs.edit().putInt("last_fps", fps).apply();
-                        showHint("已请求 " + fps + " 帧/秒");
+                        showHint("已请求 " + fps + " FPS");
                     } else {
                         showHint("无法设置刷新率");
                     }
@@ -1313,7 +1316,7 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
 
         addToolSection(root, "键盘与快捷键");
         addToolButton(root, "键盘", canControl, this::showKeyboardInput);
-        addToolButton(root, "刷新率（当前 " + currentFps + " 帧/秒）", true, this::showFpsDialog);
+        addToolButton(root, "刷新率（当前 " + currentFps + " FPS）", true, this::showFpsDialog);
         addToolButton(root, "复制", canControl, () -> session.sendCombo("ctrl", "c"));
         addToolButton(root, "粘贴", canControl, () -> session.sendCombo("ctrl", "v"));
         addToolButton(root, "剪切", canControl, () -> session.sendCombo("ctrl", "x"));

@@ -46,7 +46,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="局域网远程桌面"
+                    android:text="局域网版"
                     android:textColor="@color/accent"
                     android:textSize="14sp"
                     android:textStyle="bold" />
@@ -271,7 +271,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:text="刷新率由控制端选择，默认 120 帧/秒，最高 240 帧/秒；优先使用硬件低延迟解码，不支持时自动回退图片画面。"
+                android:text="刷新率由控制端选择，默认 120 FPS，最高 240 FPS；优先使用硬件低延迟解码，不支持时自动回退图片画面。"
                 android:textColor="@color/muted"
                 android:textSize="12sp" />
 
