@@ -9,6 +9,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)remoteView:(RemoteView *)view didTapAtX:(CGFloat)x y:(CGFloat)y;
 - (void)remoteView:(RemoteView *)view didBeginDragAtX:(CGFloat)x y:(CGFloat)y;
 - (void)remoteView:(RemoteView *)view didMoveDragToX:(CGFloat)x y:(CGFloat)y;
+- (void)remoteView:(RemoteView *)view didMoveRelativeX:(CGFloat)dx y:(CGFloat)dy;
 - (void)remoteView:(RemoteView *)view didEndDragAtX:(CGFloat)x y:(CGFloat)y;
 - (void)remoteView:(RemoteView *)view didRightClickAtX:(CGFloat)x y:(CGFloat)y;
 - (void)remoteView:(RemoteView *)view didRightMouseDownAtX:(CGFloat)x y:(CGFloat)y;
@@ -22,6 +23,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, assign) BOOL controlEnabled;
 @property(nonatomic, assign) CGFloat cursorX;
 @property(nonatomic, assign) CGFloat cursorY;
+@property(nonatomic, assign) BOOL cursorVisible;
+@property(nonatomic, assign) BOOL cursorRelative;
 @property(nonatomic, assign, readonly) CGFloat zoom;
 @property(nonatomic, assign, readonly) BOOL videoActive;
 @property(nonatomic, assign, readonly) BOOL fullscreen;

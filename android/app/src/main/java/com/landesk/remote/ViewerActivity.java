@@ -8,11 +8,14 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -23,7 +26,9 @@ import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
 import android.text.style.UnderlineSpan;
+import android.view.DisplayCutout;
 import android.view.Gravity;
+import android.view.InputDevice;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.KeyEvent;
@@ -52,6 +57,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+
+import org.json.JSONObject;
 
 /** Full-screen remote viewer with touch, D-pad, soft keyboard and remote tools. */
 public class ViewerActivity extends Activity implements RemoteSession.Listener {
@@ -99,11 +106,51 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
     private boolean clipboardInitialized = false;
     private boolean clipboardListenerRegistered = false;
     private boolean filePickerOpen = false;
+    private int rotationMode = 0;
+    private int topBarInsetRight = 0;
+    private boolean gameMode = false;
+    private boolean gamepadAvailable = false;
+    private boolean gamepadHintShown = false;
+    private long lastGamepadSend = 0L;
+    private final Set<String> gamepadButtons = new LinkedHashSet<>();
+    private final Map<String, Float> gamepadAxes = new HashMap<>();
+    private static final String[] GAMEPAD_BUTTONS = new String[]{
+            "a", "b", "x", "y", "lb", "rb", "back", "start", "ls", "rs", "guide", "up", "down", "left", "right"
+    };
+    private LinearLayout netPanel;
+    private TextView netText;
+    private TextView netWarn;
+    private Button netLowerBtn;
+    private int netTopInset = 0;
+    private float netLatency = 0f;
+    private float netFps = 0f;
+    private float netKbps = 0f;
+    private int netDropped = 0;
+    private int netTargetFps = 120;
+    private String netQuality = "high";
+    private int netUnstableCount = 0;
+    private boolean netInitialShown = false;
+    private final Runnable netHideRunnable = () -> {
+        if (netUnstableCount == 0 && netPanel != null) {
+            netPanel.setVisibility(View.GONE);
+        }
+    };
+    private final Runnable pingRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (session != null && session.getState() == RemoteSession.State.CONNECTED) {
+                session.sendPing();
+                handler.postDelayed(this, 1000);
+            }
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         session = RemoteSession.getInstance();
+        rotationMode = getSharedPreferences("landesk", MODE_PRIVATE).getInt("viewer_rotation_mode", 0);
+        applyRotationMode();
         setContentView(R.layout.activity_viewer);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
@@ -137,7 +184,8 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
             } else {
                 rightInset = insets.getSystemWindowInsetRight();
             }
-            v.setPadding(dp(104), dp(6), dp(8) + rightInset, dp(6));
+            topBarInsetRight = rightInset;
+            applyOrientationLayout();
             return insets;
         });
         btnDisconnect = findViewById(R.id.btnDisconnect);
@@ -153,6 +201,8 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         btnKbClose = findViewById(R.id.btnKbClose);
         keyboardShortcutRow = findViewById(R.id.keyboardShortcutRow);
         keyboardSink = findViewById(R.id.keyboardSink);
+        buildNetworkPanel();
+        applyOrientationLayout();
         setupKeyboardSink();
         setupKeyboardBar();
 
@@ -219,6 +269,140 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
     }
 
     @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        int source = event.getSource();
+        if ((source & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+                || (source & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD) {
+            if (handleGamepadMotion(event)) {
+                return true;
+            }
+        }
+        return super.dispatchGenericMotionEvent(event);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        String name = gamepadButtonName(event.getKeyCode());
+        if (name != null) {
+            if (!gameMode) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN && !gamepadHintShown) {
+                    gamepadHintShown = true;
+                    showHint("请先在“工具 → 游戏模式”中开启游戏模式再使用手柄");
+                }
+                return super.dispatchKeyEvent(event);
+            }
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                gamepadButtons.add(name);
+                sendGamepadState(true);
+                return true;
+            }
+            if (event.getAction() == KeyEvent.ACTION_UP) {
+                gamepadButtons.remove(name);
+                sendGamepadState(true);
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    private static String gamepadButtonName(int keyCode) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_BUTTON_A: return "a";
+            case KeyEvent.KEYCODE_BUTTON_B: return "b";
+            case KeyEvent.KEYCODE_BUTTON_X: return "x";
+            case KeyEvent.KEYCODE_BUTTON_Y: return "y";
+            case KeyEvent.KEYCODE_BUTTON_L1: return "lb";
+            case KeyEvent.KEYCODE_BUTTON_R1: return "rb";
+            case KeyEvent.KEYCODE_BUTTON_L2: return "lt";
+            case KeyEvent.KEYCODE_BUTTON_R2: return "rt";
+            case KeyEvent.KEYCODE_BUTTON_SELECT: return "back";
+            case KeyEvent.KEYCODE_BUTTON_START: return "start";
+            case KeyEvent.KEYCODE_BUTTON_THUMBL: return "ls";
+            case KeyEvent.KEYCODE_BUTTON_THUMBR: return "rs";
+            case KeyEvent.KEYCODE_BUTTON_MODE: return "guide";
+            case KeyEvent.KEYCODE_DPAD_UP: return "up";
+            case KeyEvent.KEYCODE_DPAD_DOWN: return "down";
+            case KeyEvent.KEYCODE_DPAD_LEFT: return "left";
+            case KeyEvent.KEYCODE_DPAD_RIGHT: return "right";
+            default: return null;
+        }
+    }
+
+    private boolean handleGamepadMotion(MotionEvent event) {
+        if (!gameMode) {
+            return false;
+        }
+        float lx = deadzone(event.getAxisValue(MotionEvent.AXIS_X));
+        float ly = deadzone(event.getAxisValue(MotionEvent.AXIS_Y));
+        float rx = deadzone(event.getAxisValue(MotionEvent.AXIS_Z));
+        float ry = deadzone(event.getAxisValue(MotionEvent.AXIS_RZ));
+        float hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X);
+        float hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
+        float lt = Math.max(event.getAxisValue(MotionEvent.AXIS_LTRIGGER), event.getAxisValue(MotionEvent.AXIS_BRAKE));
+        float rt = Math.max(event.getAxisValue(MotionEvent.AXIS_RTRIGGER), event.getAxisValue(MotionEvent.AXIS_GAS));
+        gamepadAxes.put("lx", lx);
+        gamepadAxes.put("ly", -ly);
+        gamepadAxes.put("rx", rx);
+        gamepadAxes.put("ry", -ry);
+        gamepadAxes.put("lt", clamp01(lt));
+        gamepadAxes.put("rt", clamp01(rt));
+        if (hatX < -0.5f) gamepadButtons.add("left"); else gamepadButtons.remove("left");
+        if (hatX > 0.5f) gamepadButtons.add("right"); else gamepadButtons.remove("right");
+        if (hatY < -0.5f) gamepadButtons.add("up"); else gamepadButtons.remove("up");
+        if (hatY > 0.5f) gamepadButtons.add("down"); else gamepadButtons.remove("down");
+        sendGamepadState(false);
+        return true;
+    }
+
+    private static float deadzone(float value) {
+        if (Float.isNaN(value) || Math.abs(value) < 0.08f) {
+            return 0f;
+        }
+        return Math.max(-1f, Math.min(1f, value));
+    }
+
+    private static float clamp01(float value) {
+        return Math.max(0f, Math.min(1f, value));
+    }
+
+    private void sendGamepadState(boolean force) {
+        long now = SystemClock.uptimeMillis();
+        if (!force && now - lastGamepadSend < 12L) {
+            return;
+        }
+        lastGamepadSend = now;
+        try {
+            JSONObject buttons = new JSONObject();
+            for (String name : GAMEPAD_BUTTONS) {
+                buttons.put(name, gamepadButtons.contains(name));
+            }
+            JSONObject axes = new JSONObject();
+            for (String name : new String[]{"lx", "ly", "rx", "ry", "lt", "rt"}) {
+                Float value = gamepadAxes.get(name);
+                axes.put(name, value == null ? 0.0 : value.doubleValue());
+            }
+            session.sendGamepad(buttons, axes);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void toggleGameMode() {
+        if (!"control".equals(mode)) {
+            showHint("当前为仅观看模式，无法开启游戏模式");
+            return;
+        }
+        gameMode = !gameMode;
+        session.setGameMode(gameMode);
+        if (gameMode) {
+            showHint("正在开启游戏模式：低延迟 + 全画质 + 手柄输入");
+        } else {
+            gamepadButtons.clear();
+            gamepadAxes.clear();
+            showHint("游戏模式已关闭");
+        }
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         if (session.getState() != RemoteSession.State.CONNECTED) {
@@ -246,10 +430,13 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         }
         remoteView.requestFocus();
         enterImmersiveMode();
+        handler.removeCallbacks(pingRunnable);
+        handler.postDelayed(pingRunnable, 1000);
     }
 
     @Override
     protected void onPause() {
+        handler.removeCallbacks(pingRunnable);
         hideKeyboardInput();
         session.clearListener(this);
         handler.removeCallbacks(hideHintRunnable);
@@ -274,6 +461,8 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
             pcKeyboardDialog.dismiss();
         }
         hideKeyboardInput();
+        handler.removeCallbacks(netHideRunnable);
+        handler.removeCallbacks(pingRunnable);
         session.setVideoSurface(null);
         remoteView.release();
         if (isFinishing() && !finishing) {
@@ -281,6 +470,20 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
             session.disconnect();
         }
         super.onDestroy();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        applyOrientationLayout();
+        if (tvHint != null) {
+            tvHint.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.9f));
+        }
+        if (remoteView != null) {
+            remoteView.requestLayout();
+        }
+        updateNetPanelMargins();
+        enterImmersiveMode();
     }
 
     @Override
@@ -329,6 +532,192 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         videoSurfaceView.setLayoutParams(lp);
     }
 
+    private void buildNetworkPanel() {
+        FrameLayout content = findViewById(android.R.id.content);
+        netPanel = new LinearLayout(this);
+        netPanel.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(0xE60F172A);
+        background.setCornerRadius(dp(10));
+        background.setStroke(dp(1), getColor(R.color.accent));
+        netPanel.setBackground(background);
+        netPanel.setPadding(dp(10), dp(8), dp(10), dp(8));
+        netText = new TextView(this);
+        netText.setTextColor(getColor(R.color.text));
+        netText.setTextSize(12);
+        netText.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.86f));
+        netPanel.addView(netText);
+        netWarn = new TextView(this);
+        netWarn.setTextColor(getColor(R.color.amber));
+        netWarn.setTextSize(12);
+        netWarn.setTypeface(null, Typeface.BOLD);
+        netWarn.setVisibility(View.GONE);
+        LinearLayout.LayoutParams warnLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        warnLp.topMargin = dp(4);
+        netPanel.addView(netWarn, warnLp);
+        netLowerBtn = new Button(this);
+        netLowerBtn.setText("降低画质");
+        netLowerBtn.setAllCaps(false);
+        netLowerBtn.setTextSize(12);
+        netLowerBtn.setTextColor(getColor(R.color.btn_primary_text));
+        netLowerBtn.setBackgroundResource(R.drawable.bg_button_primary);
+        netLowerBtn.setMinWidth(0);
+        netLowerBtn.setMinHeight(0);
+        netLowerBtn.setPadding(dp(12), 0, dp(12), 0);
+        netLowerBtn.setStateListAnimator(null);
+        netLowerBtn.setVisibility(View.GONE);
+        netLowerBtn.setOnClickListener(v -> lowerQualityFromPanel());
+        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
+        btnLp.topMargin = dp(6);
+        netPanel.addView(netLowerBtn, btnLp);
+        netPanel.setVisibility(View.GONE);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        lp.topMargin = dp(8);
+        content.addView(netPanel, lp);
+        content.setOnApplyWindowInsetsListener((v, insets) -> {
+            int top = 0;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                top = insets.getInsets(WindowInsets.Type.displayCutout() | WindowInsets.Type.statusBars()).top;
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                DisplayCutout cutout = insets.getDisplayCutout();
+                if (cutout != null) {
+                    top = cutout.getSafeInsetTop();
+                }
+                top = Math.max(top, insets.getSystemWindowInsetTop());
+            } else {
+                top = insets.getSystemWindowInsetTop();
+            }
+            netTopInset = top;
+            updateNetPanelMargins();
+            return insets;
+        });
+        content.requestApplyInsets();
+    }
+
+    private void updateNetPanelMargins() {
+        if (netPanel == null) {
+            return;
+        }
+        ViewGroup.LayoutParams raw = netPanel.getLayoutParams();
+        if (raw instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) raw;
+            boolean portrait = getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT;
+            int extra = (topBar != null && topBar.getVisibility() == View.VISIBLE) ? (portrait ? dp(108) : dp(56)) : dp(8);
+            lp.topMargin = netTopInset + extra;
+            netPanel.setLayoutParams(lp);
+        }
+        if (netText != null) {
+            netText.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.86f));
+        }
+    }
+
+    private String qualityLabel(String quality) {
+        if ("ultra".equals(quality)) return "超清";
+        if ("high".equals(quality)) return "清晰";
+        if ("medium".equals(quality)) return "均衡";
+        if ("low".equals(quality)) return "流畅";
+        if ("custom".equals(quality)) return "自定义";
+        return quality == null ? "" : quality;
+    }
+
+    private String netPanelText() {
+        return String.format(Locale.US, "延迟 %.0f ms · %.0f FPS · %.0f KB/s · %.1f Mbps · 丢帧 %d · 画质 %s",
+                netLatency, netFps, netKbps, netKbps * 8.0 / 1024.0, netDropped, qualityLabel(netQuality));
+    }
+
+    private void showNetPanel(long durationMs) {
+        if (netPanel == null) {
+            return;
+        }
+        updateNetPanelMargins();
+        netText.setText(netPanelText());
+        netPanel.setVisibility(View.VISIBLE);
+        netPanel.bringToFront();
+        handler.removeCallbacks(netHideRunnable);
+        if (durationMs > 0) {
+            handler.postDelayed(netHideRunnable, durationMs);
+        }
+    }
+
+    private void updateNetStatus() {
+        if (netPanel == null) {
+            return;
+        }
+        boolean unstable = netLatency > 120f
+                || (netTargetFps > 0 && netFps > 0 && netFps < netTargetFps * 0.55f)
+                || netDropped >= 3;
+        if (unstable) {
+            netUnstableCount++;
+            netWarn.setText(netUnstableCount >= 3 ? "网络持续卡顿，建议降低画质" : "网络不稳定，建议降低画质");
+            netWarn.setVisibility(View.VISIBLE);
+            netLowerBtn.setVisibility(netUnstableCount >= 3 ? View.VISIBLE : View.GONE);
+            showNetPanel(0);
+        } else {
+            netUnstableCount = 0;
+            netWarn.setVisibility(View.GONE);
+            netLowerBtn.setVisibility(View.GONE);
+            if (netPanel.getVisibility() == View.VISIBLE) {
+                showNetPanel(5000);
+            }
+        }
+    }
+
+    private void lowerQualityFromPanel() {
+        String[] order = new String[]{"ultra", "high", "medium", "low"};
+        int index = 1;
+        for (int i = 0; i < order.length; i++) {
+            if (order[i].equals(netQuality)) {
+                index = i;
+                break;
+            }
+        }
+        String target = order[Math.min(order.length - 1, index + 1)];
+        netQuality = target;
+        session.setVideoQuality(target);
+        showHint("已降低画质：" + qualityLabel(target));
+        showNetPanel(5000);
+    }
+
+    private void applyRotationMode() {
+        if (rotationMode < 0 || rotationMode > 2) {
+            rotationMode = 0;
+        }
+        if (rotationMode == 1) {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        } else if (rotationMode == 2) {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        } else {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_USER);
+        }
+    }
+
+    private String rotationModeLabel() {
+        if (rotationMode == 1) {
+            return "锁定横屏";
+        }
+        if (rotationMode == 2) {
+            return "锁定竖屏";
+        }
+        return "跟随系统";
+    }
+
+    private void applyOrientationLayout() {
+        if (topBar == null) {
+            return;
+        }
+        boolean portrait = getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT;
+        ViewGroup.LayoutParams raw = topBar.getLayoutParams();
+        if (raw instanceof ViewGroup.MarginLayoutParams) {
+            ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) raw;
+            int desiredTop = portrait ? dp(50) : 0;
+            if (lp.topMargin != desiredTop) {
+                lp.topMargin = desiredTop;
+                topBar.setLayoutParams(lp);
+            }
+        }
+        topBar.setPadding(dp(portrait ? 8 : 104), dp(6), dp(8) + topBarInsetRight, dp(6));
+    }
+
     private void enterImmersiveMode() {
         Window window = getWindow();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -363,6 +752,17 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
             remoteView.setVideoActive(0, 0);
         }
         remoteView.setCursor(info.cursorX, info.cursorY);
+        remoteView.setCursorState(info.cursorVisible, info.cursorRelative);
+        gameMode = info.gameMode;
+        gamepadAvailable = info.gamepadAvailable;
+        netTargetFps = info.targetFps > 0 ? info.targetFps : info.fps;
+        if (info.quality != null && !info.quality.isEmpty()) {
+            netQuality = info.quality;
+        }
+        if (!netInitialShown) {
+            netInitialShown = true;
+            showNetPanel(5000);
+        }
         updateModeBadge();
         if ("view".equals(mode)) {
             if ("control".equals(info.requestedMode) && info.modeReason != null && !info.modeReason.isEmpty()) {
@@ -524,6 +924,40 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
     }
 
     @Override
+    public void onCursorState(boolean visible, boolean relative) {
+        remoteView.setCursorState(visible, relative);
+    }
+
+    @Override
+    public void onGameModeChanged(boolean enabled, boolean gamepadAvailable) {
+        gameMode = enabled;
+        this.gamepadAvailable = gamepadAvailable;
+        if (!enabled) {
+            gamepadButtons.clear();
+            gamepadAxes.clear();
+        }
+        showHint(enabled ? "游戏模式已开启：低延迟 + 全画质 + 手柄输入" : "游戏模式已关闭");
+    }
+
+    @Override
+    public void onNetworkStats(float fps, float kbps, int dropped, int targetFps, String quality) {
+        netFps = fps;
+        netKbps = kbps;
+        netDropped = dropped;
+        netTargetFps = targetFps;
+        if (quality != null && !quality.isEmpty()) {
+            netQuality = quality;
+        }
+        updateNetStatus();
+    }
+
+    @Override
+    public void onLatency(float latencyMs) {
+        netLatency = latencyMs;
+        updateNetStatus();
+    }
+
+    @Override
     public void onFileBatchDone(int count, long totalSize) {
         if (count > 0) {
             showHint(String.format(Locale.US, "已发送 %d 个文件到电脑（%s）", count, formatSize(totalSize)), 4000);
@@ -653,6 +1087,10 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         btnExpandBar.bringToFront();
         btnDisconnect.bringToFront();
         remoteView.setFullscreen(true);
+        updateNetPanelMargins();
+        if (netPanel != null && netPanel.getVisibility() == View.VISIBLE) {
+            netPanel.bringToFront();
+        }
         enterImmersiveMode();
     }
 
@@ -662,6 +1100,10 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         topBar.bringToFront();
         btnDisconnect.bringToFront();
         remoteView.setFullscreen(false);
+        updateNetPanelMargins();
+        if (netPanel != null && netPanel.getVisibility() == View.VISIBLE) {
+            netPanel.bringToFront();
+        }
         enterImmersiveMode();
     }
 
@@ -883,6 +1325,21 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         if (!toolsDialogShowing && !textDialogShowing && !pcKeyboardShowing && remoteView != null) {
             remoteView.requestFocus();
         }
+    }
+
+    private void showRotationDialog() {
+        final String[] items = new String[]{"跟随系统旋转", "锁定横屏", "锁定竖屏"};
+        new AlertDialog.Builder(this)
+                .setTitle("屏幕旋转（当前：" + rotationModeLabel() + "）")
+                .setSingleChoiceItems(items, rotationMode, (dialog, which) -> {
+                    rotationMode = which;
+                    getSharedPreferences("landesk", MODE_PRIVATE).edit().putInt("viewer_rotation_mode", rotationMode).apply();
+                    applyRotationMode();
+                    showHint("屏幕旋转：" + rotationModeLabel());
+                    dialog.dismiss();
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     private void showFpsDialog() {
@@ -1344,6 +1801,12 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         addToolSection(root, "鼠标与画面");
         addToolButton(root, "右键单击", canControl, () -> session.sendMouseButton("click", "right", remoteView.getCursorX(), remoteView.getCursorY()));
         addToolButton(root, "画面缩放", true, this::showZoomDialog);
+
+        addToolSection(root, "屏幕与旋转");
+        addToolButton(root, "屏幕旋转（当前：" + rotationModeLabel() + "）", true, this::showRotationDialog);
+
+        addToolSection(root, "游戏与手柄");
+        addToolButton(root, "游戏模式：" + (gameMode ? "开" : "关"), true, this::toggleGameMode);
 
         addToolSection(root, "文件与连接");
         addToolButton(root, "发送文件到电脑", canControl, this::pickFilesToSend);

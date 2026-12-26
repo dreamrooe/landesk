@@ -1,6 +1,21 @@
 #import <UIKit/UIKit.h>
 #import "HomeViewController.h"
 
+@interface LDNavigationController : UINavigationController
+@end
+
+@implementation LDNavigationController
+
+- (BOOL)shouldAutorotate {
+    return self.topViewController != nil ? self.topViewController.shouldAutorotate : YES;
+}
+
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    return self.topViewController != nil ? [self.topViewController supportedInterfaceOrientations] : UIInterfaceOrientationMaskAllButUpsideDown;
+}
+
+@end
+
 @interface LDAppDelegate : UIResponder <UIApplicationDelegate>
 @property(nonatomic, strong) UIWindow *window;
 @end
@@ -10,7 +25,7 @@
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     HomeViewController *home = [[HomeViewController alloc] init];
-    UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:home];
+    LDNavigationController *navigation = [[LDNavigationController alloc] initWithRootViewController:home];
     navigation.navigationBarHidden = YES;
     self.window.rootViewController = navigation;
     self.window.backgroundColor = [UIColor blackColor];

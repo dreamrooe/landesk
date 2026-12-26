@@ -508,6 +508,62 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
                 [delegate session:self fileBatchDone:count totalSize:totalSize];
             }
         });
+    } else if ([type isEqualToString:@"cursor_state"]) {
+        BOOL visible = ld_bool(message[@"visible"], YES);
+        BOOL relative = ld_bool(message[@"relative"], !visible);
+        LDHelloInfo *current = self.info;
+        if (current != nil) {
+            current.cursorVisible = visible;
+            current.cursorRelative = relative;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            id<LDSessionDelegate> delegate = self.delegate;
+            if ([delegate respondsToSelector:@selector(session:didUpdateCursorVisible:relative:)]) {
+                [delegate session:self didUpdateCursorVisible:visible relative:relative];
+            }
+        });
+    } else if ([type isEqualToString:@"game_mode_changed"]) {
+        BOOL enabled = ld_bool(message[@"enabled"], NO);
+        BOOL gamepadAvailable = ld_bool(message[@"gamepad_available"], NO);
+        LDHelloInfo *current = self.info;
+        if (current != nil) {
+            current.gameMode = enabled;
+            current.gamepadAvailable = gamepadAvailable;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            id<LDSessionDelegate> delegate = self.delegate;
+            if ([delegate respondsToSelector:@selector(session:didChangeGameMode:gamepadAvailable:)]) {
+                [delegate session:self didChangeGameMode:enabled gamepadAvailable:gamepadAvailable];
+            }
+        });
+    } else if ([type isEqualToString:@"stats"]) {
+        CGFloat fps = (CGFloat)ld_double(message[@"fps"], 0.0);
+        CGFloat kbps = (CGFloat)ld_double(message[@"kbps"], 0.0);
+        NSInteger dropped = ld_int(message[@"dropped"], 0);
+        NSInteger targetFps = ld_int(message[@"target_fps"], self.requestedFps);
+        NSString *quality = ld_string(message[@"quality"], @"high");
+        LDHelloInfo *current = self.info;
+        if (current != nil) {
+            current.targetFps = targetFps;
+            current.quality = quality;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            id<LDSessionDelegate> delegate = self.delegate;
+            if ([delegate respondsToSelector:@selector(session:didUpdateNetworkStats:kbps:dropped:targetFps:quality:)]) {
+                [delegate session:self didUpdateNetworkStats:fps kbps:kbps dropped:dropped targetFps:targetFps quality:quality];
+            }
+        });
+    } else if ([type isEqualToString:@"pong"]) {
+        double sent = ld_double(message[@"t"], 0.0);
+        if (sent > 0.0) {
+            CGFloat latency = (CGFloat)MAX(0.0, ([[NSDate date] timeIntervalSince1970] - sent) * 1000.0);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                id<LDSessionDelegate> delegate = self.delegate;
+                if ([delegate respondsToSelector:@selector(session:didUpdateLatency:)]) {
+                    [delegate session:self didUpdateLatency:latency];
+                }
+            });
+        }
     }
 }
 
@@ -528,6 +584,12 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
     hello.version = ld_string(message[@"version"], @"");
     hello.cursorX = (CGFloat)ld_double(message[@"cursor_x"], 0.5);
     hello.cursorY = (CGFloat)ld_double(message[@"cursor_y"], 0.5);
+    hello.cursorVisible = ld_bool(message[@"cursor_visible"], YES);
+    hello.cursorRelative = ld_bool(message[@"cursor_relative"], NO);
+    hello.gameMode = ld_bool(message[@"game_mode"], NO);
+    hello.gamepadAvailable = ld_bool(message[@"gamepad_available"], NO);
+    hello.targetFps = ld_int(message[@"target_fps"], hello.fps);
+    hello.quality = ld_string(message[@"quality"], @"high");
     return hello;
 }
 
@@ -915,6 +977,16 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
     }];
 }
 
+- (void)sendMouseMoveRelativeX:(CGFloat)dx y:(CGFloat)dy {
+    [self sendJSON:@{
+        @"type": @"mouse",
+        @"action": @"move",
+        @"relative": @YES,
+        @"dx": @(ld_round5(dx)),
+        @"dy": @(ld_round5(dy)),
+    }];
+}
+
 - (void)sendMouseButton:(NSString *)action button:(NSString *)button x:(CGFloat)nx y:(CGFloat)ny {
     [self sendJSON:@{
         @"type": @"mouse",
@@ -922,6 +994,47 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
         @"button": button ?: @"left",
         @"x": @(ld_round5(nx)),
         @"y": @(ld_round5(ny)),
+    }];
+}
+
+- (void)sendMouseButtonRelative:(NSString *)action button:(NSString *)button {
+    [self sendJSON:@{
+        @"type": @"mouse",
+        @"action": action ?: @"click",
+        @"button": button ?: @"left",
+        @"relative": @YES,
+    }];
+}
+
+- (void)setGameMode:(BOOL)enabled {
+    [self sendJSON:@{
+        @"type": @"set_game_mode",
+        @"enabled": @(enabled),
+    }];
+}
+
+- (void)sendGamepadButtons:(NSDictionary<NSString *, NSNumber *> *)buttons axes:(NSDictionary<NSString *, NSNumber *> *)axes {
+    [self sendJSON:@{
+        @"type": @"gamepad",
+        @"buttons": buttons ?: @{},
+        @"axes": axes ?: @{},
+    }];
+}
+
+- (void)sendPing {
+    [self sendJSON:@{
+        @"type": @"ping",
+        @"t": @([[NSDate date] timeIntervalSince1970]),
+    }];
+}
+
+- (void)setVideoQuality:(NSString *)quality {
+    if (quality.length == 0) {
+        return;
+    }
+    [self sendJSON:@{
+        @"type": @"set_video",
+        @"quality": quality,
     }];
 }
 

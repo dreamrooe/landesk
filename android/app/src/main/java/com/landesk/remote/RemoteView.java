@@ -54,6 +54,8 @@ public class RemoteView extends View {
     private float centerY = 0.5f;
     private float cursorX = 0.5f;
     private float cursorY = 0.5f;
+    private boolean cursorVisible = true;
+    private boolean cursorRelative = false;
     private Listener listener;
 
     private int activePointerId = INVALID_POINTER;
@@ -97,7 +99,7 @@ public class RemoteView extends View {
             if (controlMode && !movedEnough && !twoFinger && !threeFinger && !longPressFired && !dragging) {
                 longPressFired = true;
                 longPressHeld = true;
-                RemoteSession.getInstance().sendMouseButton("down", "left", cursorX, cursorY);
+                sendMouseButton("down", "left");
                 performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
             }
         }
@@ -108,7 +110,7 @@ public class RemoteView extends View {
         public void run() {
             if (controlMode && twoFinger && !twoFingerMoved && !threeFinger && !twoLongPressHeld) {
                 twoLongPressHeld = true;
-                RemoteSession.getInstance().sendMouseButton("down", "right", cursorX, cursorY);
+                sendMouseButton("down", "right");
                 performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
             }
         }
@@ -204,15 +206,15 @@ public class RemoteView extends View {
     private void releaseHeldButtons() {
         if (longPressHeld) {
             longPressHeld = false;
-            RemoteSession.getInstance().sendMouseButton("up", "left", cursorX, cursorY);
+            sendMouseButton("up", "left");
         }
         if (twoLongPressHeld) {
             twoLongPressHeld = false;
-            RemoteSession.getInstance().sendMouseButton("up", "right", cursorX, cursorY);
+            sendMouseButton("up", "right");
         }
         if (dragging) {
             dragging = false;
-            RemoteSession.getInstance().sendMouseButton("up", "left", cursorX, cursorY);
+            sendMouseButton("up", "left");
         }
     }
 
@@ -245,6 +247,24 @@ public class RemoteView extends View {
 
     public float getCursorY() {
         return cursorY;
+    }
+
+    public void setCursorState(boolean visible, boolean relative) {
+        cursorVisible = visible;
+        cursorRelative = relative;
+        invalidate();
+    }
+
+    public boolean isCursorRelative() {
+        return cursorRelative;
+    }
+
+    private void sendMouseButton(String action, String button) {
+        if (cursorRelative) {
+            RemoteSession.getInstance().sendMouseButtonRelative(action, button);
+        } else {
+            RemoteSession.getInstance().sendMouseButton(action, button, cursorX, cursorY);
+        }
     }
 
     public float getZoom() {
@@ -526,11 +546,11 @@ public class RemoteView extends View {
         twoMode = 0;
         if (wasLong) {
             if (controlMode) {
-                RemoteSession.getInstance().sendMouseButton("up", "right", cursorX, cursorY);
+                sendMouseButton("up", "right");
             }
         } else if (tap) {
             if (controlMode) {
-                RemoteSession.getInstance().sendMouseButton("click", "right", cursorX, cursorY);
+                sendMouseButton("click", "right");
             } else {
                 notifyBlocked();
             }
@@ -715,16 +735,20 @@ public class RemoteView extends View {
                 } else if (movedEnough) {
                     if (dragCandidate && !dragging && !longPressHeld) {
                         dragging = true;
-                        RemoteSession.getInstance().sendMouseButton("down", "left", cursorX, cursorY);
+                        sendMouseButton("down", "left");
                     }
                     float sensitivity = 1.25f;
-                    float width = dstRect.isEmpty() ? getWidth() : dstRect.width();
-                    float height = dstRect.isEmpty() ? getHeight() : dstRect.height();
-                    cursorX = clamp01(cursorX + dx * sensitivity / Math.max(1f, width));
-                    cursorY = clamp01(cursorY + dy * sensitivity / Math.max(1f, height));
-                    RemoteSession.getInstance().sendMouseMove(cursorX, cursorY);
-                    ensureCursorVisible();
-                    invalidate();
+                    if (cursorRelative) {
+                        RemoteSession.getInstance().sendMouseMoveRelative(dx * sensitivity, dy * sensitivity);
+                    } else {
+                        float width = dstRect.isEmpty() ? getWidth() : dstRect.width();
+                        float height = dstRect.isEmpty() ? getHeight() : dstRect.height();
+                        cursorX = clamp01(cursorX + dx * sensitivity / Math.max(1f, width));
+                        cursorY = clamp01(cursorY + dy * sensitivity / Math.max(1f, height));
+                        RemoteSession.getInstance().sendMouseMove(cursorX, cursorY);
+                        ensureCursorVisible();
+                        invalidate();
+                    }
                 }
                 lastX = x;
                 lastY = y;
@@ -756,12 +780,12 @@ public class RemoteView extends View {
                 if (controlMode) {
                     if (longPressHeld) {
                         longPressHeld = false;
-                        RemoteSession.getInstance().sendMouseButton("up", "left", cursorX, cursorY);
+                        sendMouseButton("up", "left");
                     } else if (dragging) {
                         dragging = false;
-                        RemoteSession.getInstance().sendMouseButton("up", "left", cursorX, cursorY);
+                        sendMouseButton("up", "left");
                     } else if (!movedEnough && !longPressFired) {
-                        RemoteSession.getInstance().sendMouseButton("click", "left", cursorX, cursorY);
+                        sendMouseButton("click", "left");
                         lastTapTime = SystemClock.uptimeMillis();
                         lastTapX = downX;
                         lastTapY = downY;
@@ -799,18 +823,25 @@ public class RemoteView extends View {
                     return true;
                 }
                 float step = 0.012f * (1f + Math.min(event.getRepeatCount(), 8) * 0.35f);
-                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                    cursorX = clamp01(cursorX - step);
-                } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                    cursorX = clamp01(cursorX + step);
-                } else if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-                    cursorY = clamp01(cursorY - step);
+                if (cursorRelative) {
+                    float pixels = 14f * (1f + Math.min(event.getRepeatCount(), 8) * 0.35f);
+                    float rdx = keyCode == KeyEvent.KEYCODE_DPAD_LEFT ? -pixels : keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ? pixels : 0f;
+                    float rdy = keyCode == KeyEvent.KEYCODE_DPAD_UP ? -pixels : keyCode == KeyEvent.KEYCODE_DPAD_DOWN ? pixels : 0f;
+                    RemoteSession.getInstance().sendMouseMoveRelative(rdx, rdy);
                 } else {
-                    cursorY = clamp01(cursorY + step);
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                        cursorX = clamp01(cursorX - step);
+                    } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                        cursorX = clamp01(cursorX + step);
+                    } else if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                        cursorY = clamp01(cursorY - step);
+                    } else {
+                        cursorY = clamp01(cursorY + step);
+                    }
+                    RemoteSession.getInstance().sendMouseMove(cursorX, cursorY);
+                    ensureCursorVisible();
+                    invalidate();
                 }
-                RemoteSession.getInstance().sendMouseMove(cursorX, cursorY);
-                ensureCursorVisible();
-                invalidate();
                 return true;
             }
             case KeyEvent.KEYCODE_DPAD_CENTER:
@@ -821,7 +852,7 @@ public class RemoteView extends View {
                     notifyBlocked();
                     return true;
                 }
-                RemoteSession.getInstance().sendMouseButton("click", "left", cursorX, cursorY);
+                sendMouseButton("click", "left");
                 return true;
             case KeyEvent.KEYCODE_MENU:
                 if (listener != null) {

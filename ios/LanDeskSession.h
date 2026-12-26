@@ -29,6 +29,12 @@ typedef NS_ENUM(NSInteger, LDSessionState) {
 @property(nonatomic, copy) NSString *version;
 @property(nonatomic, assign) CGFloat cursorX;
 @property(nonatomic, assign) CGFloat cursorY;
+@property(nonatomic, assign) BOOL cursorVisible;
+@property(nonatomic, assign) BOOL cursorRelative;
+@property(nonatomic, assign) BOOL gameMode;
+@property(nonatomic, assign) BOOL gamepadAvailable;
+@property(nonatomic, assign) NSInteger targetFps;
+@property(nonatomic, copy) NSString *quality;
 @end
 
 @class LanDeskSession;
@@ -49,6 +55,10 @@ typedef NS_ENUM(NSInteger, LDSessionState) {
 - (void)session:(LanDeskSession *)session fileDone:(NSString *)name index:(NSInteger)index total:(NSInteger)total;
 - (void)session:(LanDeskSession *)session fileError:(NSString *)name message:(NSString *)message;
 - (void)session:(LanDeskSession *)session fileBatchDone:(NSInteger)count totalSize:(int64_t)totalSize;
+- (void)session:(LanDeskSession *)session didUpdateCursorVisible:(BOOL)visible relative:(BOOL)relative;
+- (void)session:(LanDeskSession *)session didChangeGameMode:(BOOL)enabled gamepadAvailable:(BOOL)gamepadAvailable;
+- (void)session:(LanDeskSession *)session didUpdateLatency:(CGFloat)latencyMs;
+- (void)session:(LanDeskSession *)session didUpdateNetworkStats:(CGFloat)fps kbps:(CGFloat)kbps dropped:(NSInteger)dropped targetFps:(NSInteger)targetFps quality:(NSString *)quality;
 @end
 
 @interface LanDeskSession : NSObject
@@ -77,7 +87,13 @@ typedef NS_ENUM(NSInteger, LDSessionState) {
 - (void)setVideoLayer:(nullable AVSampleBufferDisplayLayer *)layer;
 
 - (void)sendMouseMove:(CGFloat)nx ny:(CGFloat)ny;
+- (void)sendMouseMoveRelativeX:(CGFloat)dx y:(CGFloat)dy;
 - (void)sendMouseButton:(NSString *)action button:(NSString *)button x:(CGFloat)nx y:(CGFloat)ny;
+- (void)sendMouseButtonRelative:(NSString *)action button:(NSString *)button;
+- (void)setGameMode:(BOOL)enabled;
+- (void)sendGamepadButtons:(NSDictionary<NSString *, NSNumber *> *)buttons axes:(NSDictionary<NSString *, NSNumber *> *)axes;
+- (void)sendPing;
+- (void)setVideoQuality:(NSString *)quality;
 - (void)sendWheel:(NSInteger)delta;
 - (void)sendKey:(NSString *)action key:(NSString *)key;
 - (void)sendCombo:(NSArray<NSString *> *)keys;

@@ -52,6 +52,7 @@ class VideoEncoder:
         hardware: bool = False,
         bitrate_kbps: int = 0,
         color_mode: str = "420",
+        low_latency: bool = False,
     ):
         if not VIDEO_AVAILABLE:
             raise RuntimeError("PyAV/numpy is not available")
@@ -63,6 +64,7 @@ class VideoEncoder:
         self.hardware = bool(hardware)
         self.bitrate_kbps = max(0, int(bitrate_kbps or 0))
         self.color_mode = "420" if self.codec == "av1" else ("444" if str(color_mode) == "444" else "420")
+        self.low_latency = bool(low_latency)
         self.encoder_name = ""
         self._lock = threading.Lock()
         self._ctx = None
@@ -83,6 +85,8 @@ class VideoEncoder:
         ctx.time_base = Fraction(1, self.fps)
         ctx.framerate = Fraction(self.fps, 1)
         gop = max(30, min(240, self.fps * 2))
+        if self.low_latency:
+            gop = max(30, min(240, self.fps))
         options = {}
         if encoder_name == "libx264":
             options = {
@@ -93,14 +97,19 @@ class VideoEncoder:
                 "bf": "0",
                 "x264-params": "repeat-headers=1",
             }
+            if self.low_latency:
+                options["x264-params"] = "repeat-headers=1:rc-lookahead=0:sync-lookahead=0:sliced-threads=1"
             if self.color_mode == "444":
                 options["profile"] = "high444"
         elif encoder_name == "libx265":
+            x265_params = f"repeat-headers=1:bframes=0:keyint={gop}:min-keyint={gop}"
+            if self.low_latency:
+                x265_params += ":rc-lookahead=0"
             options = {
                 "preset": "ultrafast",
                 "tune": "zerolatency",
                 "crf": str(self.crf),
-                "x265-params": f"repeat-headers=1:bframes=0:keyint={gop}:min-keyint={gop}",
+                "x265-params": x265_params,
             }
         elif encoder_name == "libsvtav1":
             options = {
@@ -118,6 +127,8 @@ class VideoEncoder:
                 "g": str(gop),
                 "bf": "0",
             }
+            if self.low_latency:
+                options["rc-lookahead"] = "0"
             if self.bitrate_kbps:
                 options["rc"] = "cbr"
                 options["b"] = f"{self.bitrate_kbps}k"

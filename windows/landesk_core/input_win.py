@@ -129,6 +129,19 @@ class InputInjector:
         with self._lock:
             return self._send([_mouse_input(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK, ax, ay)])
 
+    def move_relative(self, dx: float, dy: float) -> bool:
+        try:
+            rx = int(round(float(dx)))
+            ry = int(round(float(dy)))
+        except (TypeError, ValueError):
+            return False
+        rx = max(-20000, min(20000, rx))
+        ry = max(-20000, min(20000, ry))
+        if rx == 0 and ry == 0:
+            return True
+        with self._lock:
+            return self._send([_mouse_input(MOUSEEVENTF_MOVE, rx, ry)])
+
     def button(self, action: str, button: str = "left", nx: Optional[float] = None, ny: Optional[float] = None) -> bool:
         button = button if button in _BUTTON_FLAGS else "left"
         down_flag, up_flag = _BUTTON_FLAGS[button]
