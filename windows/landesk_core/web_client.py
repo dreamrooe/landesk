@@ -125,8 +125,7 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
   let termReq = 1, lastFrameAt = 0, frameCount = 0, statsTimer = null;
   const status = (text) => { $("status").textContent = text; };
   const banner = (text) => { const b = $("banner"); b.textContent = text; b.style.display = text ? "block" : "none"; };
-  const log = (el, text) => { el.textContent += text + "
-"; el.scrollTop = el.scrollHeight; };
+  const log = (el, text) => { el.textContent += text + "\n"; el.scrollTop = el.scrollHeight; };
   const send = (obj) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); };
   const setConnectedUi = (connected) => {
     $("disconnectBtn").disabled = !connected;
@@ -196,8 +195,7 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
       case "clipboard": $("textInput").value = msg.text || ""; break;
       case "chat": log($("log"), (msg.from || "远端") + ": " + (msg.text || "")); break;
       case "terminal_result":
-        log($("termLog"), "> " + (msg.command || "") + "
-" + (msg.output || msg.error || ""));
+        log($("termLog"), "> " + (msg.command || "") + "\n" + (msg.output || msg.error || ""));
         break;
       case "power_result": status("电源操作 " + (msg.action || "") + (msg.ok ? " 成功" : " 失败")); break;
       case "wol_result": status("WOL " + (msg.ok ? "已发送" : "失败")); break;
