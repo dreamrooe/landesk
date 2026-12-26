@@ -1,0 +1,63 @@
+plugins {
+    id 'com.android.application'
+}
+
+def ksPath = System.getenv("LANDESK_KEYSTORE")
+def ksStorePass = System.getenv("LANDESK_STORE_PASSWORD")
+def ksAlias = System.getenv("LANDESK_KEY_ALIAS")
+def ksKeyPass = System.getenv("LANDESK_KEY_PASSWORD")
+def hasKeystore = ksPath && ksStorePass && ksAlias && ksKeyPass && file(ksPath).exists()
+
+android {
+    namespace 'com.landesk.remote'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.landesk.remote"
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName "1.0.0"
+    }
+
+    signingConfigs {
+        if (hasKeystore) {
+            release {
+                storeFile file(ksPath)
+                storePassword ksStorePass
+                keyAlias ksAlias
+                keyPassword ksKeyPass
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (hasKeystore) {
+                signingConfig signingConfigs.release
+            }
+        }
+        debug {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+dependencies {
+    implementation 'com.squareup.okhttp3:okhttp:3.14.9'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20231013'
+}

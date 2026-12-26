@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Windows build output
+windows/build/
+windows/dist/
+*.spec.bak
+
+# Android build output
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.jks
+*.keystore
+storepass*
+
+# iOS build output
+ios/build/
+ios/*.ipa
+
+# Local / IDE
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.log
+
+# Local build output (binaries are published in GitHub Releases)
+dist/
