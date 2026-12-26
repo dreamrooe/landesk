@@ -9,6 +9,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional
 
+from . import edition as E
 from .protocol import VERSION, WEB_PORT
 
 
@@ -17,7 +18,7 @@ HTML = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>蓝桌网页控制端</title>
+<title>__WEB_TITLE__</title>
 <style>
 :root{--bg:#f4f7fb;--card:#ffffff;--field:#f8fafc;--text:#0f172a;--muted:#64748b;--accent:#2563eb;--green:#16a34a;--red:#dc2626;--border:#e2e8f0}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Microsoft YaHei UI","Segoe UI",system-ui,sans-serif}
@@ -50,7 +51,7 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
 </head>
 <body>
 <header>
-  <h1>蓝桌网页控制端</h1>
+  <h1>__WEB_TITLE__</h1>
   <span id="hostInfo" style="color:var(--muted)">未连接</span>
   <span class="spacer"></span>
   <select id="quality" title="画质：越高越清晰，越吃网络；自定义可输入精细度和码率"><option value="low">流畅（省流量）</option><option value="medium">均衡</option><option value="high" selected>清晰（推荐）</option><option value="ultra">超清（流量最大）</option><option value="custom">自定义</option></select>
@@ -107,17 +108,17 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
 <div id="connectPanel">
   <div id="connectBox">
     <h2>连接蓝桌被控端</h2>
-    <label>网络地址（局域网或公网第六版）<div class="row"><input id="hostInput" type="text" placeholder="例如 192.168.1.100 或 2408:..."><button id="pasteAddrBtn" type="button">粘贴地址</button></div></label>
+    <label>__ADDR_LABEL__<div class="row"><input id="hostInput" type="text" placeholder="__ADDR_PLACEHOLDER__"><button id="pasteAddrBtn" type="button">粘贴地址</button></div></label>
     <label>端口<input id="portInput" type="number" value="8765"></label>
     <label>模式<select id="modeInput"><option value="control">控制模式</option><option value="view">仅观看模式</option></select></label>
     <label>访问密码（可选）<input id="passwordInput" type="password" autocomplete="off"></label>
     <label>动态口令（可选）<input id="totpInput" type="text" inputmode="numeric" maxlength="8" placeholder="6 位数字"></label>
     <label>自定义画质精细度（12–40，越小越清晰）<input id="customCrfInput" type="number" min="12" max="40" value="20"></label>
     <label>码率上限（千比特/秒，0=自动）<input id="bitrateInput" type="number" min="0" value="0"></label>
-    <label style="flex-direction:row;align-items:center;gap:6px"><input id="tlsInput" type="checkbox" style="width:24px;height:24px;accent-color:var(--green)"> 启用加密传输（使用公网第六版地址时强烈建议开启）</label>
+    <label style="flex-direction:row;align-items:center;gap:6px"><input id="tlsInput" type="checkbox" style="width:24px;height:24px;accent-color:var(--green)"> __TLS_LABEL__</label>
     <div class="row"><button id="connectBtn" class="primary" style="flex:1">连接</button></div>
     <div id="connectError" style="color:#dc2626;font-size:12px;min-height:18px"></div>
-    <div style="color:var(--muted);font-size:11px;line-height:1.5">浏览器控制端使用图片画面；音频、麦克风和批注请使用电脑客户端。<br>使用公网第六版地址连接时，如果未开启加密传输，会先提醒你确认。</div>
+    <div style="color:var(--muted);font-size:11px;line-height:1.5">浏览器控制端使用图片画面；音频、麦克风和批注请使用电脑客户端。<br>__CONNECT_HINT__</div>
   </div>
 </div>
 <script>
@@ -128,6 +129,7 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
   let transferId = 1, downloads = new Map(), uploads = new Map(), pendingUpload = null;
   let termReq = 1, lastFrameAt = 0, frameCount = 0, statsTimer = null;
   let currentHost = "", currentTls = false, composing = false;
+  const PUBLIC_IPV6 = __PUBLIC_IPV6__;
   const qualityNames = { low: "流畅", medium: "均衡", high: "清晰", ultra: "超清", custom: "自定义" };
   const resolutionNames = { native: "原始分辨率", "4k": "超高清", "1440p": "2K", "1080p": "全高清", "720p": "高清", "540p": "标清" };
   const powerNames = { lock: "锁定", sleep: "睡眠", logoff: "注销", reboot: "重启", shutdown: "关机" };
@@ -189,7 +191,8 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
     const port = $("portInput").value.trim() || "8765";
     if (!host) { $("connectError").textContent = "请输入网络地址"; return; }
     const tls = $("tlsInput").checked;
-    if (isIPv6(host) && !tls) {
+    if (isIPv6(host) && !PUBLIC_IPV6) { $("connectError").textContent = "局域网版仅支持局域网 IPv4 地址，公网直连请使用公网版"; return; }
+    if (PUBLIC_IPV6 && isIPv6(host) && !tls) {
       if (!confirm("你正在使用公网第六版地址连接，但当前未开启加密传输。\n\n画面、键盘输入、剪贴板和文件内容可能被网络中的其他人截获。\n建议勾选“启用加密传输”。\n\n仍要继续连接吗？")) return;
     }
     currentHost = host; currentTls = tls;
@@ -244,7 +247,7 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
         if (msg.custom_crf) $("customCrfInput").value = msg.custom_crf;
         if (msg.bitrate_kbps !== undefined) $("bitrateInput").value = msg.bitrate_kbps;
         if (mode === "control") {
-          if (isIPv6(currentHost) && !currentTls) banner("公网第六版地址连接未加密：画面、键盘和文件可能被截获，建议断开后勾选“启用加密传输”。");
+          if (PUBLIC_IPV6 && isIPv6(currentHost) && !currentTls) banner("公网第六版地址连接未加密：画面、键盘和文件可能被截获，建议断开后勾选“启用加密传输”。");
           else banner("");
         } else {
           banner(msg.mode_reason ? "已降为仅观看：" + msg.mode_reason : "仅观看模式：不会向远端发送鼠标或键盘操作");
@@ -307,7 +310,7 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
       case "mode_changed":
         mode = msg.mode || "view";
         if (mode === "control") {
-          if (isIPv6(currentHost) && !currentTls) banner("公网第六版地址连接未加密：画面、键盘和文件可能被截获，建议断开后勾选“启用加密传输”。");
+          if (PUBLIC_IPV6 && isIPv6(currentHost) && !currentTls) banner("公网第六版地址连接未加密：画面、键盘和文件可能被截获，建议断开后勾选“启用加密传输”。");
           else banner("");
         } else {
           banner(msg.reason ? "已降为仅观看：" + msg.reason : "仅观看模式");
@@ -431,6 +434,7 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
       const text = await navigator.clipboard.readText();
       const parsed = parseAddressText(text);
       if (!parsed) { $("connectError").textContent = "剪贴板为空或没有可识别的地址"; return; }
+      if (isIPv6(parsed.host) && !PUBLIC_IPV6) { $("connectError").textContent = "局域网版仅支持局域网 IPv4 地址，公网直连请使用公网版"; return; }
       $("hostInput").value = parsed.host;
       if (parsed.port) $("portInput").value = String(parsed.port);
       if (parsed.tls !== null) $("tlsInput").checked = parsed.tls;
@@ -484,6 +488,20 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
 </body>
 </html>
 """
+
+HTML = (
+    HTML.replace("__WEB_TITLE__", E.WEB_TITLE)
+    .replace("__ADDR_LABEL__", "网络地址（局域网或公网第六版）" if E.SUPPORTS_PUBLIC_IPV6 else "网络地址（局域网）")
+    .replace("__ADDR_PLACEHOLDER__", "例如 192.168.1.100 或 2408:..." if E.SUPPORTS_PUBLIC_IPV6 else "例如 192.168.1.100")
+    .replace("__TLS_LABEL__", "启用加密传输（使用公网第六版地址时强烈建议开启）" if E.SUPPORTS_PUBLIC_IPV6 else "启用加密传输（局域网内可选开启）")
+    .replace(
+        "__CONNECT_HINT__",
+        "使用公网第六版地址连接时，如果未开启加密传输，会先提醒你确认。"
+        if E.SUPPORTS_PUBLIC_IPV6
+        else "局域网版仅支持同一局域网内连接，不开放公网第六版地址。",
+    )
+    .replace("__PUBLIC_IPV6__", "true" if E.SUPPORTS_PUBLIC_IPV6 else "false")
+)
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -540,7 +558,7 @@ class WebClientServer:
             return
         bind_host = str(self.bind_host or "0.0.0.0")
         if bind_host in ("0.0.0.0", "::", "", "dual"):
-            targets = [("0.0.0.0", ThreadingHTTPServer), ("::", _HTTPServerV6)]
+            targets = [("0.0.0.0", ThreadingHTTPServer), ("::", _HTTPServerV6)] if E.SUPPORTS_PUBLIC_IPV6 else [("0.0.0.0", ThreadingHTTPServer)]
         elif ":" in bind_host:
             targets = [(bind_host, _HTTPServerV6)]
         else:
@@ -592,7 +610,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     server = WebClientServer(port=args.port, bind_host=args.bind)
     server.start()
-    print(f"蓝桌网页控制端: http://127.0.0.1:{args.port}/")
+    print(f"{E.WEB_TITLE}: http://127.0.0.1:{args.port}/")
     try:
         while True:
             import time

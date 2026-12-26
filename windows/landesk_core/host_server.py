@@ -19,6 +19,7 @@ from typing import Callable, Optional
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
+from . import edition as E
 from .audio import AUDIO_AVAILABLE, AudioCaptureWorker, AudioPlayer, MicCaptureWorker
 from .capture import CaptureWorker, ScreenCapturer, encode_jpeg_rgb
 from .config import host_name as default_host_name, receive_dir, recordings_dir
@@ -788,7 +789,7 @@ class HostServer:
         self._ssl_context = ssl_context
         bind_host = str(self._bind_host or "0.0.0.0")
         if bind_host in ("0.0.0.0", "::", "", "dual"):
-            hosts = ["0.0.0.0", "::"]
+            hosts = ["0.0.0.0", "::"] if E.SUPPORTS_PUBLIC_IPV6 else ["0.0.0.0"]
         else:
             hosts = [bind_host]
         last_error: Optional[Exception] = None

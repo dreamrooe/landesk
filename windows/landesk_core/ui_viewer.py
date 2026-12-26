@@ -11,6 +11,7 @@ from typing import Optional
 
 from PIL import Image, ImageTk
 
+from . import edition as E
 from . import ui_theme as T
 from .config import recordings_dir, save_config
 from .protocol import (
@@ -133,7 +134,7 @@ class ViewerWindow:
             self._last_clipboard = ""
 
         self.win = tk.Toplevel(app.root)
-        self.win.title(f"蓝桌 · {'控制' if self.mode == 'control' else '仅观看'} · {self.host_name}")
+        self.win.title(f"{E.APP_NAME} · {'控制' if self.mode == 'control' else '仅观看'} · {self.host_name}")
         self.win.configure(bg=T.BG_DEEP)
         self.win.minsize(900, 560)
         self.win.protocol("WM_DELETE_WINDOW", self.close)
@@ -342,10 +343,10 @@ class ViewerWindow:
     def _update_mode_ui(self) -> None:
         if self.mode == "control":
             self.mode_badge.configure(text="控制模式", fg=T.WHITE, bg=T.GREEN)
-            self.win.title(f"蓝桌 · 控制 · {self.host_name}")
+            self.win.title(f"{E.APP_NAME} · 控制 · {self.host_name}")
         else:
             self.mode_badge.configure(text="仅观看模式", fg=T.WHITE, bg=T.BLUE)
-            self.win.title(f"蓝桌 · 仅观看 · {self.host_name}")
+            self.win.title(f"{E.APP_NAME} · 仅观看 · {self.host_name}")
         enabled = self.mode == "control"
         for button, kind in self.input_buttons:
             T.set_button_enabled(button, enabled, kind)
@@ -359,7 +360,7 @@ class ViewerWindow:
                 banner_fg, banner_bg = "#92400E", "#FEF3C7"
             else:
                 banner_text = "仅观看模式：不会向远端发送任何鼠标或键盘操作"
-        elif self.ipv6 and not self.encrypted:
+        elif E.SUPPORTS_PUBLIC_IPV6 and self.ipv6 and not self.encrypted:
             banner_text = "公网第六版地址连接未加密：画面、键盘和文件可能被截获，建议断开后在连接设置中开启加密传输。"
             banner_fg, banner_bg = "#92400E", "#FEF3C7"
         if banner_text:
@@ -373,7 +374,7 @@ class ViewerWindow:
         except tk.TclError:
             pass
         if not self._closed:
-            if self.ipv6 and self.encrypted:
+            if E.SUPPORTS_PUBLIC_IPV6 and self.ipv6 and self.encrypted:
                 self._set_status("已通过公网第六版地址加密连接，数据传输已加密。", T.GREEN)
             else:
                 self._set_status(self._default_hint(), T.MUTED)
@@ -1322,8 +1323,11 @@ class ViewerWindow:
             ("硬件编码", "开启后优先使用显卡硬件编码，画面更流畅、处理器占用更低；显卡不支持时自动回退软件编码。关闭后使用处理器编码，兼容性更好但更吃处理器。"),
             ("音频", "开启后接收被控端声音，更沉浸；会占用少量带宽，安静环境可关闭。"),
             ("麦克风", "开启后把本机麦克风声音送到被控端；仅控制模式可用，会占用带宽并涉及隐私。"),
-            ("公网第六版地址与加密", "使用公网第六版地址连接时，画面、键盘、剪贴板和文件都会经过公网；未开启加密传输时可能被截获，建议先在“连接设置”中开启加密传输。"),
         ]
+        if E.SUPPORTS_PUBLIC_IPV6:
+            items.append(("公网第六版地址与加密", "使用公网第六版地址连接时，画面、键盘、剪贴板和文件都会经过公网；未开启加密传输时可能被截获，建议先在“连接设置”中开启加密传输。"))
+        else:
+            items.append(("局域网连接与加密", "局域网版仅支持同一局域网内连接；开启加密传输后画面、键盘、剪贴板和文件都会加密，速度略降但更安全。"))
         for title, desc in items:
             box = tk.Frame(body, bg=T.CARD)
             box.pack(fill="x", padx=16, pady=(12, 0))

@@ -12,6 +12,7 @@ import tkinter as tk
 if not getattr(sys, "frozen", False):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from landesk_core import edition as E
 from landesk_core.protocol import VERSION
 
 
@@ -21,7 +22,7 @@ def _run_selftest() -> None:
     from landesk_core.security import generate_totp_secret, totp_code, verify_totp
     from landesk_core.video import H264_AVAILABLE, VideoDecoder, VideoEncoder
 
-    result = {"version": VERSION, "h264": bool(H264_AVAILABLE), "audio": bool(AUDIO_AVAILABLE)}
+    result = {"version": VERSION, "edition": E.EDITION, "h264": bool(H264_AVAILABLE), "audio": bool(AUDIO_AVAILABLE)}
     try:
         secret = generate_totp_secret()
         result["totp"] = bool(verify_totp(secret, totp_code(secret)))
@@ -195,7 +196,7 @@ def main() -> None:
     parser.add_argument("--web-port", type=int, default=0, help="Web 控制端端口（默认 8767）")
     args = parser.parse_args()
     if args.version:
-        print(f"LanDesk {VERSION}")
+        print(f"{E.APP_NAME} {VERSION}（{E.EDITION_LABEL}）")
         return
     if args.selftest:
         _run_selftest()

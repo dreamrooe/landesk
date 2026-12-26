@@ -18,6 +18,7 @@ from typing import Optional
 
 from PIL import Image, ImageTk
 
+from . import edition as E
 from . import ui_theme as T
 from .client import RemoteClient
 from .config import host_name, load_config, logs_dir, receive_dir, recordings_dir, save_config
@@ -125,7 +126,7 @@ class LanDeskApp:
 
     # ----------------------------------------------------------------- window
     def _setup_window(self) -> None:
-        self.root.title("蓝桌 · 局域网远程桌面")
+        self.root.title(E.APP_TITLE)
         self.root.configure(bg=T.BG)
         self.root.minsize(1000, 760)
         self.center_window(self.root, 1120, 880)
@@ -156,11 +157,11 @@ class LanDeskApp:
         brand.pack(side="left")
         title_row = tk.Frame(brand, bg=T.CARD)
         title_row.pack(anchor="w")
-        tk.Label(title_row, text="蓝桌", font=T.font(20, "bold"), fg=T.ACCENT, bg=T.CARD).pack(side="left")
+        tk.Label(title_row, text=E.APP_NAME, font=T.font(20, "bold"), fg=T.ACCENT, bg=T.CARD).pack(side="left")
         tk.Label(title_row, text=" 局域网远程桌面", font=T.font(14, "bold"), fg=T.TEXT, bg=T.CARD).pack(side="left", pady=(4, 0))
         tk.Label(
             brand,
-            text="电脑被控 / 控制 / 仅观看  ·  安卓 / 苹果手机控制端  ·  支持局域网与公网第六版地址",
+            text="电脑被控 / 控制 / 仅观看  ·  安卓 / 苹果手机控制端  ·  " + ("支持局域网与公网第六版地址" if E.SUPPORTS_PUBLIC_IPV6 else "仅限局域网使用"),
             font=T.font(9),
             fg=T.MUTED,
             bg=T.CARD,
@@ -170,7 +171,7 @@ class LanDeskApp:
 
         footer = tk.Label(
             self.root,
-            text=f"蓝桌 v{VERSION} · 数据仅在设备之间传输 · 手机端仅作为控制端，不能被控",
+            text=f"{E.APP_NAME} v{VERSION} · 数据仅在设备之间传输 · 手机端仅作为控制端，不能被控",
             font=T.font(9),
             fg=T.MUTED,
             bg=T.BG,
@@ -293,7 +294,7 @@ class LanDeskApp:
         title_row.pack(fill="x")
         T.make_label(title_row, "本机被控端", size=13, weight="bold").pack(side="left")
         T.make_button(title_row, "安全与高级设置", self._open_host_settings, kind="secondary", small=True).pack(side="right")
-        T.make_label(title_row, "局域网 + 公网第六版地址", size=9, fg=T.MUTED).pack(side="right", padx=(0, 8))
+        T.make_label(title_row, "局域网 + 公网第六版地址" if E.SUPPORTS_PUBLIC_IPV6 else "仅局域网地址", size=9, fg=T.MUTED).pack(side="right", padx=(0, 8))
 
         status_row = tk.Frame(body, bg=T.CARD)
         status_row.pack(fill="x", pady=(12, 8))
@@ -317,13 +318,16 @@ class LanDeskApp:
         self.copy_addr_btn = T.make_button(addr_row, "复制", self._on_copy_addr, kind="ghost", small=True)
         self.copy_addr_btn.pack(side="right", anchor="n")
 
-        T.make_label(info, "公网第六版地址", size=9, fg=T.MUTED).grid(row=2, column=0, sticky="nw", pady=4)
-        ipv6_row = tk.Frame(info, bg=T.CARD)
-        ipv6_row.grid(row=2, column=1, sticky="ew", padx=(12, 0), pady=4)
-        self.ipv6_label = T.make_label(ipv6_row, "", size=9, weight="bold", fg=T.BLUE, justify="left", wraplength=420)
-        self.ipv6_label.pack(side="left", anchor="w")
-        self.copy_v6_btn = T.make_button(ipv6_row, "复制第六版地址", self._on_copy_ipv6, kind="ghost", small=True)
-        self.copy_v6_btn.pack(side="right", anchor="n")
+        self.ipv6_label = None
+        self.copy_v6_btn = None
+        if E.SUPPORTS_PUBLIC_IPV6:
+            T.make_label(info, "公网第六版地址", size=9, fg=T.MUTED).grid(row=2, column=0, sticky="nw", pady=4)
+            ipv6_row = tk.Frame(info, bg=T.CARD)
+            ipv6_row.grid(row=2, column=1, sticky="ew", padx=(12, 0), pady=4)
+            self.ipv6_label = T.make_label(ipv6_row, "", size=9, weight="bold", fg=T.BLUE, justify="left", wraplength=420)
+            self.ipv6_label.pack(side="left", anchor="w")
+            self.copy_v6_btn = T.make_button(ipv6_row, "复制第六版地址", self._on_copy_ipv6, kind="ghost", small=True)
+            self.copy_v6_btn.pack(side="right", anchor="n")
 
         T.make_label(info, "服务端口", size=9, fg=T.MUTED).grid(row=3, column=0, sticky="w", pady=4)
         port_row = tk.Frame(info, bg=T.CARD)
@@ -348,9 +352,11 @@ class LanDeskApp:
         T.ToggleSwitch(allow_row, self.allow_control_var, command=self._on_allow_control_toggle, bg=T.CARD).pack(side="right", anchor="n", padx=(8, 0))
         T.make_label(
             body,
-            "公网第六版地址可直接连接；未开启加密传输时数据不加密，建议在“安全与高级设置”中开启加密传输。",
+            "公网第六版地址可直接连接；未开启加密传输时数据不加密，建议在“安全与高级设置”中开启加密传输。"
+            if E.SUPPORTS_PUBLIC_IPV6
+            else "局域网版仅监听局域网地址，不开放公网连接；其他设备需与本机连接在同一局域网。",
             size=9,
-            fg=T.AMBER,
+            fg=T.AMBER if E.SUPPORTS_PUBLIC_IPV6 else T.MUTED,
             wraplength=620,
             justify="left",
         ).pack(anchor="w", pady=(6, 0))
@@ -386,7 +392,9 @@ class LanDeskApp:
         self.port_entry.pack(side="left", ipady=4)
         T.make_label(
             form,
-            "支持局域网地址或公网第六版地址（例如 2408:...）。复制对方的地址后点“粘贴地址”，会自动填入地址和端口。",
+            "支持局域网地址或公网第六版地址（例如 2408:...）。复制对方的地址后点“粘贴地址”，会自动填入地址和端口。"
+            if E.SUPPORTS_PUBLIC_IPV6
+            else "支持局域网地址（例如 192.168.1.100）。复制对方的地址后点“粘贴地址”，会自动填入地址和端口。",
             size=9,
             fg=T.MUTED,
             wraplength=620,
@@ -425,11 +433,15 @@ class LanDeskApp:
         tips = tk.Frame(body, bg="#F8FAFC", highlightbackground=T.BORDER, highlightthickness=1)
         tips.pack(fill="x", pady=(12, 0))
         T.make_label(tips, "连接提示", size=10, weight="bold", bg="#F8FAFC").pack(anchor="w", padx=12, pady=(10, 4))
-        for line in (
-            "· 使用公网第六版地址连接时，如果未开启加密传输，会先提醒确认；建议在“连接设置”中开启加密传输。",
+        tip_lines = [
             "· 安卓 / 苹果手机安装后，同样输入这里显示的网络地址和端口连接；手机端只能作为控制端，不能被控。",
             "· 直接打字已改为文字直送，中文、英文和符号不再错位；也可以点“发送文字”批量发送。",
-        ):
+        ]
+        if E.SUPPORTS_PUBLIC_IPV6:
+            tip_lines.insert(0, "· 使用公网第六版地址连接时，如果未开启加密传输，会先提醒确认；建议在“连接设置”中开启加密传输。")
+        else:
+            tip_lines.insert(0, "· 局域网版仅支持同一局域网内连接，不开放公网第六版地址。")
+        for line in tip_lines:
             T.make_label(tips, line, size=9, fg=T.MUTED, bg="#F8FAFC", wraplength=620, justify="left").pack(anchor="w", padx=12, pady=(0, 4))
         tk.Frame(tips, bg="#F8FAFC", height=6).pack()
 
@@ -486,7 +498,7 @@ class LanDeskApp:
     # ------------------------------------------------------------- host actions
     def _update_addr_label(self) -> None:
         ips = get_local_ips()
-        ipv6s = [ip for ip in get_local_ipv6() if self._is_public_ipv6(ip)]
+        ipv6s = [ip for ip in get_local_ipv6() if self._is_public_ipv6(ip)] if E.SUPPORTS_PUBLIC_IPV6 else []
         port_text = self.host_port_var.get().strip()
         try:
             port = int(port_text)
@@ -501,10 +513,11 @@ class LanDeskApp:
             self.addr_label.configure(text="\n".join(format_host_port(ip, port) for ip in ips))
         else:
             self.addr_label.configure(text="未检测到局域网地址")
-        if ipv6s:
-            self.ipv6_label.configure(text="\n".join(format_host_port(ip, port) for ip in ipv6s), fg=T.BLUE)
-        else:
-            self.ipv6_label.configure(text="未检测到公网第六版地址", fg=T.MUTED)
+        if self.ipv6_label is not None:
+            if ipv6s:
+                self.ipv6_label.configure(text="\n".join(format_host_port(ip, port) for ip in ipv6s), fg=T.BLUE)
+            else:
+                self.ipv6_label.configure(text="未检测到公网第六版地址", fg=T.MUTED)
         password = str(self.cfg.get("password") or "")
         tls = bool(self.cfg.get("tls", False))
         if password and tls:
@@ -619,6 +632,9 @@ class LanDeskApp:
             self._set_connect_status("剪贴板为空或没有可识别的地址，请先复制对方的地址和端口。", T.RED)
             return
         host, port, tls, _password = parsed
+        if ":" in host and not E.SUPPORTS_PUBLIC_IPV6:
+            self._set_connect_status("局域网版仅支持局域网 IPv4 地址，公网直连请使用公网版。", T.AMBER)
+            return
         self.ip_var.set(host)
         if port and 1 <= port <= 65535:
             self.port_var.set(str(port))
@@ -882,6 +898,9 @@ class LanDeskApp:
             self._set_connect_status("端口必须是 1-65535 的数字。", T.RED)
             return
         is_ipv6 = ":" in ip
+        if is_ipv6 and not E.SUPPORTS_PUBLIC_IPV6:
+            self._set_connect_status("局域网版仅支持局域网 IPv4 地址，公网直连请使用公网版。", T.AMBER)
+            return
         tls_enabled = bool(self.cfg.get("tls", False))
         if is_ipv6 and not tls_enabled:
             confirmed = messagebox.askyesno(
@@ -906,7 +925,7 @@ class LanDeskApp:
         self._connecting = True
         self._set_connect_enabled(False, "正在连接…")
         display = format_host_port(ip, port)
-        if is_ipv6:
+        if is_ipv6 and E.SUPPORTS_PUBLIC_IPV6:
             if tls_enabled:
                 self._set_connect_status(f"正在通过公网第六版地址加密连接 {display}…", T.ACCENT)
             else:
@@ -1067,7 +1086,7 @@ class LanDeskApp:
             self._set_connect_enabled(False, "已连接")
             mode_text = "控制模式" if normalize_mode(info.get("mode")) == "control" else "仅观看模式"
             device_text = "新设备" if is_new else "已连接过"
-            if info.get("ipv6"):
+            if info.get("ipv6") and E.SUPPORTS_PUBLIC_IPV6:
                 if info.get("encrypted"):
                     self._set_connect_status(f"已通过公网第六版地址加密连接到 {display_name}（{mode_text}，{device_text}）。", T.GREEN)
                 else:
@@ -1469,6 +1488,7 @@ class LanDeskApp:
             T.make_label(row, desc, size=9, fg=T.MUTED, wraplength=640, justify="left").pack(anchor="w", pady=(3, 0))
             return widget
 
+        tls_advice = "使用公网第六版地址时强烈建议开启" if E.SUPPORTS_PUBLIC_IPV6 else "局域网内使用时可选开启"
         sec = tabs["security"]
         section(sec, "访问密码与动态口令", "保护被控端不被陌生人连接；留空表示关闭对应验证。")
         pw_var = tk.StringVar(value=str(self.cfg.get("password") or ""))
@@ -1486,7 +1506,7 @@ class LanDeskApp:
         T.make_button(totp_btns, "生成新密钥", gen_totp, kind="secondary", small=True).pack(side="left")
         T.make_button(totp_btns, "显示当前口令", show_totp, kind="ghost", small=True).pack(side="left", padx=(6, 0))
         approval_var = toggle(sec, "新连接需要本机手动批准", "开启后，每次有新设备连接都会在本机弹窗询问，防止陌生人偷偷连接；无人值守时可能无法及时批准。", self.cfg.get("require_approval", False))
-        tls_var = toggle(sec, "启用加密传输", "开启后画面、键盘、文件和剪贴板都会加密，使用公网第六版地址时强烈建议开启；首次连接会生成自签证书，速度略降，修改后需重启被控端生效。", self.cfg.get("tls", False))
+        tls_var = toggle(sec, "启用加密传输", f"开启后画面、键盘、文件和剪贴板都会加密，{tls_advice}；首次连接会生成自签证书，速度略降，修改后需重启被控端生效。", self.cfg.get("tls", False))
         multi_var = toggle(sec, "允许多个控制端同时控制", "关闭时同一时间只允许一个控制端操作，其余自动降为仅观看，避免鼠标互相抢夺；开启后多个控制端可同时操作，但可能互相干扰。", self.cfg.get("allow_multi_control", False))
         autostart_var = toggle(sec, "开机自动启动蓝桌", "开启后登录系统时自动启动蓝桌，适合长期被控的电脑；会占用少量内存，可在任务管理器关闭。", self.cfg.get("autostart", False))
         fp = ""
@@ -1535,10 +1555,20 @@ class LanDeskApp:
         alias_var = tk.StringVar(value=str(self.cfg.get("device_alias") or ""))
         field(files, "设备别名", "留空使用计算机名。填写后其他设备看到的名称会改变，方便识别；只影响显示，不影响连接。", T.make_entry(files, alias_var, width=30))
         section(files, "网页控制端", "开启后可直接用浏览器控制本机，无需安装客户端；网页端只支持图片画面，性能和功能比电脑客户端少。")
-        web_var = toggle(files, "启用浏览器网页控制端", "开启后局域网或公网第六版地址可直接用浏览器打开网页控制端；网页端只支持图片画面，性能和功能比电脑客户端少。", self.cfg.get("web_client", False))
+        web_var = toggle(files, "启用浏览器网页控制端", "开启后局域网或公网第六版地址可直接用浏览器打开网页控制端；网页端只支持图片画面，性能和功能比电脑客户端少。" if E.SUPPORTS_PUBLIC_IPV6 else "开启后局域网内可直接用浏览器打开网页控制端；网页端只支持图片画面，性能和功能比电脑客户端少。", self.cfg.get("web_client", False))
         web_port_var = tk.StringVar(value=str(self.cfg.get("web_port") or 8767))
         field(files, "网页控制端端口", "默认 8767。修改后需重新开启被控端，并在浏览器输入新端口；端口被占用时网页控制端无法启动。", T.make_entry(files, web_port_var, width=10))
-        T.make_label(files, "本机同时监听局域网和公网第六版地址；公网连接未开启加密传输时数据不加密，建议开启加密传输。", size=9, fg=T.AMBER, bg=T.CARD, wraplength=640, justify="left").pack(anchor="w", padx=18, pady=(10, 0))
+        T.make_label(
+            files,
+            "本机同时监听局域网和公网第六版地址；公网连接未开启加密传输时数据不加密，建议开启加密传输。"
+            if E.SUPPORTS_PUBLIC_IPV6
+            else "局域网版仅监听局域网地址，不开放公网连接；同一局域网内的设备可以直接连接。",
+            size=9,
+            fg=T.AMBER if E.SUPPORTS_PUBLIC_IPV6 else T.MUTED,
+            bg=T.CARD,
+            wraplength=640,
+            justify="left",
+        ).pack(anchor="w", padx=18, pady=(10, 0))
         info = tk.Label(
             files,
             text=f"审计日志：{logs_dir() / 'audit.jsonl'}\n录制目录：{recordings_dir()}",
@@ -1670,12 +1700,13 @@ class LanDeskApp:
             T.make_label(row, desc, size=9, fg=T.MUTED, wraplength=640, justify="left").pack(anchor="w", pady=(3, 0))
             return widget
 
-        section("安全与加密", "被控端开启对应验证时填写；使用公网第六版地址时强烈建议开启加密传输。")
+        tls_advice = "使用公网第六版地址时强烈建议开启加密传输" if E.SUPPORTS_PUBLIC_IPV6 else "局域网内使用时可选开启加密传输"
+        section("安全与加密", f"被控端开启对应验证时填写；{tls_advice}。")
         pw_var = tk.StringVar(value=str(self.cfg.get("password") or ""))
         field("访问密码", "被控端设置了访问密码时填写；留空表示被控端无需密码。密码错误会被拒绝连接。", T.make_entry(body, pw_var, width=30, show="*"))
         totp_var = tk.StringVar(value=str(self.cfg.get("totp_code") or ""))
         field("动态口令", "被控端开启动态口令时填写 6 位验证码；留空表示未开启。验证码 30 秒内有效，输错会被拒绝。", T.make_entry(body, totp_var, width=18))
-        tls_var = toggle("启用加密传输", "开启后连接全程加密，使用公网第六版地址时强烈建议开启；被控端也必须开启加密传输，否则连接失败。加密后速度略降，但更安全。", self.cfg.get("tls", False))
+        tls_var = toggle("启用加密传输", f"开启后连接全程加密，{tls_advice}；被控端也必须开启加密传输，否则连接失败。加密后速度略降，但更安全。", self.cfg.get("tls", False))
         fp_var = tk.StringVar(value=str(self.cfg.get("fingerprint") or ""))
         field("证书指纹", "留空表示不校验被控端证书；填写被控端显示的指纹可防止中间人攻击。指纹不匹配会拒绝连接。", T.make_entry(body, fp_var, width=34))
 
@@ -1743,7 +1774,7 @@ class LanDeskApp:
 
     def _show_qr_dialog(self) -> None:
         ips = get_local_ips()
-        ipv6s = [ip for ip in get_local_ipv6() if self._is_public_ipv6(ip)]
+        ipv6s = [ip for ip in get_local_ipv6() if self._is_public_ipv6(ip)] if E.SUPPORTS_PUBLIC_IPV6 else []
         host = ips[0] if ips else (ipv6s[0] if ipv6s else "127.0.0.1")
         try:
             port = int(self.host_port_var.get().strip())
@@ -1771,7 +1802,17 @@ class LanDeskApp:
         T.make_label(win, uri, size=9, fg=T.TEXT, bg=T.BG, wraplength=320, justify="center").pack(padx=16, pady=(0, 8))
         if ipv6s:
             T.make_label(win, "公网第六版地址：" + format_host_port(ipv6s[0], port), size=8, fg=T.BLUE, bg=T.BG, wraplength=320, justify="center").pack(padx=16, pady=(0, 4))
-        T.make_label(win, "二维码包含访问密码，请勿公开分享；使用公网第六版地址时建议开启加密传输。", size=8, fg=T.MUTED, bg=T.BG, wraplength=320, justify="center").pack(padx=16, pady=(0, 12))
+        T.make_label(
+            win,
+            "二维码包含访问密码，请勿公开分享；使用公网第六版地址时建议开启加密传输。"
+            if E.SUPPORTS_PUBLIC_IPV6
+            else "二维码包含访问密码，请勿公开分享；局域网版仅限同一局域网内使用。",
+            size=8,
+            fg=T.MUTED,
+            bg=T.BG,
+            wraplength=320,
+            justify="center",
+        ).pack(padx=16, pady=(0, 12))
 
     def _open_releases(self) -> None:
         try:
