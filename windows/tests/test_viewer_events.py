@@ -205,6 +205,20 @@ def main():
     assert viewer._fullscreen is True
     assert not viewer.toolbar.winfo_ismapped()
     assert not viewer.status.winfo_ismapped()
+    assert viewer.fs_btn.winfo_ismapped()
+    assert viewer.fs_exit_btn.winfo_ismapped()
+    viewer._collapse_fs_controls()
+    pump(root, 0.05)
+    assert viewer.fs_btn.winfo_width() <= 10
+    assert not viewer.fs_exit_btn.winfo_ismapped()
+    viewer._expand_fs_controls()
+    pump(root, 0.05)
+    assert viewer.fs_btn.winfo_width() >= 30
+    assert viewer.fs_exit_btn.winfo_ismapped()
+    assert viewer._shortcuts_enabled is False
+    assert ViewerWindow._match_shortcut(SimpleNamespace(state=0, keysym="F10", char=""), "F10")
+    assert ViewerWindow._match_shortcut(SimpleNamespace(state=4, keysym="m", char="\x0d"), "Ctrl+M")
+    assert not ViewerWindow._match_shortcut(SimpleNamespace(state=0, keysym="F10", char=""), "Ctrl+F10")
     viewer._render_jpeg(make_jpeg(320, 180))
     pump(root, 0.1)
     ox, oy, dw, dh = viewer._display_rect
@@ -216,6 +230,7 @@ def main():
     assert viewer._fullscreen is False
     assert viewer.toolbar.winfo_ismapped()
     assert viewer.status.winfo_ismapped()
+    assert not viewer.fs_btn.winfo_ismapped()
     viewer._render_jpeg(make_jpeg(320, 180))
     pump(root, 0.1)
     ox, oy, dw, dh = viewer._display_rect

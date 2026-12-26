@@ -449,7 +449,7 @@ static NSString *ldFormatSize(int64_t size) {
     [self.topBar addSubview:rows];
     [NSLayoutConstraint activateConstraints:@[
         [rows.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:6.0],
-        [rows.leadingAnchor constraintEqualToAnchor:self.topBar.leadingAnchor constant:12.0],
+        [rows.leadingAnchor constraintEqualToAnchor:self.topBar.leadingAnchor constant:104.0],
         [rows.trailingAnchor constraintEqualToAnchor:self.topBar.trailingAnchor constant:-12.0],
         [rows.bottomAnchor constraintEqualToAnchor:self.topBar.bottomAnchor constant:-8.0],
     ]];
@@ -480,12 +480,17 @@ static NSString *ldFormatSize(int64_t size) {
     [self.collapseButton.widthAnchor constraintEqualToConstant:44.0].active = YES;
     [self.collapseButton addTarget:self action:@selector(collapseTopBar) forControlEvents:UIControlEventTouchUpInside];
     [row1 addArrangedSubview:self.collapseButton];
-    self.disconnectButton = [self overlayButtonWithTitle:@"断开"];
-    self.disconnectButton.backgroundColor = ldColor(0xDC2626);
-    [self.disconnectButton.widthAnchor constraintEqualToConstant:58.0].active = YES;
-    [self.disconnectButton addTarget:self action:@selector(disconnectAndFinish) forControlEvents:UIControlEventTouchUpInside];
-    [row1 addArrangedSubview:self.disconnectButton];
     [rows addArrangedSubview:row1];
+
+    self.disconnectButton = [self overlayButtonWithTitle:@"退出远控"];
+    self.disconnectButton.backgroundColor = ldColor(0xDC2626);
+    [self.disconnectButton.widthAnchor constraintEqualToConstant:84.0].active = YES;
+    [self.disconnectButton addTarget:self action:@selector(disconnectAndFinish) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:self.disconnectButton];
+    [NSLayoutConstraint activateConstraints:@[
+        [self.disconnectButton.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:6.0],
+        [self.disconnectButton.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:12.0],
+    ]];
 
     self.expandButton = [self overlayButtonWithTitle:@"展开"];
     self.expandButton.backgroundColor = [UIColor colorWithRed:0.06 green:0.10 blue:0.17 alpha:0.9];
@@ -841,6 +846,7 @@ static NSString *ldFormatSize(int64_t size) {
     self.topBar.hidden = YES;
     self.expandButton.hidden = NO;
     [self.view bringSubviewToFront:self.expandButton];
+    [self.view bringSubviewToFront:self.disconnectButton];
     [self.remoteView setFullscreen:YES];
     self.videoLayer.videoGravity = AVLayerVideoGravityResizeAspectFill;
     [self setNeedsStatusBarAppearanceUpdate];
@@ -851,6 +857,7 @@ static NSString *ldFormatSize(int64_t size) {
     self.topBar.hidden = NO;
     self.expandButton.hidden = YES;
     [self.view bringSubviewToFront:self.topBar];
+    [self.view bringSubviewToFront:self.disconnectButton];
     [self.remoteView setFullscreen:NO];
     self.videoLayer.videoGravity = AVLayerVideoGravityResizeAspect;
     [self setNeedsStatusBarAppearanceUpdate];
@@ -921,7 +928,7 @@ static NSString *ldFormatSize(int64_t size) {
             [weakSelf showKeyboardInput];
         });
     });
-    add([NSString stringWithFormat:@"刷新率（当前 %ld 帧/秒）", (long)self.currentFps], YES, ^{
+    add([NSString stringWithFormat:@"刷新率（当前 %ld FPS）", (long)self.currentFps], YES, ^{
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             [weakSelf showFpsMenu];
         });
@@ -980,13 +987,13 @@ static NSString *ldFormatSize(int64_t size) {
 }
 
 - (void)showFpsMenu {
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"刷新率（当前 %ld 帧/秒）", (long)self.currentFps]
-                                                                   message:@"由控制端选择，默认 120 帧/秒；带宽不足时自动降低码率并跳帧"
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"刷新率（当前 %ld FPS）", (long)self.currentFps]
+                                                                   message:@"由控制端选择，默认 120 FPS；带宽不足时自动降低码率并跳帧"
                                                             preferredStyle:UIAlertControllerStyleActionSheet];
     __weak typeof(self) weakSelf = self;
     for (NSNumber *number in [LanDeskSession fpsOptions]) {
         NSInteger fps = number.integerValue;
-        NSString *title = [NSString stringWithFormat:@"%ld 帧/秒%@", (long)fps, fps == self.currentFps ? @" ✓" : @""];
+        NSString *title = [NSString stringWithFormat:@"%ld FPS%@", (long)fps, fps == self.currentFps ? @" ✓" : @""];
         [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
             typeof(self) strongSelf = weakSelf;
             if (strongSelf == nil) {
@@ -996,7 +1003,7 @@ static NSString *ldFormatSize(int64_t size) {
                 strongSelf.currentFps = fps;
                 [[NSUserDefaults standardUserDefaults] setInteger:fps forKey:@"last_fps"];
                 [[NSUserDefaults standardUserDefaults] synchronize];
-                [strongSelf showHint:[NSString stringWithFormat:@"已请求 %ld 帧/秒", (long)fps]];
+                [strongSelf showHint:[NSString stringWithFormat:@"已请求 %ld FPS", (long)fps]];
             } else {
                 [strongSelf showHint:@"无法设置刷新率"];
             }
@@ -1197,7 +1204,7 @@ static NSString *ldFormatSize(int64_t size) {
 }
 
 - (void)session:(LanDeskSession *)session didUpdateStats:(CGFloat)fps kbps:(CGFloat)kbps {
-    self.statsLabel.text = [NSString stringWithFormat:@"%.0f 帧/秒 · %.0f 千字节/秒", fps, kbps];
+    self.statsLabel.text = [NSString stringWithFormat:@"%.0f FPS · %.0f KB/s", fps, kbps];
 }
 
 - (void)session:(LanDeskSession *)session didReceiveClipboard:(NSString *)text {

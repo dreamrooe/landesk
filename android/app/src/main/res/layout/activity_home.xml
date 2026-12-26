@@ -46,7 +46,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="局域网远程桌面"
+                    android:text="远程桌面"
                     android:textColor="@color/accent"
                     android:textSize="14sp"
                     android:textStyle="bold" />
@@ -102,7 +102,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="请确保手机 / 电视与电脑连接在同一局域网，或输入公网第六版地址。"
+                    android:text="请确保手机 / 电视与电脑连接在同一局域网，或输入公网 IPv6 地址。"
                     android:textColor="@color/muted"
                     android:textSize="12sp" />
             </LinearLayout>
@@ -271,7 +271,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:text="刷新率由控制端选择，默认 120 帧/秒，最高 240 帧/秒；优先使用硬件低延迟解码，不支持时自动回退图片画面。"
+                android:text="刷新率由控制端选择，默认 120 FPS，最高 240 FPS；优先使用硬件低延迟解码，不支持时自动回退图片画面。"
                 android:textColor="@color/muted"
                 android:textSize="12sp" />
 
@@ -279,7 +279,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:text="无需密码：输入网络地址和端口即可直接连接；使用公网第六版地址时会提醒加密风险。"
+                android:text="无需密码：输入网络地址和端口即可直接连接；使用公网 IPv6 地址时会提醒加密风险。"
                 android:textColor="@color/muted"
                 android:textSize="12sp" />
 

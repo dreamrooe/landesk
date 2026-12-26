@@ -193,7 +193,7 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
     const tls = $("tlsInput").checked;
     if (isIPv6(host) && !PUBLIC_IPV6) { $("connectError").textContent = "局域网版仅支持局域网 IPv4 地址，公网直连请使用公网版"; return; }
     if (PUBLIC_IPV6 && isIPv6(host) && !tls) {
-      if (!confirm("你正在使用公网第六版地址连接，但当前未开启加密传输。\n\n画面、键盘输入、剪贴板和文件内容可能被网络中的其他人截获。\n建议勾选“启用加密传输”。\n\n仍要继续连接吗？")) return;
+      if (!confirm("你正在使用公网 IPv6 地址连接，但当前未开启 TLS 加密。\n\n画面、键盘输入、剪贴板和文件内容可能被网络中的其他人截获。\n建议勾选“启用 TLS 加密”。\n\n仍要继续连接吗？")) return;
     }
     currentHost = host; currentTls = tls;
     const scheme = tls ? "wss" : "ws";
@@ -202,7 +202,7 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
     try { ws = new WebSocket(scheme + "://" + hostPart + ":" + port + "/"); ws.binaryType = "arraybuffer"; }
     catch (e) { $("connectError").textContent = "连接地址格式不正确，请检查网络地址和端口"; return; }
     ws.onopen = () => { $("connectError").textContent = "等待验证…"; };
-    ws.onerror = () => { $("connectError").textContent = "连接失败，请检查网络地址、端口和加密传输设置"; };
+    ws.onerror = () => { $("connectError").textContent = "连接失败，请检查网络地址、端口和 TLS 加密设置"; };
     ws.onclose = (ev) => {
       status("连接已断开"); banner(""); setConnectedUi(false); $("connectPanel").style.display = "flex";
       const reason = String(ev.reason || "");
@@ -247,13 +247,13 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
         if (msg.custom_crf) $("customCrfInput").value = msg.custom_crf;
         if (msg.bitrate_kbps !== undefined) $("bitrateInput").value = msg.bitrate_kbps;
         if (mode === "control") {
-          if (PUBLIC_IPV6 && isIPv6(currentHost) && !currentTls) banner("公网第六版地址连接未加密：画面、键盘和文件可能被截获，建议断开后勾选“启用加密传输”。");
+          if (PUBLIC_IPV6 && isIPv6(currentHost) && !currentTls) banner("公网 IPv6 地址连接未加密：画面、键盘和文件可能被截获，建议断开后勾选“启用 TLS 加密”。");
           else banner("");
         } else {
           banner(msg.mode_reason ? "已降为仅观看：" + msg.mode_reason : "仅观看模式：不会向远端发送鼠标或键盘操作");
         }
         setConnectedUi(true);
-        if (isIPv6(currentHost)) status(currentTls ? "已连接（公网第六版地址，已加密）" : "已连接（公网第六版地址，未加密）");
+        if (isIPv6(currentHost)) status(currentTls ? "已连接（公网 IPv6 地址，已加密）" : "已连接（公网 IPv6 地址，未加密）");
         else status(currentTls ? "已连接（已加密）" : "已连接");
         canvas.focus();
         break;
@@ -262,7 +262,7 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
         if (ws) ws.close();
         break;
       case "stats":
-        status((msg.fps || 0).toFixed(0) + " 帧/秒 · " + (msg.kbps || 0).toFixed(0) + " 千字节/秒 · " + (msg.clients || 0) + " 个连接");
+        status((msg.fps || 0).toFixed(0) + " FPS · " + (msg.kbps || 0).toFixed(0) + " KB/s · " + (msg.clients || 0) + " 个连接");
         break;
       case "toast": status(msg.text || ""); break;
       case "clipboard": $("textInput").value = msg.text || ""; break;
@@ -310,7 +310,7 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
       case "mode_changed":
         mode = msg.mode || "view";
         if (mode === "control") {
-          if (PUBLIC_IPV6 && isIPv6(currentHost) && !currentTls) banner("公网第六版地址连接未加密：画面、键盘和文件可能被截获，建议断开后勾选“启用加密传输”。");
+          if (PUBLIC_IPV6 && isIPv6(currentHost) && !currentTls) banner("公网 IPv6 地址连接未加密：画面、键盘和文件可能被截获，建议断开后勾选“启用 TLS 加密”。");
           else banner("");
         } else {
           banner(msg.reason ? "已降为仅观看：" + msg.reason : "仅观看模式");
@@ -491,14 +491,14 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
 
 HTML = (
     HTML.replace("__WEB_TITLE__", E.WEB_TITLE)
-    .replace("__ADDR_LABEL__", "网络地址（局域网或公网第六版）" if E.SUPPORTS_PUBLIC_IPV6 else "网络地址（局域网）")
+    .replace("__ADDR_LABEL__", "网络地址（局域网或公网 IPv6）" if E.SUPPORTS_PUBLIC_IPV6 else "网络地址（局域网）")
     .replace("__ADDR_PLACEHOLDER__", "例如 192.168.1.100 或 2408:..." if E.SUPPORTS_PUBLIC_IPV6 else "例如 192.168.1.100")
-    .replace("__TLS_LABEL__", "启用加密传输（使用公网第六版地址时强烈建议开启）" if E.SUPPORTS_PUBLIC_IPV6 else "启用加密传输（局域网内可选开启）")
+    .replace("__TLS_LABEL__", "启用 TLS 加密（使用公网 IPv6 地址时强烈建议开启）" if E.SUPPORTS_PUBLIC_IPV6 else "启用 TLS 加密（局域网内可选开启）")
     .replace(
         "__CONNECT_HINT__",
-        "使用公网第六版地址连接时，如果未开启加密传输，会先提醒你确认。"
+        "使用公网 IPv6 地址连接时，如果未开启 TLS 加密，会先提醒你确认。"
         if E.SUPPORTS_PUBLIC_IPV6
-        else "局域网版仅支持同一局域网内连接，不开放公网第六版地址。",
+        else "局域网版仅支持同一局域网内连接，不开放公网 IPv6 地址。",
     )
     .replace("__PUBLIC_IPV6__", "true" if E.SUPPORTS_PUBLIC_IPV6 else "false")
 )

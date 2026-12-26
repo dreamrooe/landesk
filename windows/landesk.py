@@ -169,7 +169,7 @@ def main() -> None:
     if os.environ.get("LANDESK_SELFTEST"):
         _run_selftest()
         return
-    parser = argparse.ArgumentParser(description="LanDesk 局域网远程桌面")
+    parser = argparse.ArgumentParser(description=f"{E.APP_NAME}（{E.EDITION_LABEL}）")
     parser.add_argument("--version", action="store_true", help="显示版本")
     parser.add_argument("--selftest", action="store_true", help="运行自检")
     parser.add_argument("--host", action="store_true", help="无界面启动被控端")

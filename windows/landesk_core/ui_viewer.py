@@ -119,6 +119,18 @@ class ViewerWindow:
         self._closing = False
         self._closed = False
         self._fullscreen = False
+        self._fs_controls_created = False
+        self._fs_docked: Optional[str] = "right"
+        self._fs_expanded = True
+        self._fs_free_x = 0
+        self._fs_free_y = 0
+        self._fs_drag_offset: Optional[tuple[int, int]] = None
+        self._fs_dragging = False
+        self._fs_collapse_after = None
+        self._fs_menu_open = False
+        self._shortcuts_enabled = bool(getattr(app, "cfg", {}).get("viewer_shortcuts_enabled", False))
+        self._shortcut_menu = str(getattr(app, "cfg", {}).get("viewer_shortcut_menu", "F10") or "F10")
+        self._shortcut_disconnect = str(getattr(app, "cfg", {}).get("viewer_shortcut_disconnect", "Ctrl+Shift+Q") or "Ctrl+Shift+Q")
         self._poll_after = None
         self._toast_after = None
         self._resize_after = None
@@ -151,10 +163,11 @@ class ViewerWindow:
         self.canvas.pack(fill="both", expand=True)
         self.status = tk.Label(self.win, text="", font=T.font(9), fg=T.MUTED, bg=T.CARD, anchor="w", padx=12, pady=5, highlightbackground=T.BORDER, highlightthickness=1)
         self.status.pack(fill="x", side="bottom")
+        self._create_fs_controls()
         self._update_mode_ui()
         self._set_status(self._default_hint(), T.MUTED)
 
-        self.win.bind("<F11>", self._toggle_fullscreen)
+        self.win.bind("<Configure>", self._on_win_configure, add="+")
         self.win.bind("<KeyPress>", self._on_key_press)
         self.win.bind("<KeyRelease>", self._on_key_release)
         self.canvas.bind("<Configure>", self._on_canvas_configure)
@@ -193,7 +206,7 @@ class ViewerWindow:
         self.fps_menu = tk.OptionMenu(right, self.fps_var, *[str(v) for v in FPS_OPTIONS], command=self._on_fps_change)
         self._style_menu(self.fps_menu, width=4)
         self.fps_menu.pack(side="left", padx=3, pady=8)
-        T.make_label(right, "帧/秒", size=9, fg=T.MUTED, bg=T.CARD).pack(side="left", padx=(0, 4))
+        T.make_label(right, "FPS", size=9, fg=T.MUTED, bg=T.CARD).pack(side="left", padx=(0, 4))
         T.make_label(right, "显示器", size=9, fg=T.MUTED, bg=T.CARD).pack(side="left", padx=(4, 2))
         self.monitor_var = tk.StringVar(value=str(self.monitor + 1))
         monitor_values = [str(i + 1) for i in range(max(1, len(self.monitors)))]
@@ -210,39 +223,7 @@ class ViewerWindow:
         self.mic_btn = T.make_button(right, "麦克风：关", self._toggle_mic, kind="secondary", small=True, takefocus=0)
         self.mic_btn.pack(side="left", padx=3, pady=8)
         self.more_btn = tk.Menubutton(right, text="更多 ▾", bg=T.FIELD, fg=T.TEXT, activebackground=T.CARD_ALT, activeforeground=T.TEXT, relief="flat", bd=0, font=T.font(9), cursor="hand2", padx=8, pady=4)
-        self.more_menu = tk.Menu(self.more_btn, tearoff=0, bg=T.FIELD, fg=T.TEXT, activebackground=T.ACCENT_DARK, activeforeground=T.WHITE, font=T.font(9))
-        self.more_menu.add_command(label="发送文字", command=self._send_text)
-        self.more_menu.add_command(label="发送文件", command=self._send_files)
-        self.more_menu.add_command(label="开始菜单键", command=self._send_win)
-        self.more_menu.add_command(label="切换窗口", command=self._send_alt_tab)
-        self.more_menu.add_command(label="任务管理器", command=self._send_taskmgr)
-        self.more_menu.add_separator()
-        self.more_menu.add_command(label="聊天", command=self._open_chat)
-        self.more_menu.add_command(label="命令提示符", command=self._open_terminal)
-        self.more_menu.add_command(label="远程文件列表 / 下载", command=self._open_file_list)
-        self.more_menu.add_command(label="发送图片剪贴板", command=self._send_clipboard_image)
-        self.more_menu.add_command(label="批注：开/关", command=self._toggle_annotation)
-        self.more_menu.add_command(label="录制会话：开/关", command=self._toggle_recording)
-        self.more_menu.add_separator()
-        self.more_menu.add_command(label="锁定远端", command=lambda: self._send_power("lock"))
-        self.more_menu.add_command(label="重启远端", command=lambda: self._send_power("reboot"))
-        self.more_menu.add_command(label="关闭远端", command=lambda: self._send_power("shutdown"))
-        self.more_menu.add_command(label="睡眠远端", command=lambda: self._send_power("sleep"))
-        self.more_menu.add_command(label="注销远端", command=lambda: self._send_power("logoff"))
-        self.more_menu.add_command(label="发送网络唤醒包", command=self._send_wol)
-        self.more_menu.add_separator()
-        self.more_menu.add_command(label="分辨率：原始", command=lambda: self._set_resolution("native"))
-        self.more_menu.add_command(label="分辨率：全高清 1920×1080", command=lambda: self._set_resolution("1080p"))
-        self.more_menu.add_command(label="分辨率：高清 1280×720", command=lambda: self._set_resolution("720p"))
-        self.more_menu.add_command(label="编码：标准视频编码", command=lambda: self._set_codec("h264"))
-        self.more_menu.add_command(label="编码：高效视频编码", command=lambda: self._set_codec("hevc"))
-        self.more_menu.add_command(label="编码：新一代视频编码", command=lambda: self._set_codec("av1"))
-        self.more_menu.add_command(label="编码：图片编码（兜底）", command=lambda: self._set_codec("jpeg"))
-        self.more_menu.add_command(label="色彩：标准色彩 4:2:0", command=lambda: self._set_color_mode("420"))
-        self.more_menu.add_command(label="色彩：全色彩 4:4:4", command=lambda: self._set_color_mode("444"))
-        self.more_menu.add_command(label="硬件编码：开/关", command=self._toggle_hardware)
-        self.more_menu.add_separator()
-        self.more_menu.add_command(label="参数说明", command=self._show_parameter_help)
+        self.more_menu = self._build_more_menu(self.more_btn)
         self.more_btn.configure(menu=self.more_menu)
         self.more_btn.pack(side="left", padx=3, pady=8)
         self.fullscreen_btn = T.make_button(right, "全屏", self._toggle_fullscreen, kind="secondary", small=True, takefocus=0)
@@ -257,6 +238,45 @@ class ViewerWindow:
             self.input_buttons.append((button, "secondary"))
         self.disconnect_btn = T.make_button(right, "断开", self.close, kind="danger", small=True, takefocus=0)
         self.disconnect_btn.pack(side="left", padx=(6, 0), pady=8)
+
+    def _build_more_menu(self, parent, include_fullscreen: bool = False) -> tk.Menu:
+        menu = tk.Menu(parent, tearoff=0, bg=T.FIELD, fg=T.TEXT, activebackground=T.ACCENT_DARK, activeforeground=T.WHITE, font=T.font(9))
+        if include_fullscreen:
+            menu.add_command(label="退出全屏", command=self._toggle_fullscreen)
+            menu.add_separator()
+        menu.add_command(label="发送文字", command=self._send_text)
+        menu.add_command(label="发送文件", command=self._send_files)
+        menu.add_command(label="开始菜单键", command=self._send_win)
+        menu.add_command(label="切换窗口", command=self._send_alt_tab)
+        menu.add_command(label="任务管理器", command=self._send_taskmgr)
+        menu.add_separator()
+        menu.add_command(label="聊天", command=self._open_chat)
+        menu.add_command(label="命令提示符", command=self._open_terminal)
+        menu.add_command(label="远程文件列表 / 下载", command=self._open_file_list)
+        menu.add_command(label="发送图片剪贴板", command=self._send_clipboard_image)
+        menu.add_command(label="批注：开/关", command=self._toggle_annotation)
+        menu.add_command(label="录制会话：开/关", command=self._toggle_recording)
+        menu.add_separator()
+        menu.add_command(label="锁定远端", command=lambda: self._send_power("lock"))
+        menu.add_command(label="重启远端", command=lambda: self._send_power("reboot"))
+        menu.add_command(label="关闭远端", command=lambda: self._send_power("shutdown"))
+        menu.add_command(label="睡眠远端", command=lambda: self._send_power("sleep"))
+        menu.add_command(label="注销远端", command=lambda: self._send_power("logoff"))
+        menu.add_command(label="发送网络唤醒包", command=self._send_wol)
+        menu.add_separator()
+        menu.add_command(label="分辨率：原始", command=lambda: self._set_resolution("native"))
+        menu.add_command(label="分辨率：全高清 1920×1080", command=lambda: self._set_resolution("1080p"))
+        menu.add_command(label="分辨率：高清 1280×720", command=lambda: self._set_resolution("720p"))
+        menu.add_command(label="编码：标准视频编码", command=lambda: self._set_codec("h264"))
+        menu.add_command(label="编码：高效视频编码", command=lambda: self._set_codec("hevc"))
+        menu.add_command(label="编码：新一代视频编码", command=lambda: self._set_codec("av1"))
+        menu.add_command(label="编码：图片编码（兜底）", command=lambda: self._set_codec("jpeg"))
+        menu.add_command(label="色彩：标准色彩 4:2:0", command=lambda: self._set_color_mode("420"))
+        menu.add_command(label="色彩：全色彩 4:4:4", command=lambda: self._set_color_mode("444"))
+        menu.add_command(label="硬件编码：开/关", command=self._toggle_hardware)
+        menu.add_separator()
+        menu.add_command(label="参数说明", command=self._show_parameter_help)
+        return menu
 
     def _style_menu(self, menu, width: int = 6) -> None:
         menu.configure(
@@ -361,7 +381,7 @@ class ViewerWindow:
             else:
                 banner_text = "仅观看模式：不会向远端发送任何鼠标或键盘操作"
         elif E.SUPPORTS_PUBLIC_IPV6 and self.ipv6 and not self.encrypted:
-            banner_text = "公网第六版地址连接未加密：画面、键盘和文件可能被截获，建议断开后在连接设置中开启加密传输。"
+            banner_text = "公网 IPv6 地址连接未加密：画面、键盘和文件可能被截获，建议断开后在连接设置中开启 TLS 加密。"
             banner_fg, banner_bg = "#92400E", "#FEF3C7"
         if banner_text:
             self.banner.configure(text=banner_text, fg=banner_fg, bg=banner_bg)
@@ -375,7 +395,7 @@ class ViewerWindow:
             pass
         if not self._closed:
             if E.SUPPORTS_PUBLIC_IPV6 and self.ipv6 and self.encrypted:
-                self._set_status("已通过公网第六版地址加密连接，数据传输已加密。", T.GREEN)
+                self._set_status("已通过公网 IPv6 地址加密连接，数据传输已加密。", T.GREEN)
             else:
                 self._set_status(self._default_hint(), T.MUTED)
 
@@ -440,7 +460,7 @@ class ViewerWindow:
     def _handle_event(self, kind: str, *args) -> None:
         if kind == "stats":
             fps, kbps = args
-            self.stats_label.configure(text=f"{fps:.0f} 帧/秒 · {kbps:.0f} 千字节/秒")
+            self.stats_label.configure(text=f"{fps:.0f} FPS · {kbps:.0f} KB/s")
         elif kind == "toast":
             self._show_toast(str(args[0]))
         elif kind == "clipboard":
@@ -742,9 +762,13 @@ class ViewerWindow:
         return "break"
 
     def _on_key_press(self, event) -> str:
-        if event.keysym == "F11":
-            self._toggle_fullscreen()
-            return "break"
+        if self._shortcuts_enabled:
+            if self._match_shortcut(event, self._shortcut_menu):
+                self._open_menu_from_shortcut()
+                return "break"
+            if self._match_shortcut(event, self._shortcut_disconnect):
+                self.close()
+                return "break"
         if not self._input_allowed():
             return "break"
         keysym = event.keysym
@@ -813,7 +837,7 @@ class ViewerWindow:
                 save_config(self.app.cfg)
         except Exception:
             pass
-        self._show_toast(f"已请求 {fps} 帧/秒")
+        self._show_toast(f"已请求 {fps} FPS")
         self._focus_canvas()
 
     def _send_win(self) -> None:
@@ -926,7 +950,7 @@ class ViewerWindow:
         color_var = tk.StringVar(value=_COLOR_SHORT.get(self.color_mode, "标准色彩"))
         field("色彩模式", "标准色彩 4:2:0 省带宽、颜色稍淡；全色彩 4:4:4 颜色更鲜艳、文字边缘更清晰，但带宽更高。", T.make_option(body, color_var, [_COLOR_SHORT[c] for c in ("420", "444")], width=20))
         fps_var = tk.StringVar(value=str(self.fps))
-        field("刷新率（帧/秒）", "数值越高画面越流畅、鼠标越跟手，但越吃网络和性能；网络差时选 60 更稳。", T.make_option(body, fps_var, [str(v) for v in FPS_OPTIONS], width=10))
+        field("刷新率（FPS）", "数值越高画面越流畅、鼠标越跟手，但越吃网络和性能；网络差时选 60 更稳。", T.make_option(body, fps_var, [str(v) for v in FPS_OPTIONS], width=10))
         hw_var = tk.BooleanVar(value=bool(self.hardware))
         hw_row = tk.Frame(body, bg=T.CARD)
         hw_row.pack(fill="x", padx=16, pady=(12, 0))
@@ -970,7 +994,7 @@ class ViewerWindow:
                 save_config(cfg)
             except Exception:
                 pass
-            self._show_toast(f"已应用自定义画质：精细度 {crf} · 码率 {bitrate or '自动'} · {_RESOLUTION_SHORT.get(resolution, resolution)} · {_CODEC_SHORT.get(codec, codec)} · {_COLOR_SHORT.get(color_mode, color_mode)} · {fps} 帧/秒")
+            self._show_toast(f"已应用自定义画质：精细度 {crf} · 码率 {bitrate or '自动'} · {_RESOLUTION_SHORT.get(resolution, resolution)} · {_CODEC_SHORT.get(codec, codec)} · {_COLOR_SHORT.get(color_mode, color_mode)} · {fps} FPS")
             win.destroy()
             self._focus_canvas()
         T.make_button(footer, "取消", win.destroy, kind="ghost").pack(side="right")
@@ -1315,7 +1339,7 @@ class ViewerWindow:
         scroll.pack(fill="both", expand=True)
         body = scroll.body
         items = [
-            ("刷新率（帧/秒）", "数值越高画面越流畅、鼠标越跟手，但越吃网络和电脑性能；网络差时选 60 更稳，电脑性能强且网络好可选 120 或更高。"),
+            ("刷新率（FPS）", "数值越高画面越流畅、鼠标越跟手，但越吃网络和电脑性能；网络差时选 60 更稳，电脑性能强且网络好可选 120 或更高。"),
             ("画质预设", "流畅省流量但画面较糊；均衡兼顾清晰与流畅；清晰细节更好、推荐；超清最清晰但流量最大、对网络要求最高；自定义可自己调整精细度、码率、分辨率、编码、色彩和刷新率。"),
             ("分辨率", "原始分辨率跟随被控电脑；分辨率越高画面越清晰但越吃带宽和性能；网络差时选高清 1280×720 或标清 960×540 更流畅。"),
             ("视频编码", "标准视频编码兼容性最好、最流畅；高效视频编码更省带宽、画质更好；新一代视频编码压缩率最高但更吃性能；图片编码兼容性兜底，画面较糊但最省资源。"),
@@ -1323,17 +1347,261 @@ class ViewerWindow:
             ("硬件编码", "开启后优先使用显卡硬件编码，画面更流畅、处理器占用更低；显卡不支持时自动回退软件编码。关闭后使用处理器编码，兼容性更好但更吃处理器。"),
             ("音频", "开启后接收被控端声音，更沉浸；会占用少量带宽，安静环境可关闭。"),
             ("麦克风", "开启后把本机麦克风声音送到被控端；仅控制模式可用，会占用带宽并涉及隐私。"),
+            ("全屏与悬浮菜单", "全屏后工具栏隐藏，屏幕边缘会出现悬浮菜单按钮；贴边时自动收起成细边，悬停展开，可拖动到任意边缘。退出全屏请点“退出全屏”按钮。"),
+            ("快捷键", "默认关闭；在“连接设置 → 快捷键”中开启并自定义。全屏不使用快捷键，请用“全屏/退出全屏”按钮。"),
         ]
         if E.SUPPORTS_PUBLIC_IPV6:
-            items.append(("公网第六版地址与加密", "使用公网第六版地址连接时，画面、键盘、剪贴板和文件都会经过公网；未开启加密传输时可能被截获，建议先在“连接设置”中开启加密传输。"))
+            items.append(("公网 IPv6 地址与加密", "使用公网 IPv6 地址连接时，画面、键盘、剪贴板和文件都会经过公网；未开启 TLS 加密时可能被截获，建议先在“连接设置”中开启 TLS 加密。"))
         else:
-            items.append(("局域网连接与加密", "局域网版仅支持同一局域网内连接；开启加密传输后画面、键盘、剪贴板和文件都会加密，速度略降但更安全。"))
+            items.append(("局域网连接与加密", "局域网版仅支持同一局域网内连接；开启 TLS 加密后画面、键盘、剪贴板和文件都会加密，速度略降但更安全。"))
         for title, desc in items:
             box = tk.Frame(body, bg=T.CARD)
             box.pack(fill="x", padx=16, pady=(12, 0))
             T.make_label(box, title, size=10, weight="bold").pack(anchor="w")
             T.make_label(box, desc, size=9, fg=T.MUTED, wraplength=600, justify="left").pack(anchor="w", pady=(2, 0))
         T.make_button(body, "关闭", win.destroy, kind="primary").pack(pady=16)
+
+    def _create_fs_controls(self) -> None:
+        if self._fs_controls_created:
+            return
+        self._fs_controls_created = True
+        self.fs_btn = tk.Button(
+            self.win,
+            text="☰",
+            command=None,
+            bg=T.ACCENT,
+            fg=T.WHITE,
+            activebackground=T.ACCENT_DARK,
+            activeforeground=T.WHITE,
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            font=T.font(12, "bold"),
+            cursor="hand2",
+            padx=0,
+            pady=0,
+            takefocus=0,
+        )
+        self.fs_exit_btn = T.make_button(self.win, "退出全屏", self._toggle_fullscreen, kind="primary", small=True, takefocus=0)
+        self.fs_menu = self._build_more_menu(self.win, include_fullscreen=True)
+        self.fs_menu.bind("<Unmap>", lambda _e: self._on_fs_menu_unmap())
+        self.fs_btn.bind("<Enter>", self._on_fs_enter)
+        self.fs_btn.bind("<Leave>", self._on_fs_leave)
+        self.fs_btn.bind("<ButtonPress-1>", self._on_fs_press)
+        self.fs_btn.bind("<B1-Motion>", self._on_fs_motion)
+        self.fs_btn.bind("<ButtonRelease-1>", self._on_fs_release)
+        self.fs_exit_btn.bind("<Enter>", self._on_fs_enter)
+        self.fs_exit_btn.bind("<Leave>", self._on_fs_leave)
+
+    def _show_fs_controls(self) -> None:
+        if not self._fs_controls_created:
+            return
+        self._fs_docked = "right"
+        self._fs_expanded = True
+        self._place_fs_controls()
+        self.fs_btn.lift()
+        self.fs_exit_btn.lift()
+        self._schedule_fs_collapse(1800)
+
+    def _hide_fs_controls(self) -> None:
+        if not self._fs_controls_created:
+            return
+        self._cancel_fs_collapse()
+        self._fs_menu_open = False
+        self._fs_dragging = False
+        self._fs_drag_offset = None
+        try:
+            self.fs_btn.place_forget()
+            self.fs_exit_btn.place_forget()
+        except tk.TclError:
+            pass
+
+    def _place_fs_controls(self) -> None:
+        if not self._fs_controls_created or not self._fullscreen:
+            return
+        try:
+            if self._fs_docked is None:
+                w = max(1, self.win.winfo_width())
+                h = max(1, self.win.winfo_height())
+                x = max(0, min(w - 40, self._fs_free_x))
+                y = max(0, min(h - 40, self._fs_free_y))
+                self._fs_free_x, self._fs_free_y = x, y
+                self.fs_btn.configure(text="☰")
+                self.fs_btn.place(x=x, y=y, width=40, height=40)
+                ex = x - 90 if x >= 90 else x + 46
+                ex = max(0, min(w - 84, ex))
+                ey = max(0, min(h - 32, y + 4))
+                self.fs_exit_btn.place(x=ex, y=ey, width=84, height=32)
+                return
+            edge = self._fs_docked
+            if self._fs_expanded:
+                self.fs_btn.configure(text="☰")
+                if edge == "right":
+                    self.fs_btn.place(relx=1.0, rely=0.5, anchor="e", x=-6, y=0, width=40, height=40)
+                    self.fs_exit_btn.place(relx=1.0, rely=0.5, anchor="e", x=-50, y=0, width=84, height=32)
+                elif edge == "left":
+                    self.fs_btn.place(relx=0.0, rely=0.5, anchor="w", x=6, y=0, width=40, height=40)
+                    self.fs_exit_btn.place(relx=0.0, rely=0.5, anchor="w", x=50, y=0, width=84, height=32)
+                elif edge == "top":
+                    self.fs_btn.place(relx=0.5, rely=0.0, anchor="n", x=0, y=6, width=40, height=40)
+                    self.fs_exit_btn.place(relx=0.5, rely=0.0, anchor="n", x=0, y=50, width=84, height=32)
+                else:
+                    self.fs_btn.place(relx=0.5, rely=1.0, anchor="s", x=0, y=-6, width=40, height=40)
+                    self.fs_exit_btn.place(relx=0.5, rely=1.0, anchor="s", x=0, y=-50, width=84, height=32)
+            else:
+                self.fs_btn.configure(text="")
+                self.fs_exit_btn.place_forget()
+                if edge == "right":
+                    self.fs_btn.place(relx=1.0, rely=0.5, anchor="e", x=0, y=0, width=6, height=64)
+                elif edge == "left":
+                    self.fs_btn.place(relx=0.0, rely=0.5, anchor="w", x=0, y=0, width=6, height=64)
+                elif edge == "top":
+                    self.fs_btn.place(relx=0.5, rely=0.0, anchor="n", x=0, y=0, width=64, height=6)
+                else:
+                    self.fs_btn.place(relx=0.5, rely=1.0, anchor="s", x=0, y=0, width=64, height=6)
+        except tk.TclError:
+            pass
+
+    def _cancel_fs_collapse(self) -> None:
+        if self._fs_collapse_after is not None:
+            try:
+                self.win.after_cancel(self._fs_collapse_after)
+            except tk.TclError:
+                pass
+            self._fs_collapse_after = None
+
+    def _schedule_fs_collapse(self, delay: int = 600) -> None:
+        self._cancel_fs_collapse()
+        if not self._fullscreen:
+            return
+        try:
+            self._fs_collapse_after = self.win.after(delay, self._collapse_fs_controls)
+        except tk.TclError:
+            self._fs_collapse_after = None
+
+    def _expand_fs_controls(self) -> None:
+        self._cancel_fs_collapse()
+        self._fs_expanded = True
+        self._place_fs_controls()
+
+    def _collapse_fs_controls(self) -> None:
+        self._fs_collapse_after = None
+        if not self._fullscreen or self._fs_dragging or self._fs_menu_open:
+            return
+        self._fs_expanded = False
+        self._place_fs_controls()
+
+    def _on_fs_enter(self, _event=None) -> None:
+        self._expand_fs_controls()
+
+    def _on_fs_leave(self, _event=None) -> None:
+        self._schedule_fs_collapse(500)
+
+    def _on_fs_press(self, event) -> None:
+        self._fs_drag_offset = (event.x_root - self.fs_btn.winfo_rootx(), event.y_root - self.fs_btn.winfo_rooty())
+        self._fs_dragging = False
+        self._expand_fs_controls()
+
+    def _on_fs_motion(self, event) -> None:
+        if self._fs_drag_offset is None:
+            return
+        dx = event.x_root - self.fs_btn.winfo_rootx()
+        dy = event.y_root - self.fs_btn.winfo_rooty()
+        if not self._fs_dragging and abs(dx) < 4 and abs(dy) < 4:
+            return
+        self._fs_dragging = True
+        self._fs_docked = None
+        self._fs_expanded = True
+        w = max(1, self.win.winfo_width())
+        h = max(1, self.win.winfo_height())
+        x = event.x_root - self.win.winfo_rootx() - self._fs_drag_offset[0]
+        y = event.y_root - self.win.winfo_rooty() - self._fs_drag_offset[1]
+        self._fs_free_x = max(0, min(w - 40, x))
+        self._fs_free_y = max(0, min(h - 40, y))
+        self._place_fs_controls()
+
+    def _on_fs_release(self, _event=None) -> None:
+        if not self._fs_dragging:
+            self._fs_drag_offset = None
+            self._open_fs_menu()
+            return
+        self._fs_dragging = False
+        self._fs_drag_offset = None
+        w = max(1, self.win.winfo_width())
+        h = max(1, self.win.winfo_height())
+        cx = self._fs_free_x + 20
+        cy = self._fs_free_y + 20
+        dists = {"left": cx, "right": w - cx, "top": cy, "bottom": h - cy}
+        edge = min(dists, key=dists.get)
+        if dists[edge] <= 48:
+            self._fs_docked = edge
+            self._fs_expanded = False
+        else:
+            self._fs_docked = None
+            self._fs_expanded = True
+        self._place_fs_controls()
+        if self._fs_docked is not None:
+            self._schedule_fs_collapse(1200)
+
+    def _on_fs_menu_unmap(self) -> None:
+        self._fs_menu_open = False
+        self._schedule_fs_collapse(250)
+
+    def _open_fs_menu(self) -> None:
+        if not self._fs_controls_created:
+            return
+        self._expand_fs_controls()
+        self._fs_menu_open = True
+        try:
+            x = self.fs_btn.winfo_rootx() + max(0, self.fs_btn.winfo_width() - 4)
+            y = self.fs_btn.winfo_rooty() + max(0, self.fs_btn.winfo_height() - 4)
+            self.fs_menu.tk_popup(x, y)
+        finally:
+            self._fs_menu_open = False
+            self._schedule_fs_collapse(300)
+
+    def _on_win_configure(self, event) -> None:
+        if event.widget is not self.win or not self._fullscreen:
+            return
+        self._place_fs_controls()
+
+    @staticmethod
+    def _match_shortcut(event, spec: str) -> bool:
+        raw = str(spec or "").strip().replace(" ", "")
+        if not raw:
+            return False
+        parts = [part.lower() for part in raw.split("+") if part]
+        if not parts:
+            return False
+        key = parts[-1]
+        mods = set(parts[:-1])
+        state = int(getattr(event, "state", 0) or 0)
+        ctrl = bool(state & 0x4)
+        shift = bool(state & 0x1)
+        alt = bool(state & 0x20000) or bool(state & 0x8)
+        if (("ctrl" in mods) or ("control" in mods)) != ctrl:
+            return False
+        if ("shift" in mods) != shift:
+            return False
+        if (("alt" in mods) or ("option" in mods)) != alt:
+            return False
+        keysym = str(event.keysym or "").lower()
+        if keysym == key:
+            return True
+        if len(key) == 1 and event.char and str(event.char).lower() == key:
+            return True
+        return False
+
+    def _open_menu_from_shortcut(self) -> None:
+        if self._fullscreen:
+            self._open_fs_menu()
+            return
+        try:
+            x = self.more_btn.winfo_rootx()
+            y = self.more_btn.winfo_rooty() + self.more_btn.winfo_height()
+            self.more_menu.tk_popup(x, y)
+        except tk.TclError:
+            pass
 
     def _toggle_fullscreen(self, _event=None) -> str:
         self._fullscreen = not self._fullscreen
@@ -1345,7 +1613,9 @@ class ViewerWindow:
             self.toolbar.pack_forget()
             self.status.pack_forget()
             self.banner.pack_forget()
+            self._show_fs_controls()
         else:
+            self._hide_fs_controls()
             self.toolbar.pack(fill="x", side="top", before=self.canvas)
             self.status.pack(fill="x", side="bottom")
             if self.mode == "view":
@@ -1386,6 +1656,7 @@ class ViewerWindow:
                 closer()
             except Exception:
                 pass
+        self._cancel_fs_collapse()
         for after_id in (self._poll_after, self._toast_after, self._resize_after, self._clipboard_after):
             if after_id is not None:
                 try:

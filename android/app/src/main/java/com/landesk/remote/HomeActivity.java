@@ -126,7 +126,7 @@ public class HomeActivity extends Activity implements RemoteSession.Listener {
     private void setupFpsSpinner() {
         final String[] labels = new String[Protocol.FPS_OPTIONS.length];
         for (int i = 0; i < Protocol.FPS_OPTIONS.length; i++) {
-            labels[i] = Protocol.FPS_OPTIONS[i] + " 帧/秒";
+            labels[i] = Protocol.FPS_OPTIONS[i] + " FPS";
         }
         ArrayAdapter<String> adapter = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, labels) {
             @Override
@@ -394,7 +394,7 @@ public class HomeActivity extends Activity implements RemoteSession.Listener {
         if (targetIp.contains(":")) {
             new AlertDialog.Builder(this)
                     .setTitle("公网连接安全提醒")
-                    .setMessage("你正在使用公网第六版地址连接，手机端当前未提供加密传输，画面、键盘和文件可能被网络中的其他人截获。\n\n建议仅在可信网络使用，或改用电脑客户端开启加密传输。\n\n仍要继续连接吗？")
+                    .setMessage("你正在使用公网 IPv6 地址连接，手机端当前未提供TLS 加密，画面、键盘和文件可能被网络中的其他人截获。\n\n建议仅在可信网络使用，或改用电脑客户端开启TLS 加密。\n\n仍要继续连接吗？")
                     .setPositiveButton("继续连接", (dialog, which) -> startConnect(targetIp, targetPort))
                     .setNegativeButton("取消", null)
                     .show();

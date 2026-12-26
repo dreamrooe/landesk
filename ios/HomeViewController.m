@@ -156,7 +156,7 @@ static UIColor *ldColor(uint32_t hex) {
 
     UILabel *title = [self labelWithText:@"蓝桌" size:32 weight:UIFontWeightHeavy color:ldColor(0x38BDF8)];
     [self.stackView addArrangedSubview:title];
-    UILabel *subtitle = [self labelWithText:@"局域网远程桌面 · 苹果手机控制端" size:16 weight:UIFontWeightSemibold color:ldColor(0xE2E8F0)];
+    UILabel *subtitle = [self labelWithText:@"远程桌面 · 苹果手机控制端" size:16 weight:UIFontWeightSemibold color:ldColor(0xE2E8F0)];
     [self.stackView addArrangedSubview:subtitle];
     UILabel *note = [self labelWithText:@"仅作为控制端，不能被其他设备控制 · 支持控制 / 仅观看" size:12 weight:UIFontWeightRegular color:ldColor(0x94A3B8)];
     [self.stackView addArrangedSubview:note];
@@ -243,9 +243,9 @@ static UIColor *ldColor(uint32_t hex) {
     [self.fpsButton setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
     [fpsRow addArrangedSubview:self.fpsButton];
     [form addArrangedSubview:fpsRow];
-    UILabel *fpsNote = [self labelWithText:@"刷新率由控制端选择，默认 120 帧/秒；带宽不足时自动降低码率并跳帧，分辨率不变。" size:12 weight:UIFontWeightRegular color:ldColor(0x94A3B8)];
+    UILabel *fpsNote = [self labelWithText:@"刷新率由控制端选择，默认 120 FPS；带宽不足时自动降低码率并跳帧，分辨率不变。" size:12 weight:UIFontWeightRegular color:ldColor(0x94A3B8)];
     [form addArrangedSubview:fpsNote];
-    UILabel *noPasswordLabel = [self labelWithText:@"无需密码：输入网络地址和端口即可直接连接；使用公网第六版地址时会提醒加密风险。" size:12 weight:UIFontWeightRegular color:ldColor(0x94A3B8)];
+    UILabel *noPasswordLabel = [self labelWithText:@"无需密码：输入网络地址和端口即可直接连接；使用公网 IPv6 地址时会提醒加密风险。" size:12 weight:UIFontWeightRegular color:ldColor(0x94A3B8)];
     [form addArrangedSubview:noPasswordLabel];
 
     UILabel *modeLabel = [self labelWithText:@"连接模式" size:12 weight:UIFontWeightRegular color:ldColor(0x94A3B8)];
@@ -306,17 +306,17 @@ static UIColor *ldColor(uint32_t hex) {
 }
 
 - (void)updateFpsButtonTitle {
-    [self.fpsButton setTitle:[NSString stringWithFormat:@"%ld 帧/秒", (long)self.selectedFps] forState:UIControlStateNormal];
+    [self.fpsButton setTitle:[NSString stringWithFormat:@"%ld FPS", (long)self.selectedFps] forState:UIControlStateNormal];
 }
 
 - (void)showFpsPicker {
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"刷新率（当前 %ld 帧/秒）", (long)self.selectedFps]
-                                                                   message:@"由控制端选择，默认 120 帧/秒；带宽不足时自动降低码率并跳帧"
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"刷新率（当前 %ld FPS）", (long)self.selectedFps]
+                                                                   message:@"由控制端选择，默认 120 FPS；带宽不足时自动降低码率并跳帧"
                                                             preferredStyle:UIAlertControllerStyleActionSheet];
     __weak typeof(self) weakSelf = self;
     for (NSNumber *number in [LanDeskSession fpsOptions]) {
         NSInteger fps = number.integerValue;
-        NSString *title = [NSString stringWithFormat:@"%ld 帧/秒%@", (long)fps, fps == self.selectedFps ? @" ✓" : @""];
+        NSString *title = [NSString stringWithFormat:@"%ld FPS%@", (long)fps, fps == self.selectedFps ? @" ✓" : @""];
         [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
             typeof(self) strongSelf = weakSelf;
             if (strongSelf == nil) {
@@ -482,7 +482,7 @@ static UIColor *ldColor(uint32_t hex) {
     }
     if ([ip containsString:@":"]) {
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"公网连接安全提醒"
-                                                                       message:@"你正在使用公网第六版地址连接，手机端当前未提供加密传输，画面、键盘和文件可能被网络中的其他人截获。\n\n建议仅在可信网络使用，或改用电脑客户端开启加密传输。\n\n仍要继续连接吗？"
+                                                                       message:@"你正在使用公网 IPv6 地址连接，手机端当前未提供TLS 加密，画面、键盘和文件可能被网络中的其他人截获。\n\n建议仅在可信网络使用，或改用电脑客户端开启TLS 加密。\n\n仍要继续连接吗？"
                                                                 preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
         [alert addAction:[UIAlertAction actionWithTitle:@"继续连接" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
