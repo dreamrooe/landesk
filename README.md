@@ -1,5 +1,7 @@
 # 蓝桌局域网版（LanDesk LAN）v2.1.1
 
+> **分支导航**：[主线总览](https://github.com/dreamrooe/landesk/blob/main/README.md) · [公网版 public](https://github.com/dreamrooe/landesk/tree/public) · [局域网版 lan](https://github.com/dreamrooe/landesk/tree/lan)
+
 蓝桌局域网版是独立的**局域网专用**分支（`lan`）：Windows 电脑可以作为**被控端**，也可以作为**控制端**（控制 / 仅观看）；安卓手机、安卓电视、iPhone / iPad 只能作为**控制端**，不能被其他设备控制。
 
 > 公网版在 `public` 分支，包含局域网版的全部功能，并额外支持公网 IPv6 直连、IPv6 地址复制/粘贴和加密提醒。局域网版只监听和显示局域网地址，不开放公网 IPv6 连接。
