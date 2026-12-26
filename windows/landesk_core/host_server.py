@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import json
 import os
 import re
+import secrets
+import ssl
 import threading
 import time
 from dataclasses import dataclass, field
@@ -15,29 +19,75 @@ from typing import Callable, Optional
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
+from .audio import AUDIO_AVAILABLE, AudioCaptureWorker, AudioPlayer, MicCaptureWorker
 from .capture import CaptureWorker, ScreenCapturer, encode_jpeg_rgb
-from .config import host_name as default_host_name, receive_dir
+from .config import host_name as default_host_name, receive_dir, recordings_dir
 from .discovery import DiscoveryResponder
 from .input_win import InputInjector
 from .protocol import (
     APP_NAME,
+    APPROVAL_TIMEOUT,
     AUTH_TIMEOUT,
+    CODECS,
     DEFAULT_FPS,
+    DEFAULT_PERMISSIONS,
     DISCOVERY_PORT,
     FPS_OPTIONS,
+    MAX_CHAT_LENGTH,
     MAX_CLIPBOARD_LENGTH,
     MAX_FRAME_SIZE,
+    MAX_TERMINAL_OUTPUT,
     MAX_TEXT_LENGTH,
     VERSION,
+    WEB_PORT,
     clamp01,
+    normalize_codec,
+    normalize_color_mode,
     normalize_fps,
     normalize_mode,
+    normalize_permissions,
+    normalize_quality,
+    normalize_resolution,
+    pack_audio_frame,
+    pack_file_chunk,
     pack_frame,
     pack_h264_frame,
+    pack_mic_frame,
+    pack_video_frame,
+    quality_bitrate_kbps,
+    quality_crf,
+    resolution_width,
+    unpack_audio_frame,
     unpack_file_chunk,
 )
-from .video import H264_AVAILABLE, H264Encoder
-from .winapi import get_clipboard_text, get_cursor_pos, get_virtual_screen_rect, set_clipboard_text
+from .security import (
+    AuditLog,
+    AudioMute,
+    PhysicalInputLock,
+    PowerController,
+    PreventSleep,
+    SessionRecorder,
+    WallpaperHider,
+    cert_fingerprint,
+    host_ssl_context,
+    run_terminal_command,
+    send_magic_packet,
+    verify_password,
+    verify_totp,
+)
+from .video import H264_AVAILABLE, VIDEO_AVAILABLE, VideoEncoder
+from .web_client import WebClientServer
+from .winapi import (
+    enumerate_monitors,
+    get_clipboard_image,
+    get_clipboard_text,
+    get_cursor_pos,
+    get_mac_address,
+    get_monitor_rect,
+    get_virtual_screen_rect,
+    set_clipboard_image,
+    set_clipboard_text,
+)
 
 _INVALID_WIN_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _RESERVED_WIN_NAMES = {
@@ -142,6 +192,14 @@ class ClientSession:
     reason: str = ""
     fps: int = DEFAULT_FPS
     codec: str = "jpeg"
+    monitor: int = 0
+    quality: str = "high"
+    resolution: str = "native"
+    color_mode: str = "420"
+    hardware: bool = True
+    bitrate_kbps: int = 0
+    audio: bool = False
+    mic: bool = False
     needs_keyframe: bool = False
     frames_dropped: int = 0
     connected_at: float = field(default_factory=time.time)
@@ -162,6 +220,11 @@ class HostServer:
         on_status: Optional[Callable[[dict], None]] = None,
         on_file_received: Optional[Callable[[dict], None]] = None,
         on_file_batch: Optional[Callable[[dict], None]] = None,
+        on_approval_request: Optional[Callable[[dict], None]] = None,
+        on_chat: Optional[Callable[[dict], None]] = None,
+        on_annotation: Optional[Callable[[dict], None]] = None,
+        on_terminal: Optional[Callable[[dict], None]] = None,
+        on_power: Optional[Callable[[dict], None]] = None,
         injector: Optional[InputInjector] = None,
         capturer: Optional[ScreenCapturer] = None,
         enable_discovery: bool = True,
@@ -176,15 +239,23 @@ class HostServer:
         self.on_status = on_status
         self.on_file_received = on_file_received
         self.on_file_batch = on_file_batch
+        self.on_approval_request = on_approval_request
+        self.on_chat = on_chat
+        self.on_annotation = on_annotation
+        self.on_terminal = on_terminal
+        self.on_power = on_power
         self._injector = injector or InputInjector()
         default_capturer = capturer is None
         self._capturer = capturer or ScreenCapturer(quality=90, subsampling=2)
         self._bind_host = bind_host
         self._receive_root = Path(receive_root) if receive_root is not None else receive_dir()
         self._receive_root.mkdir(parents=True, exist_ok=True)
+        self._file_roots = [Path(item).expanduser().resolve() for item in (config.get("file_roots") or [str(Path.home())])]
         self._h264_lock = threading.Lock()
+        self._encoders: dict[str, VideoEncoder] = {}
         self._h264_encoder = None
-        self._h264_available = H264_AVAILABLE
+        self._h264_available = VIDEO_AVAILABLE
+        self._video_available = VIDEO_AVAILABLE
         raw_encoder = self._encode_raw_frame if hasattr(self._capturer, "capture_raw") else None
         self._capture_worker = CaptureWorker(self._capturer, self._on_capture_frame, fps=float(self.fps), raw_encoder=raw_encoder)
         self._quality = 90 if default_capturer else 100
@@ -202,8 +273,31 @@ class HostServer:
         self._clipboard_task: Optional[asyncio.Task] = None
         self._last_stats_time = time.monotonic()
         self._last_clipboard = ""
+        self._last_clipboard_image = b""
         self._file_transfers: dict[int, dict] = {}
         self._file_batches: dict[str, dict[str, str]] = {}
+        self._approval_events: dict[int, asyncio.Event] = {}
+        self._approval_results: dict[int, bool] = {}
+        self._audit = AuditLog()
+        self._permissions = normalize_permissions(config.get("permissions"))
+        self._tls = bool(config.get("tls", False))
+        self._ssl_context = None
+        self._cert_fingerprint = ""
+        self._audio_worker: Optional[AudioCaptureWorker] = None
+        self._mic_player: Optional[AudioPlayer] = None
+        self._web_server: Optional[WebClientServer] = None
+        self._web_port = int(config.get("web_port", WEB_PORT) or WEB_PORT)
+        self._web_enabled = bool(config.get("web_client", False))
+        self._audio_seq = 0
+        self._recorder: Optional[SessionRecorder] = None
+        self._recording_path: Optional[Path] = None
+        self._host_mute = AudioMute()
+        self._physical_lock = PhysicalInputLock()
+        self._prevent_sleep = PreventSleep()
+        self._wallpaper = WallpaperHider()
+        self._monitors = enumerate_monitors()
+        self._annotations: list[dict] = []
+        self._chat_history: list[dict] = []
         self._ready = threading.Event()
         self._start_error: Optional[str] = None
         self._running = False
@@ -287,6 +381,322 @@ class HostServer:
         if not allow:
             self._schedule(self._enforce_view_only())
 
+    @property
+    def password(self) -> str:
+        with self._config_lock:
+            return str(self._config.get("password") or "")
+
+    @property
+    def totp_secret(self) -> str:
+        with self._config_lock:
+            return str(self._config.get("totp_secret") or "")
+
+    @property
+    def require_approval(self) -> bool:
+        with self._config_lock:
+            return bool(self._config.get("require_approval", False))
+
+    @property
+    def allow_multi_control(self) -> bool:
+        with self._config_lock:
+            return bool(self._config.get("allow_multi_control", False))
+
+    @property
+    def permissions(self) -> dict:
+        with self._config_lock:
+            return dict(self._permissions)
+
+    @property
+    def tls(self) -> bool:
+        return self._tls
+
+    @property
+    def cert_fingerprint(self) -> str:
+        return self._cert_fingerprint
+
+    @property
+    def monitors(self) -> list[dict]:
+        return [dict(item) for item in self._monitors]
+
+    def _has_permission(self, key: str) -> bool:
+        with self._config_lock:
+            return bool(self._permissions.get(key, True))
+
+    def set_permissions(self, permissions: dict) -> None:
+        with self._config_lock:
+            self._permissions = normalize_permissions(permissions)
+        if not self._has_permission("audio"):
+            for client in list(self._clients.values()):
+                client.audio = False
+        if not self._has_permission("mic"):
+            for client in list(self._clients.values()):
+                client.mic = False
+        self._sync_audio()
+        self._publish_clients()
+
+    def set_password(self, password: str) -> None:
+        with self._config_lock:
+            self._config["password"] = str(password or "")
+
+    def set_totp_secret(self, secret: str) -> None:
+        with self._config_lock:
+            self._config["totp_secret"] = str(secret or "")
+
+    def set_require_approval(self, required: bool) -> None:
+        with self._config_lock:
+            self._config["require_approval"] = bool(required)
+
+    def set_allow_multi_control(self, allow: bool) -> None:
+        with self._config_lock:
+            self._config["allow_multi_control"] = bool(allow)
+
+    def set_auto_lock(self, enabled: bool) -> None:
+        with self._config_lock:
+            self._config["auto_lock"] = bool(enabled)
+
+    def _start_web_client(self) -> None:
+        if self._web_server is not None:
+            return
+        try:
+            server = WebClientServer(
+                port=self._web_port,
+                bind_host=self._bind_host,
+                ssl_context=self._ssl_context if self._tls else None,
+            )
+            server.start()
+            self._web_server = server
+            self._audit.write("web_client_start", port=self._web_port)
+        except Exception as exc:
+            self._audit.write("web_client_error", error=str(exc))
+
+    def _stop_web_client(self) -> None:
+        server = self._web_server
+        self._web_server = None
+        if server is not None:
+            server.stop()
+
+    def set_web_client(self, enabled: bool) -> None:
+        enabled = bool(enabled)
+        with self._config_lock:
+            self._config["web_client"] = enabled
+        if enabled:
+            self._start_web_client()
+        else:
+            self._stop_web_client()
+
+    def set_web_port(self, port: int) -> None:
+        try:
+            value = int(port)
+        except (TypeError, ValueError):
+            return
+        if not (1 <= value <= 65535):
+            return
+        with self._config_lock:
+            self._web_port = value
+            self._config["web_port"] = value
+        if self._web_server is not None:
+            self._stop_web_client()
+            self._start_web_client()
+
+    @property
+    def web_client_running(self) -> bool:
+        return self._web_server is not None
+
+    def set_file_roots(self, roots: list[str]) -> None:
+        cleaned = [Path(item).expanduser().resolve() for item in roots if str(item).strip()]
+        if not cleaned:
+            cleaned = [Path.home().resolve()]
+        with self._config_lock:
+            self._file_roots = cleaned
+            self._config["file_roots"] = [str(item) for item in cleaned]
+
+    def send_chat(self, text: str, sender: str = "被控端") -> None:
+        value = str(text or "").strip()[:MAX_CHAT_LENGTH]
+        if not value:
+            return
+        payload = {"type": "chat", "from": sender, "text": value, "time": time.time()}
+        self._chat_history.append(payload)
+        self._chat_history = self._chat_history[-200:]
+        self._schedule(self._broadcast_json(payload))
+
+    def resolve_approval(self, client_id: int, approved: bool) -> None:
+        self._approval_results[int(client_id)] = bool(approved)
+        event = self._approval_events.get(int(client_id))
+        if event is not None:
+            loop = self._loop
+            if loop and loop.is_running():
+                loop.call_soon_threadsafe(event.set)
+
+    def set_host_mute(self, muted: bool) -> bool:
+        ok = self._host_mute.set_muted(muted)
+        with self._config_lock:
+            self._config["host_mute"] = bool(muted)
+        self._audit.write("host_mute", muted=bool(muted), ok=ok)
+        return ok
+
+    def set_physical_input_lock(self, locked: bool) -> bool:
+        locked = bool(locked)
+        with self._config_lock:
+            self._config["physical_input_lock"] = locked
+        should_lock = locked and self._active_controller() is not None
+        if should_lock or self._physical_lock.locked:
+            ok = self._physical_lock.set_locked(should_lock)
+        else:
+            ok = True
+        self._audit.write("physical_input_lock", locked=should_lock, ok=ok)
+        return ok
+
+    def set_hide_wallpaper(self, hidden: bool) -> bool:
+        ok = self._wallpaper.set_hidden(hidden)
+        with self._config_lock:
+            self._config["hide_wallpaper"] = bool(hidden)
+        return ok
+
+    def set_prevent_sleep(self, active: bool) -> None:
+        self._prevent_sleep.set_active(active)
+        with self._config_lock:
+            self._config["prevent_sleep"] = bool(active)
+
+    def set_watermark(self, text: str) -> None:
+        with self._config_lock:
+            self._config["watermark"] = str(text or "")
+        try:
+            self._capturer.set_watermark(str(text or ""))
+        except Exception:
+            pass
+
+    def start_recording(self, path: Optional[Path] = None) -> Optional[Path]:
+        if self._recorder is not None:
+            return self._recording_path
+        if path is None:
+            path = recordings_dir() / time.strftime("LanDesk-%Y%m%d-%H%M%S.mp4")
+        vx, vy, vw, vh = get_virtual_screen_rect()
+        self._recorder = SessionRecorder(path, vw, vh, fps=min(30, max(10, self.target_fps)))
+        self._recording_path = path
+        with self._config_lock:
+            self._config["recording"] = True
+        self._audit.write("recording_start", path=str(path))
+        return path
+
+    def stop_recording(self) -> Optional[str]:
+        recorder = self._recorder
+        self._recorder = None
+        with self._config_lock:
+            self._config["recording"] = False
+        if recorder is None:
+            return None
+        error = recorder.close()
+        self._audit.write("recording_stop", path=str(self._recording_path or ""), frames=recorder.frames, error=error or "")
+        return error
+
+    @property
+    def recording(self) -> bool:
+        return self._recorder is not None
+
+    def _active_controller(self) -> Optional[ClientSession]:
+        if self._controller_id is not None:
+            client = self._clients.get(self._controller_id)
+            if client is not None:
+                return client
+        for client in self._clients.values():
+            if client.mode == "control":
+                return client
+        return None
+
+    def _active_video_settings(self) -> dict:
+        controller = self._active_controller()
+        source = controller or next(iter(self._clients.values()), None)
+        if source is None:
+            with self._config_lock:
+                return {
+                    "codec": normalize_codec(self._config.get("codec"), "h264"),
+                    "quality": normalize_quality(self._config.get("quality"), "high"),
+                    "resolution": normalize_resolution(self._config.get("resolution"), "native"),
+                    "color_mode": normalize_color_mode(self._config.get("color_mode"), "420"),
+                    "hardware": bool(self._config.get("hardware", True)),
+                    "bitrate_kbps": int(self._config.get("bitrate_kbps", 0) or 0),
+                    "adaptive_bitrate": bool(self._config.get("adaptive_bitrate", True)),
+                    "bandwidth_limit_kbps": int(self._config.get("bandwidth_limit_kbps", 0) or 0),
+                }
+        return {
+            "codec": source.codec,
+            "quality": source.quality,
+            "resolution": source.resolution,
+            "color_mode": source.color_mode,
+            "hardware": source.hardware,
+            "bitrate_kbps": source.bitrate_kbps,
+            "adaptive_bitrate": bool(self._config.get("adaptive_bitrate", True)),
+            "bandwidth_limit_kbps": int(self._config.get("bandwidth_limit_kbps", 0) or 0),
+        }
+
+    def _apply_capture_settings(self) -> None:
+        controller = self._active_controller()
+        source = controller or next(iter(self._clients.values()), None)
+        monitor = source.monitor if source is not None else 0
+        try:
+            self._capturer.set_monitor(monitor)
+        except Exception:
+            pass
+        try:
+            self._injector.set_monitor_rect(get_monitor_rect(monitor))
+        except Exception:
+            pass
+        resolution = source.resolution if source is not None else "native"
+        try:
+            self._capturer.set_target_width(resolution_width(resolution))
+        except Exception:
+            pass
+        self._capture_worker.set_fps(float(self.target_fps))
+        self._capture_worker.set_active(bool(self._clients))
+        self._sync_audio()
+
+    def _sync_audio(self) -> None:
+        want_audio = any(client.audio for client in self._clients.values()) and self._has_permission("audio") and AUDIO_AVAILABLE
+        if want_audio and self._audio_worker is None:
+            self._audio_worker = AudioCaptureWorker(self._on_audio_packet, loopback=True)
+            self._audio_worker.start()
+        elif not want_audio and self._audio_worker is not None:
+            self._audio_worker.stop()
+            self._audio_worker = None
+        want_mic = any(client.mic for client in self._clients.values()) and self._has_permission("mic") and AUDIO_AVAILABLE
+        if want_mic and self._mic_player is None:
+            self._mic_player = AudioPlayer()
+        elif not want_mic and self._mic_player is not None:
+            self._mic_player.close()
+            self._mic_player = None
+
+    def _on_audio_packet(self, payload: bytes, sample_rate: int, channels: int) -> None:
+        loop = self._loop
+        if loop is None or not loop.is_running():
+            return
+        self._audio_seq = (self._audio_seq + 1) & 0xFFFFFFFF
+        frame = pack_audio_frame(self._audio_seq, sample_rate, channels, payload)
+        try:
+            loop.call_soon_threadsafe(self._distribute_audio, frame)
+        except RuntimeError:
+            pass
+
+    def _distribute_audio(self, frame: bytes) -> None:
+        for client in list(self._clients.values()):
+            if not client.audio:
+                continue
+            try:
+                asyncio.create_task(self._send_binary(client, frame))
+            except Exception:
+                pass
+
+    async def _send_binary(self, client: ClientSession, data: bytes) -> None:
+        try:
+            async with client.send_lock:
+                await client.websocket.send(data)
+        except Exception:
+            pass
+
+    def _on_mic_packet(self, payload: bytes, sample_rate: int, channels: int) -> None:
+        player = self._mic_player
+        if player is not None:
+            player.play(payload)
+
     def get_clients(self) -> list[dict]:
         return [dict(item) for item in self._clients_snapshot]
 
@@ -360,10 +770,23 @@ class HostServer:
 
     async def _start_async(self) -> None:
         port = self.port
+        ssl_context = None
+        if self._tls:
+            try:
+                ssl_context = host_ssl_context(self.host_name)
+                cert_path = Path(__file__).resolve().parent.parent / "certs" / "server.crt"
+                from .config import cert_dir
+                self._cert_fingerprint = cert_fingerprint(cert_dir() / "server.crt")
+            except Exception as exc:
+                self._start_error = f"TLS 证书初始化失败：{exc}"
+                self._ready.set()
+                raise
+        self._ssl_context = ssl_context
         self._server = await serve(
             self._handle_connection,
             self._bind_host,
             port,
+            ssl=ssl_context,
             max_size=MAX_FRAME_SIZE,
             compression=None,
             write_limit=2 * 1024 * 1024,
@@ -371,6 +794,14 @@ class HostServer:
             ping_timeout=20,
         )
         self._running = True
+        if self._config.get("prevent_sleep", True):
+            self._prevent_sleep.set_active(True)
+        if self._config.get("hide_wallpaper", False):
+            self._wallpaper.set_hidden(True)
+        if self._config.get("host_mute", False):
+            self._host_mute.set_muted(True)
+        if self._config.get("recording", False):
+            self.start_recording()
         self._last_stats_time = time.monotonic()
         try:
             self._last_clipboard = (await asyncio.to_thread(get_clipboard_text))[:MAX_CLIPBOARD_LENGTH]
@@ -379,6 +810,8 @@ class HostServer:
         self._capture_worker.start()
         if self._discovery is not None:
             self._discovery.start()
+        if self._web_enabled:
+            self._start_web_client()
         self._stats_task = asyncio.create_task(self._stats_loop())
         self._clipboard_task = asyncio.create_task(self._clipboard_loop())
         self._ready.set()
@@ -406,8 +839,22 @@ class HostServer:
         self._file_batches.clear()
         self._publish_clients()
         self._capture_worker.stop()
+        if self._audio_worker is not None:
+            self._audio_worker.stop()
+            self._audio_worker = None
+        if self._mic_player is not None:
+            self._mic_player.close()
+            self._mic_player = None
+        if self._recorder is not None:
+            self.stop_recording()
+        self._prevent_sleep.set_active(False)
+        self._wallpaper.set_hidden(False)
+        self._host_mute.set_muted(False)
+        if self._physical_lock.locked:
+            self._physical_lock.set_locked(False)
         if self._discovery is not None:
             self._discovery.stop()
+        self._stop_web_client()
         self._injector.release_all()
 
     async def _shutdown_async(self) -> None:
@@ -425,8 +872,17 @@ class HostServer:
         self._abort_all_file_transfers()
         self._file_batches.clear()
         self._capture_worker.stop()
+        if self._audio_worker is not None:
+            self._audio_worker.stop()
+            self._audio_worker = None
+        if self._mic_player is not None:
+            self._mic_player.close()
+            self._mic_player = None
+        if self._recorder is not None:
+            self.stop_recording()
         if self._discovery is not None:
             self._discovery.stop()
+        self._stop_web_client()
 
     def _schedule(self, coro) -> None:
         loop = self._loop
@@ -447,6 +903,15 @@ class HostServer:
             "screen_w": vw,
             "screen_h": vh,
             "allow_control": self.allow_control,
+            "tls": self._tls,
+            "fingerprint": self._cert_fingerprint,
+            "mac": get_mac_address(),
+            "version": VERSION,
+            "monitors": len(self._monitors),
+            "auth_required": bool(self.password or self.totp_secret),
+            "approval_required": self.require_approval,
+            "web_port": self._web_port,
+            "web_client": self.web_client_running,
         }
 
     # ------------------------------------------------------------- connections
@@ -455,8 +920,19 @@ class HostServer:
             remote_ip = websocket.remote_address[0]
         except Exception:
             remote_ip = "?"
+        nonce = secrets.token_hex(16)
         try:
-            await websocket.send(json.dumps({"type": "challenge", "app": APP_NAME, "version": VERSION}))
+            await websocket.send(json.dumps({
+                "type": "challenge",
+                "app": APP_NAME,
+                "version": VERSION,
+                "nonce": nonce,
+                "auth_required": bool(self.password or self.totp_secret),
+                "totp_required": bool(self.totp_secret),
+                "approval_required": self.require_approval,
+                "tls": self._tls,
+                "fingerprint": self._cert_fingerprint,
+            }))
             raw = await asyncio.wait_for(websocket.recv(), timeout=AUTH_TIMEOUT)
         except Exception:
             return
@@ -474,27 +950,72 @@ class HostServer:
         if message.get("role") != "controller":
             await self._reject(websocket, "bad_role", "仅支持控制端连接", 4003)
             return
+        if not verify_password(self.password, nonce, message):
+            self._audit.write("auth_failed", ip=remote_ip, reason="bad_password")
+            await self._reject(websocket, "bad_password", "访问密码错误", 4001)
+            return
+        if not verify_totp(self.totp_secret, message.get("totp")):
+            self._audit.write("auth_failed", ip=remote_ip, reason="bad_totp")
+            await self._reject(websocket, "bad_totp", "两步验证码错误", 4001)
+            return
 
         requested_mode = normalize_mode(message.get("mode"))
         client_name = _sanitize_name(message.get("name"))
         requested_fps = normalize_fps(message.get("fps"), DEFAULT_FPS)
-        requested_codec = "h264" if str(message.get("codec") or "").lower() == "h264" and self._h264_available else "jpeg"
+        requested_codec = normalize_codec(message.get("codec"), "jpeg")
+        if requested_codec != "jpeg" and (not self._video_available or not hasattr(self._capturer, "capture_raw")):
+            requested_codec = "jpeg"
+        if requested_codec not in CODECS:
+            requested_codec = "jpeg"
         client_id = self._next_client_id
         self._next_client_id += 1
+        if self.require_approval:
+            event = asyncio.Event()
+            self._approval_events[client_id] = event
+            self._approval_results.pop(client_id, None)
+            try:
+                await websocket.send(json.dumps({"type": "approval_pending", "message": "等待被控端批准连接"}, ensure_ascii=False))
+            except Exception:
+                pass
+            if self.on_approval_request is not None:
+                try:
+                    self.on_approval_request({"client_id": client_id, "name": client_name, "ip": remote_ip, "mode": requested_mode})
+                except Exception:
+                    pass
+                try:
+                    await asyncio.wait_for(event.wait(), timeout=APPROVAL_TIMEOUT)
+                except asyncio.TimeoutError:
+                    self._approval_results[client_id] = False
+            else:
+                self._approval_results[client_id] = True
+            approved = bool(self._approval_results.pop(client_id, False))
+            self._approval_events.pop(client_id, None)
+            if not approved:
+                self._audit.write("approval_denied", ip=remote_ip, name=client_name)
+                await self._reject(websocket, "approval_denied", "被控端拒绝了连接", 4004)
+                return
         reason = ""
         if requested_mode == "control":
             if not self.allow_control:
                 mode = "view"
                 reason = "被控端已关闭控制权限"
-            elif self._controller_id is not None:
+            elif self._controller_id is not None and not self.allow_multi_control:
                 mode = "view"
                 reason = "已有其他控制端正在操作"
             else:
                 mode = "control"
-                self._controller_id = client_id
+                if self._controller_id is None:
+                    self._controller_id = client_id
         else:
             mode = "view"
 
+        requested_monitor = message.get("monitor", 0)
+        try:
+            requested_monitor = int(requested_monitor)
+        except (TypeError, ValueError):
+            requested_monitor = 0
+        if requested_monitor < 0 or requested_monitor >= len(self._monitors):
+            requested_monitor = 0
         client = ClientSession(
             id=client_id,
             websocket=websocket,
@@ -505,19 +1026,30 @@ class HostServer:
             reason=reason,
             fps=requested_fps,
             codec=requested_codec,
-            needs_keyframe=(requested_codec == "h264"),
+            monitor=requested_monitor,
+            quality=normalize_quality(message.get("quality"), "high"),
+            resolution=normalize_resolution(message.get("resolution"), "native"),
+            color_mode=normalize_color_mode(message.get("color_mode"), "420"),
+            hardware=bool(message.get("hardware", True)),
+            bitrate_kbps=max(0, int(message.get("bitrate_kbps") or 0)),
+            audio=bool(message.get("audio", False)) and self._has_permission("audio"),
+            mic=bool(message.get("mic", False)) and self._has_permission("mic") and mode == "control",
+            needs_keyframe=(requested_codec != "jpeg"),
         )
         self._clients[client_id] = client
+        if mode == "control" and self._config.get("physical_input_lock", False):
+            self._physical_lock.set_locked(True)
         self._publish_clients()
-        self._apply_capture_fps()
-        self._capture_worker.set_active(True)
-        if requested_codec == "h264":
+        self._apply_capture_settings()
+        self._audit.write("connect", client_id=client_id, name=client_name, ip=remote_ip, mode=mode, codec=requested_codec)
+        if requested_codec != "jpeg":
             with self._h264_lock:
-                if self._h264_encoder is not None:
-                    self._h264_encoder.force_keyframe()
+                encoder = self._encoders.get(requested_codec)
+                if encoder is not None:
+                    encoder.force_keyframe()
 
-        vx, vy, vw, vh = get_virtual_screen_rect()
-        max_width = getattr(self._capturer, "max_width", None)
+        vx, vy, vw, vh = get_monitor_rect(client.monitor)
+        max_width = getattr(self._capturer, "target_width", None) or getattr(self._capturer, "max_width", None)
         scale = min(1.0, max_width / float(vw or 1)) if max_width else 1.0
         frame_w = max(1, round(vw * scale))
         frame_h = max(1, round(vh * scale))
@@ -537,7 +1069,25 @@ class HostServer:
             "codec": client.codec,
             "target_fps": self.target_fps,
             "quality": self.quality,
+            "quality_preset": client.quality,
+            "resolution": client.resolution,
+            "color_mode": client.color_mode,
+            "hardware": client.hardware,
+            "bitrate_kbps": client.bitrate_kbps,
             "allow_control": self.allow_control,
+            "allow_multi_control": self.allow_multi_control,
+            "permissions": self.permissions,
+            "monitors": self.monitors,
+            "monitor": client.monitor,
+            "audio_available": AUDIO_AVAILABLE,
+            "audio": client.audio,
+            "mic": client.mic,
+            "tls": self._tls,
+            "fingerprint": self._cert_fingerprint,
+            "mac": get_mac_address(),
+            "web_port": self._web_port,
+            "web_client": self.web_client_running,
+            "recording": self.recording,
             "version": VERSION,
             "cursor_x": round(clamp01((cx - vx) / float(vw or 1)), 5),
             "cursor_y": round(clamp01((cy - vy) / float(vh or 1)), 5),
@@ -562,7 +1112,7 @@ class HostServer:
                 if isinstance(raw, str):
                     await self._handle_message(client, raw)
                 else:
-                    await self._handle_file_chunk(client, raw)
+                    await self._handle_binary(client, raw)
         except ConnectionClosed:
             pass
         except Exception:
@@ -589,7 +1139,7 @@ class HostServer:
             while True:
                 await client.frame_event.wait()
                 client.frame_event.clear()
-                if client.codec == "h264":
+                if client.codec != "jpeg":
                     queue = client.frame_queue
                     if queue is None:
                         continue
@@ -643,10 +1193,16 @@ class HostServer:
         except Exception:
             pass
         self._publish_clients()
-        self._apply_capture_fps()
+        self._apply_capture_settings()
+        self._sync_audio()
+        if self._physical_lock.locked and self._active_controller() is None:
+            self._physical_lock.set_locked(False)
         if not self._clients:
             self._capture_worker.set_active(False)
             self._adjust_quality(100, 0.0)
+            if self._config.get("auto_lock", False):
+                PowerController.lock()
+                self._audit.write("auto_lock")
 
     async def _close_client(self, client: ClientSession, code: int, reason: str) -> None:
         if client.sender_task is not None:
@@ -695,21 +1251,49 @@ class HostServer:
     # ------------------------------------------------------------------ frames
     def _encode_raw_frame(self, frame, width: int, height: int, seq: int):
         clients = list(self._clients.values())
-        want_h264 = any(client.codec == "h264" for client in clients)
-        want_jpeg = any(client.codec != "h264" for client in clients)
+        settings = self._active_video_settings()
+        wanted = {client.codec for client in clients if client.codec != "jpeg"}
+        want_jpeg = any(client.codec == "jpeg" for client in clients)
         outputs = []
-        if want_h264:
+        if self._recorder is not None:
             try:
-                with self._h264_lock:
-                    if self._h264_encoder is None or self._h264_encoder.width != width or self._h264_encoder.height != height:
-                        self._h264_encoder = H264Encoder(width, height, fps=self.target_fps)
-                    payload, keyframe = self._h264_encoder.encode(frame)
-                if payload:
-                    outputs.append(("h264", payload, width, height, seq, keyframe))
+                self._recorder.add_frame(frame)
             except Exception:
-                self._h264_available = False
+                pass
+        for codec in list(wanted):
+            try:
+                effective_color = "420" if codec == "av1" else settings["color_mode"]
+                with self._h264_lock:
+                    encoder = self._encoders.get(codec)
+                    if (
+                        encoder is None
+                        or encoder.width != width
+                        or encoder.height != height
+                        or encoder.fps != self.target_fps
+                        or encoder.color_mode != effective_color
+                        or encoder.hardware != settings["hardware"]
+                        or encoder.bitrate_kbps != settings["bitrate_kbps"]
+                    ):
+                        encoder = VideoEncoder(
+                            width,
+                            height,
+                            fps=self.target_fps,
+                            crf=quality_crf(settings["quality"]),
+                            codec=codec,
+                            hardware=settings["hardware"],
+                            bitrate_kbps=settings["bitrate_kbps"],
+                            color_mode=effective_color,
+                        )
+                        self._encoders[codec] = encoder
+                        if codec == "h264":
+                            self._h264_encoder = encoder
+                    payload, keyframe = encoder.encode(frame)
+                if payload:
+                    outputs.append((codec, payload, width, height, seq, keyframe))
+            except Exception:
+                self._encoders.pop(codec, None)
                 for client in clients:
-                    if client.codec == "h264":
+                    if client.codec == codec:
                         client.codec = "jpeg"
                         client.needs_keyframe = False
                 want_jpeg = True
@@ -732,10 +1316,7 @@ class HostServer:
             keyframe = False
         else:
             codec, payload, width, height, seq, keyframe = args
-        if codec == "h264":
-            frame = pack_h264_frame(seq, width, height, payload)
-        else:
-            frame = pack_frame(seq, width, height, payload)
+        frame = pack_video_frame(codec, seq, width, height, payload)
         try:
             loop.call_soon_threadsafe(self._distribute_frame, codec, frame, bool(keyframe))
         except RuntimeError:
@@ -745,7 +1326,7 @@ class HostServer:
         for client in list(self._clients.values()):
             if client.codec != codec:
                 continue
-            if codec == "h264":
+            if codec != "jpeg":
                 if client.needs_keyframe and not keyframe:
                     continue
                 if keyframe:
@@ -763,8 +1344,9 @@ class HostServer:
                     client.needs_keyframe = True
                     client.frames_dropped += 1
                     with self._h264_lock:
-                        if self._h264_encoder is not None:
-                            self._h264_encoder.force_keyframe()
+                        encoder = self._encoders.get(codec)
+                        if encoder is not None:
+                            encoder.force_keyframe()
                     continue
                 queue.put_nowait(frame)
                 client.frame_event.set()
@@ -796,6 +1378,9 @@ class HostServer:
                     "quality": quality,
                     "kbps": kbps,
                     "clients": len(clients),
+                    "audio": self._audio_worker is not None,
+                    "recording": self.recording,
+                    "monitor": self._active_controller().monitor if self._active_controller() else 0,
                 }
                 for client in clients:
                     try:
@@ -817,6 +1402,13 @@ class HostServer:
             raise
 
     # ------------------------------------------------------------------- input
+    def _is_controller(self, client: ClientSession) -> bool:
+        if client.mode != "control" or not self.allow_control:
+            return False
+        if self.allow_multi_control:
+            return True
+        return self._controller_id == client.id
+
     async def _handle_message(self, client: ClientSession, raw: str) -> None:
         try:
             message = json.loads(raw)
@@ -829,7 +1421,7 @@ class HostServer:
             fps = normalize_fps(message.get("fps"), 0)
             if fps in FPS_OPTIONS:
                 client.fps = fps
-                self._apply_capture_fps()
+                self._apply_capture_settings()
                 self._publish_clients()
                 try:
                     await self._send_json(
@@ -840,22 +1432,106 @@ class HostServer:
                     pass
             return
         if kind == "set_codec":
-            requested = "h264" if str(message.get("codec") or "").lower() == "h264" and self._h264_available else "jpeg"
+            requested = normalize_codec(message.get("codec"), "h264")
+            if requested != "jpeg" and not self._video_available:
+                requested = "jpeg"
             client.codec = requested
-            client.needs_keyframe = requested == "h264"
+            client.needs_keyframe = requested != "jpeg"
             if client.frame_queue is not None:
                 while not client.frame_queue.empty():
                     try:
                         client.frame_queue.get_nowait()
                     except asyncio.QueueEmpty:
                         break
-            if requested == "h264":
+            if requested != "jpeg":
                 with self._h264_lock:
-                    if self._h264_encoder is not None:
-                        self._h264_encoder.force_keyframe()
+                    encoder = self._encoders.get(requested)
+                    if encoder is not None:
+                        encoder.force_keyframe()
             self._publish_clients()
             try:
                 await self._send_json(client, {"type": "codec_changed", "codec": requested})
+            except Exception:
+                pass
+            return
+        if kind == "set_video":
+            if "codec" in message:
+                requested = normalize_codec(message.get("codec"), client.codec)
+                if requested != "jpeg" and not self._video_available:
+                    requested = "jpeg"
+                client.codec = requested
+                client.needs_keyframe = requested != "jpeg"
+                if client.frame_queue is not None:
+                    while not client.frame_queue.empty():
+                        try:
+                            client.frame_queue.get_nowait()
+                        except asyncio.QueueEmpty:
+                            break
+                client.latest_frame = None
+            if "quality" in message:
+                client.quality = normalize_quality(message.get("quality"), client.quality)
+            if "resolution" in message:
+                client.resolution = normalize_resolution(message.get("resolution"), client.resolution)
+            if "color_mode" in message:
+                client.color_mode = normalize_color_mode(message.get("color_mode"), client.color_mode)
+            if "hardware" in message:
+                client.hardware = bool(message.get("hardware"))
+            if "bitrate_kbps" in message:
+                try:
+                    client.bitrate_kbps = max(0, int(message.get("bitrate_kbps") or 0))
+                except (TypeError, ValueError):
+                    pass
+            self._apply_capture_settings()
+            with self._h264_lock:
+                for encoder in self._encoders.values():
+                    encoder.force_keyframe()
+            self._publish_clients()
+            try:
+                await self._send_json(client, {
+                    "type": "video_changed",
+                    "codec": client.codec,
+                    "quality": client.quality,
+                    "resolution": client.resolution,
+                    "color_mode": client.color_mode,
+                    "hardware": client.hardware,
+                    "bitrate_kbps": client.bitrate_kbps,
+                })
+            except Exception:
+                pass
+            return
+        if kind == "set_monitor":
+            try:
+                monitor = int(message.get("monitor", 0))
+            except (TypeError, ValueError):
+                monitor = 0
+            if 0 <= monitor < len(self._monitors):
+                client.monitor = monitor
+                self._apply_capture_settings()
+                with self._h264_lock:
+                    for encoder in self._encoders.values():
+                        encoder.force_keyframe()
+                self._publish_clients()
+                try:
+                    await self._send_json(client, {"type": "monitor_changed", "monitor": monitor})
+                except Exception:
+                    pass
+            return
+        if kind == "set_audio":
+            client.audio = bool(message.get("enabled", message.get("audio", False))) and self._has_permission("audio")
+            self._sync_audio()
+            try:
+                await self._send_json(client, {"type": "audio_changed", "enabled": client.audio})
+            except Exception:
+                pass
+            return
+        if kind == "set_mic":
+            if not self._is_controller(client):
+                await self._safe_toast(client, "当前为仅观看模式，无法使用麦克风")
+                return
+            client.mic = bool(message.get("enabled", message.get("mic", False))) and self._has_permission("mic")
+            self._sync_audio()
+            try:
+                await self._send_json(client, {"type": "mic_changed", "enabled": client.mic})
             except Exception:
                 pass
             return
@@ -868,21 +1544,21 @@ class HostServer:
                     except asyncio.QueueEmpty:
                         break
             with self._h264_lock:
-                if self._h264_encoder is not None:
-                    self._h264_encoder.force_keyframe()
+                for encoder in self._encoders.values():
+                    encoder.force_keyframe()
             return
         if kind == "ping":
             try:
-                await self._send_json(client, {"type": "pong"})
+                await self._send_json(client, {"type": "pong", "t": message.get("t")})
             except Exception:
                 pass
             return
-        if kind in ("file_offer", "file_end", "file_cancel", "file_batch_end"):
-            if client.mode != "control" or self._controller_id != client.id or not self.allow_control:
+        if kind in ("file_offer", "file_end", "file_cancel", "file_batch_end", "file_probe", "file_download_request", "file_list", "file_accept"):
+            if not self._is_controller(client) or not self._has_permission("files"):
                 now = time.monotonic()
                 if now - client.last_denied_toast > 2.0:
                     client.last_denied_toast = now
-                    await self._safe_toast(client, "当前为仅观看模式，无法操作远端")
+                    await self._safe_toast(client, "当前为仅观看模式或未授权文件操作")
                 if kind == "file_offer":
                     await self._send_file_error(client, message.get("transfer_id"), "当前为仅观看模式，无法发送文件")
                 return
@@ -894,14 +1570,134 @@ class HostServer:
                 self._handle_file_cancel(client, message)
             elif kind == "file_batch_end":
                 await self._handle_file_batch_end(client, message)
+            elif kind == "file_probe":
+                await self._handle_file_probe(client, message)
+            elif kind == "file_download_request":
+                await self._handle_file_download_request(client, message)
+            elif kind == "file_list":
+                await self._handle_file_list(client, message)
+            elif kind == "file_accept":
+                await self._handle_file_accept(client, message)
+            return
+        if kind == "clipboard_image":
+            if not self._is_controller(client) or not self._has_permission("clipboard"):
+                await self._safe_toast(client, "当前为仅观看模式或未授权剪贴板")
+                return
+            data = message.get("data")
+            if isinstance(data, str):
+                try:
+                    raw = base64.b64decode(data, validate=True)
+                except Exception:
+                    raw = b""
+                if raw and set_clipboard_image(raw):
+                    self._last_clipboard_image = raw
+                    self._audit.write("clipboard_image", client=client.name, size=len(raw))
+                else:
+                    await self._safe_toast(client, "设置电脑图片剪贴板失败")
+            return
+        if kind == "chat":
+            if not self._has_permission("chat"):
+                await self._safe_toast(client, "聊天功能已关闭")
+                return
+            text = message.get("text")
+            if isinstance(text, str) and text.strip():
+                payload = {"type": "chat", "from": client.name, "text": text[:MAX_CHAT_LENGTH], "time": time.time()}
+                self._chat_history.append(payload)
+                self._chat_history = self._chat_history[-200:]
+                if self.on_chat is not None:
+                    try:
+                        self.on_chat(payload)
+                    except Exception:
+                        pass
+                await self._broadcast_json(payload)
+            return
+        if kind == "annotation":
+            if not self._is_controller(client) or not self._has_permission("annotation"):
+                await self._safe_toast(client, "当前为仅观看模式或未授权批注")
+                return
+            payload = {"type": "annotation", "from": client.name, "data": message.get("data")}
+            self._annotations.append(payload)
+            self._annotations = self._annotations[-200:]
+            if self.on_annotation is not None:
+                try:
+                    self.on_annotation(payload)
+                except Exception:
+                    pass
+            await self._broadcast_json(payload)
+            return
+        if kind == "terminal":
+            if not self._is_controller(client) or not self._has_permission("terminal"):
+                await self._safe_toast(client, "当前为仅观看模式或未授权终端")
+                return
+            command = str(message.get("command") or "")
+            request_id = message.get("request_id")
+            result = await asyncio.to_thread(run_terminal_command, command, float(message.get("timeout") or 30.0))
+            payload = {"type": "terminal_result", "request_id": request_id, "command": command, **result}
+            self._audit.write("terminal", client=client.name, command=command[:200], ok=result.get("ok"))
+            if self.on_terminal is not None:
+                try:
+                    self.on_terminal(payload)
+                except Exception:
+                    pass
+            try:
+                await self._send_json(client, payload)
+            except Exception:
+                pass
+            return
+        if kind == "power":
+            if not self._is_controller(client) or not self._has_permission("power"):
+                await self._safe_toast(client, "当前为仅观看模式或未授权电源操作")
+                return
+            action = str(message.get("action") or "").lower()
+            ok = False
+            if action == "lock":
+                ok = PowerController.lock()
+            elif action == "shutdown":
+                ok = PowerController.shutdown(int(message.get("delay") or 0))
+            elif action == "reboot":
+                ok = PowerController.reboot(int(message.get("delay") or 0))
+            elif action == "sleep":
+                ok = PowerController.sleep()
+            elif action == "logoff":
+                ok = PowerController.logoff()
+            payload = {"type": "power_result", "action": action, "ok": bool(ok)}
+            self._audit.write("power", client=client.name, action=action, ok=bool(ok))
+            if self.on_power is not None:
+                try:
+                    self.on_power(payload)
+                except Exception:
+                    pass
+            try:
+                await self._send_json(client, payload)
+            except Exception:
+                pass
+            return
+        if kind == "wol":
+            if not self._has_permission("wol"):
+                await self._safe_toast(client, "远程开机功能已关闭")
+                return
+            mac = str(message.get("mac") or get_mac_address())
+            broadcast = str(message.get("broadcast") or "255.255.255.255")
+            ok = send_magic_packet(mac, broadcast)
+            self._audit.write("wol", client=client.name, mac=mac, ok=bool(ok))
+            try:
+                await self._send_json(client, {"type": "wol_result", "ok": bool(ok), "mac": mac})
+            except Exception:
+                pass
             return
         if kind not in ("mouse", "wheel", "key", "combo", "text", "clipboard"):
             return
-        if client.mode != "control" or self._controller_id != client.id or not self.allow_control:
+        if not self._is_controller(client):
             now = time.monotonic()
             if now - client.last_denied_toast > 2.0:
                 client.last_denied_toast = now
                 await self._safe_toast(client, "当前为仅观看模式，无法操作远端")
+            return
+        if kind == "clipboard" and not self._has_permission("clipboard"):
+            await self._safe_toast(client, "剪贴板同步已关闭")
+            return
+        if kind in ("mouse", "wheel", "key", "combo", "text") and not self._has_permission("input"):
+            await self._safe_toast(client, "输入控制已关闭")
             return
         try:
             if kind == "clipboard":
@@ -962,6 +1758,11 @@ class HostServer:
                 "reason": client.reason,
                 "fps": client.fps,
                 "codec": client.codec,
+                "monitor": client.monitor,
+                "quality": client.quality,
+                "resolution": client.resolution,
+                "audio": client.audio,
+                "mic": client.mic,
                 "connected_at": client.connected_at,
             }
             for client in self._clients.values()
@@ -1000,20 +1801,41 @@ class HostServer:
             except Exception:
                 pass
 
+    async def _broadcast_json(self, payload: dict) -> None:
+        for client in list(self._clients.values()):
+            try:
+                await self._send_json(client, payload)
+            except Exception:
+                pass
+
+    async def _broadcast_clipboard_image(self, data: bytes) -> None:
+        if not data:
+            return
+        encoded = base64.b64encode(data).decode("ascii")
+        await self._broadcast_json({"type": "clipboard_image", "data": encoded})
+
     async def _clipboard_loop(self) -> None:
         try:
+            tick = 0
             while True:
                 await asyncio.sleep(0.5)
+                tick += 1
                 try:
                     text = (await asyncio.to_thread(get_clipboard_text))[:MAX_CLIPBOARD_LENGTH]
                 except Exception:
                     continue
-                if text == self._last_clipboard:
-                    continue
-                self._last_clipboard = text
-                if not text:
-                    continue
-                await self._broadcast_clipboard(text)
+                if text != self._last_clipboard:
+                    self._last_clipboard = text
+                    if text:
+                        await self._broadcast_clipboard(text)
+                if tick % 4 == 0 and self._clients:
+                    try:
+                        image = await asyncio.to_thread(get_clipboard_image)
+                    except Exception:
+                        image = None
+                    if image and image != self._last_clipboard_image:
+                        self._last_clipboard_image = image
+                        await self._broadcast_clipboard_image(image)
         except asyncio.CancelledError:
             raise
 
@@ -1045,11 +1867,31 @@ class HostServer:
             size = int(message.get("size")) if message.get("size") is not None else -1
         except (TypeError, ValueError):
             size = -1
+        try:
+            offset = max(0, int(message.get("offset") or 0))
+        except (TypeError, ValueError):
+            offset = 0
         tmp_dir = self._receive_root / ".landesk_tmp"
+        resume_key = hashlib.sha1("/".join(parts).encode("utf-8")).hexdigest()[:16]
         try:
             tmp_dir.mkdir(parents=True, exist_ok=True)
-            tmp_path = tmp_dir / f"{client.id}_{transfer_id}.part"
-            handle = open(tmp_path, "wb")
+            if offset > 0:
+                tmp_path = tmp_dir / f"resume_{client.id}_{resume_key}.part"
+                if tmp_path.exists():
+                    existing = tmp_path.stat().st_size
+                    if size >= 0 and offset > size:
+                        offset = 0
+                    elif offset > existing:
+                        offset = existing
+                    handle = open(tmp_path, "r+b")
+                    handle.seek(offset)
+                    handle.truncate(offset)
+                else:
+                    offset = 0
+                    handle = open(tmp_path, "wb")
+            else:
+                tmp_path = tmp_dir / f"{client.id}_{transfer_id}.part"
+                handle = open(tmp_path, "wb")
         except OSError as exc:
             await self._send_file_error(client, transfer_id, f"无法创建文件：{exc}")
             return
@@ -1061,13 +1903,163 @@ class HostServer:
             "tmp_path": tmp_path,
             "handle": handle,
             "size": size,
-            "received": 0,
+            "received": offset,
+            "offset": offset,
+            "resume_key": resume_key,
             "batch_id": batch_id,
+            "direction": "upload",
         }
         try:
-            await self._send_json(client, {"type": "file_accept", "transfer_id": transfer_id})
+            await self._send_json(client, {"type": "file_accept", "transfer_id": transfer_id, "offset": offset})
         except Exception:
             self._abort_file_transfer(transfer_id)
+
+    async def _handle_file_probe(self, client: ClientSession, message: dict) -> None:
+        parts = _sanitize_rel_path(message.get("name"))
+        if not parts:
+            await self._send_json(client, {"type": "file_probe_result", "name": "", "offset": 0})
+            return
+        resume_key = hashlib.sha1("/".join(parts).encode("utf-8")).hexdigest()[:16]
+        tmp_path = self._receive_root / ".landesk_tmp" / f"resume_{client.id}_{resume_key}.part"
+        offset = tmp_path.stat().st_size if tmp_path.exists() else 0
+        await self._send_json(client, {"type": "file_probe_result", "name": "/".join(parts), "offset": offset})
+
+    def _validate_download_path(self, value: object) -> Optional[Path]:
+        if not isinstance(value, str) or not value.strip():
+            return None
+        try:
+            path = Path(value).expanduser()
+            if not path.is_absolute():
+                path = Path.home() / path
+            path = path.resolve()
+        except Exception:
+            return None
+        for root in self._file_roots:
+            try:
+                path.relative_to(root)
+                return path
+            except ValueError:
+                continue
+        return None
+
+    async def _handle_file_download_request(self, client: ClientSession, message: dict) -> None:
+        path = self._validate_download_path(message.get("path"))
+        if path is None or not path.is_file():
+            await self._send_file_error(client, message.get("transfer_id"), "文件不存在或不在允许的目录内")
+            return
+        transfer_id = _coerce_transfer_id(message.get("transfer_id"))
+        if transfer_id is None or transfer_id in self._file_transfers:
+            await self._send_file_error(client, transfer_id, "无效的文件传输请求")
+            return
+        try:
+            size = path.stat().st_size
+        except OSError as exc:
+            await self._send_file_error(client, transfer_id, f"无法读取文件：{exc}")
+            return
+        try:
+            offset = max(0, int(message.get("offset") or 0))
+        except (TypeError, ValueError):
+            offset = 0
+        event = asyncio.Event()
+        self._file_transfers[transfer_id] = {
+            "client_id": client.id,
+            "transfer_id": transfer_id,
+            "parts": [path.name],
+            "name": path.name,
+            "path": path,
+            "size": size,
+            "offset": offset,
+            "received": offset,
+            "direction": "download",
+            "accept_event": event,
+        }
+        try:
+            await self._send_json(client, {
+                "type": "file_offer",
+                "transfer_id": transfer_id,
+                "name": path.name,
+                "size": size,
+                "offset": offset,
+                "direction": "download",
+            })
+        except Exception:
+            self._file_transfers.pop(transfer_id, None)
+            return
+        asyncio.create_task(self._wait_and_send_download(client, transfer_id, event))
+
+    async def _handle_file_accept(self, client: ClientSession, message: dict) -> None:
+        transfer_id = _coerce_transfer_id(message.get("transfer_id"))
+        transfer = self._file_transfers.get(transfer_id) if transfer_id is not None else None
+        if transfer is None or transfer.get("client_id") != client.id:
+            return
+        try:
+            offset = max(0, int(message.get("offset") or transfer.get("offset") or 0))
+        except (TypeError, ValueError):
+            offset = int(transfer.get("offset") or 0)
+        size = int(transfer.get("size") or 0)
+        if offset > size:
+            offset = 0
+        transfer["offset"] = offset
+        transfer["received"] = offset
+        event = transfer.get("accept_event")
+        if event is not None:
+            event.set()
+
+    async def _wait_and_send_download(self, client: ClientSession, transfer_id: int, event: asyncio.Event) -> None:
+        try:
+            await asyncio.wait_for(event.wait(), timeout=15.0)
+        except asyncio.TimeoutError:
+            self._file_transfers.pop(transfer_id, None)
+            return
+        transfer = self._file_transfers.get(transfer_id)
+        if transfer is None:
+            return
+        path = transfer.get("path")
+        offset = int(transfer.get("offset") or 0)
+        try:
+            with open(path, "rb") as handle:
+                handle.seek(offset)
+                while True:
+                    chunk = await asyncio.to_thread(handle.read, 64 * 1024)
+                    if not chunk:
+                        break
+                    await self._send_binary(client, pack_file_chunk(transfer_id, chunk))
+            await self._send_json(client, {"type": "file_end", "transfer_id": transfer_id})
+            self._audit.write("file_download", client=client.name, path=str(path), size=transfer.get("size"))
+        except Exception as exc:
+            await self._send_file_error(client, transfer_id, f"发送文件失败：{exc}")
+        finally:
+            self._file_transfers.pop(transfer_id, None)
+
+    async def _handle_file_list(self, client: ClientSession, message: dict) -> None:
+        raw_path = message.get("path") or str(Path.home())
+        path = self._validate_download_path(raw_path)
+        if path is None or not path.is_dir():
+            await self._send_json(client, {"type": "file_list_result", "path": str(raw_path), "entries": [], "error": "目录不存在或未授权"})
+            return
+        entries = []
+        try:
+            for item in sorted(path.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))[:500]:
+                try:
+                    stat = item.stat()
+                    entries.append({"name": item.name, "path": str(item), "is_dir": item.is_dir(), "size": stat.st_size})
+                except OSError:
+                    continue
+        except OSError as exc:
+            await self._send_json(client, {"type": "file_list_result", "path": str(path), "entries": [], "error": str(exc)})
+            return
+        await self._send_json(client, {"type": "file_list_result", "path": str(path), "entries": entries})
+
+    async def _handle_binary(self, client: ClientSession, raw: bytes) -> None:
+        try:
+            kind, _seq, sample_rate, channels, payload = unpack_audio_frame(raw)
+        except ValueError:
+            await self._handle_file_chunk(client, raw)
+            return
+        if kind == "mic":
+            if not self._is_controller(client) or not self._has_permission("mic"):
+                return
+            self._on_mic_packet(payload, sample_rate, channels)
 
     async def _handle_file_chunk(self, client: ClientSession, raw: bytes) -> None:
         try:
@@ -1077,7 +2069,7 @@ class HostServer:
         transfer = self._file_transfers.get(transfer_id)
         if transfer is None or transfer["client_id"] != client.id:
             return
-        if client.mode != "control" or self._controller_id != client.id or not self.allow_control:
+        if not self._is_controller(client):
             self._abort_file_transfer(transfer_id)
             await self._send_file_error(client, transfer_id, "当前为仅观看模式，无法发送文件")
             return

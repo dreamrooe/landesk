@@ -102,6 +102,11 @@ class InputInjector:
         self._lock = threading.RLock()
         self._pressed_keys: set[str] = set()
         self._pressed_buttons: set[str] = set()
+        self._monitor_rect: Optional[tuple[int, int, int, int]] = None
+
+    def set_monitor_rect(self, rect: Optional[tuple[int, int, int, int]]) -> None:
+        with self._lock:
+            self._monitor_rect = rect
 
     def _send(self, items: list[INPUT]) -> bool:
         if not items:
@@ -112,8 +117,9 @@ class InputInjector:
 
     def _absolute_coords(self, nx: float, ny: float) -> tuple[int, int]:
         vx, vy, vw, vh = get_virtual_screen_rect()
-        x = vx + clamp01(nx) * max(1, vw - 1)
-        y = vy + clamp01(ny) * max(1, vh - 1)
+        rx, ry, rw, rh = self._monitor_rect or (vx, vy, vw, vh)
+        x = rx + clamp01(nx) * max(1, rw - 1)
+        y = ry + clamp01(ny) * max(1, rh - 1)
         ax = int(round((x - vx) * 65535.0 / max(1, vw - 1)))
         ay = int(round((y - vy) * 65535.0 / max(1, vh - 1)))
         return max(0, min(65535, ax)), max(0, min(65535, ay))

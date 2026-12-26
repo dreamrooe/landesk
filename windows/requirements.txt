@@ -7,3 +7,7 @@ av>=19
 simplejpeg>=1.8
 dxcam>=0.3
 mss>=10
+soundcard>=0.4
+cryptography>=42
+qrcode>=7.4
+pywin32>=306

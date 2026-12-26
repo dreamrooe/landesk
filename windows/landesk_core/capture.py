@@ -11,7 +11,7 @@ from typing import Callable, Optional
 
 from PIL import Image, ImageDraw, ImageGrab
 
-from .winapi import get_cursor_pos, get_virtual_screen_rect
+from .winapi import get_cursor_pos, get_monitor_rect, get_virtual_screen_rect
 
 try:
     import numpy as np
@@ -88,15 +88,73 @@ def encode_jpeg_rgb(frame, quality: int = 90, subsampling: int = 2) -> bytes:
 
 
 class ScreenCapturer:
-    def __init__(self, max_width: Optional[int] = None, quality: int = 100, subsampling: int = 0, draw_cursor: bool = True):
+    def __init__(
+        self,
+        max_width: Optional[int] = None,
+        quality: int = 100,
+        subsampling: int = 0,
+        draw_cursor: bool = True,
+        monitor_index: Optional[int] = None,
+        target_width: Optional[int] = None,
+        watermark: str = "",
+    ):
         self.max_width = max_width
         self.quality = quality
         self.subsampling = subsampling
         self.draw_cursor = draw_cursor
+        self.monitor_index = monitor_index
+        self.target_width = target_width if target_width is not None else max_width
+        self.watermark = watermark
         self._dxcam = None
         self._dxcam_failed = False
         self._mss = None
         self._mss_failed = False
+
+    def set_monitor(self, index: Optional[int]) -> None:
+        self.monitor_index = index
+        self._dxcam_failed = False
+        self._mss_failed = False
+
+    def set_target_width(self, width: Optional[int]) -> None:
+        self.target_width = width
+
+    def set_watermark(self, text: str) -> None:
+        self.watermark = text or ""
+
+    def _capture_rect(self) -> tuple[int, int, int, int]:
+        if self.monitor_index is not None:
+            return get_monitor_rect(self.monitor_index)
+        return get_virtual_screen_rect()
+
+    def _scale_frame(self, frame, width: int, height: int):
+        limit = self.target_width
+        if not limit or width <= limit:
+            return frame, width, height
+        scale = limit / float(width)
+        new_size = (max(1, round(width * scale)), max(1, round(height * scale)))
+        if isinstance(frame, Image.Image):
+            return frame.resize(new_size, Image.Resampling.BILINEAR), new_size[0], new_size[1]
+        if np is not None:
+            return np.asarray(Image.fromarray(frame).resize(new_size, Image.Resampling.BILINEAR)), new_size[0], new_size[1]
+        return frame, width, height
+
+    def _draw_watermark(self, frame, width: int, height: int):
+        text = self.watermark
+        if not text:
+            return frame
+        try:
+            if isinstance(frame, Image.Image):
+                image = frame.convert("RGB")
+            else:
+                image = Image.fromarray(frame).convert("RGB")
+            draw = ImageDraw.Draw(image)
+            draw.text((12, max(8, height - 24)), text, fill=(255, 255, 255))
+            draw.text((11, max(7, height - 25)), text, fill=(0, 0, 0))
+            if isinstance(frame, Image.Image):
+                return image
+            return np.asarray(image) if np is not None else frame
+        except Exception:
+            return frame
 
     def _draw_cursor_numpy(self, frame, px: float, py: float) -> None:
         overlay = _CURSOR_OVERLAY
@@ -118,7 +176,7 @@ class ScreenCapturer:
         frame[y0:y1, x0:x1, :3] = (region * (1.0 - alpha) + sub[:, :, :3].astype(np.float32) * alpha).astype(np.uint8)
 
     def _capture_dxcam_raw(self, vx: int, vy: int, vw: int, vh: int):
-        if dxcam is None or np is None or self.max_width is not None:
+        if dxcam is None or np is None or self.monitor_index not in (None, 0):
             return None
         if self._dxcam_failed:
             return None
@@ -146,6 +204,8 @@ class ScreenCapturer:
         if self.draw_cursor:
             cx, cy = get_cursor_pos()
             self._draw_cursor_numpy(frame, cx - vx, cy - vy)
+        frame, width, height = self._scale_frame(frame, width, height)
+        frame = self._draw_watermark(frame, width, height)
         return frame, width, height
 
     def _capture_mss_raw(self, vx: int, vy: int, vw: int, vh: int):
@@ -173,27 +233,28 @@ class ScreenCapturer:
             if self.draw_cursor:
                 cx, cy = get_cursor_pos()
                 self._draw_cursor_numpy(frame, cx - vx, cy - vy)
-            if self.max_width and frame.shape[1] > self.max_width:
-                scale = self.max_width / float(frame.shape[1])
-                new_size = (max(1, round(frame.shape[1] * scale)), max(1, round(frame.shape[0] * scale)))
-                frame = np.asarray(Image.fromarray(frame).resize(new_size, Image.Resampling.BILINEAR))
-            return frame, frame.shape[1], frame.shape[0]
+            frame, width, height = self._scale_frame(frame, frame.shape[1], frame.shape[0])
+            frame = self._draw_watermark(frame, width, height)
+            return frame, width, height
         except Exception as exc:
             _debug_log(f"mss raw failed: {exc!r}")
             self._mss_failed = True
             return None
 
-    def _capture_pil_raw(self, vx: int, vy: int):
+    def _capture_pil_raw(self, vx: int, vy: int, vw: int = 0, vh: int = 0):
         try:
-            image = ImageGrab.grab(all_screens=True)
+            if self.monitor_index is not None and vw > 0 and vh > 0:
+                image = ImageGrab.grab(bbox=(vx, vy, vx + vw, vy + vh))
+            else:
+                image = ImageGrab.grab(all_screens=True)
         except Exception:
             return None
         if image.mode != "RGB":
             image = image.convert("RGB")
         width, height = image.size
         scale = 1.0
-        if self.max_width and width > self.max_width:
-            scale = self.max_width / float(width)
+        if self.target_width and width > self.target_width:
+            scale = self.target_width / float(width)
             new_size = (max(1, round(width * scale)), max(1, round(height * scale)))
             image = image.resize(new_size, Image.Resampling.BILINEAR)
         if self.draw_cursor:
@@ -205,12 +266,13 @@ class ScreenCapturer:
                 points = [(px + x, py + y) for x, y in _CURSOR_POLYGON]
                 draw.polygon(points, fill=(255, 255, 255), outline=(0, 0, 0))
                 draw.line(points + [points[0]], fill=(0, 0, 0), width=2)
+        image = self._draw_watermark(image, image.width, image.height)
         if np is None:
             return image, image.width, image.height
         return np.asarray(image), image.width, image.height
 
     def capture_raw(self):
-        vx, vy, vw, vh = get_virtual_screen_rect()
+        vx, vy, vw, vh = self._capture_rect()
         backend = os.environ.get("LANDESK_CAPTURE_BACKEND", "auto").strip().lower()
         if backend in ("auto", "dxcam"):
             result = self._capture_dxcam_raw(vx, vy, vw, vh)
@@ -220,7 +282,7 @@ class ScreenCapturer:
             result = self._capture_mss_raw(vx, vy, vw, vh)
             if result is not None:
                 return result
-        return self._capture_pil_raw(vx, vy)
+        return self._capture_pil_raw(vx, vy, vw, vh)
 
     def capture(self) -> Optional[tuple[bytes, int, int]]:
         result = self.capture_raw()

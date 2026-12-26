@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import concurrent.futures
 import json
 import os
 import secrets
 import socket
+import ssl
 import threading
 import time
 from pathlib import Path
@@ -16,6 +18,8 @@ from typing import Callable, Optional
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus, InvalidURI
 
+from .audio import AUDIO_AVAILABLE, AudioPlayer, MicCaptureWorker
+from .config import receive_dir
 from .protocol import (
     APP_NAME,
     DEFAULT_FPS,
@@ -26,13 +30,21 @@ from .protocol import (
     MAX_TEXT_LENGTH,
     VERSION,
     clamp01,
+    normalize_codec,
+    normalize_color_mode,
     normalize_fps,
     normalize_mode,
+    normalize_quality,
+    normalize_resolution,
     pack_file_chunk,
+    pack_mic_frame,
+    unpack_audio_frame,
+    unpack_file_chunk,
     unpack_frame,
     unpack_video_frame,
 )
-from .video import H264_AVAILABLE, H264Decoder
+from .security import client_ssl_context, peer_cert_fingerprint
+from .video import H264_AVAILABLE, H264Decoder, VideoDecoder
 
 
 def friendly_error(exc: BaseException) -> str:
@@ -95,6 +107,19 @@ class RemoteClient:
         on_toast: Optional[Callable[[str], None]] = None,
         on_mode_changed: Optional[Callable[[str, str], None]] = None,
         on_file_event: Optional[Callable[[str, dict], None]] = None,
+        on_clipboard_image: Optional[Callable[[bytes], None]] = None,
+        on_chat: Optional[Callable[[dict], None]] = None,
+        on_annotation: Optional[Callable[[dict], None]] = None,
+        on_terminal: Optional[Callable[[dict], None]] = None,
+        on_power: Optional[Callable[[dict], None]] = None,
+        on_wol: Optional[Callable[[dict], None]] = None,
+        on_video_changed: Optional[Callable[[dict], None]] = None,
+        on_monitor_changed: Optional[Callable[[int], None]] = None,
+        on_audio_changed: Optional[Callable[[bool], None]] = None,
+        on_mic_changed: Optional[Callable[[bool], None]] = None,
+        on_file_list: Optional[Callable[[dict], None]] = None,
+        on_latency: Optional[Callable[[float], None]] = None,
+        on_approval_pending: Optional[Callable[[str], None]] = None,
     ):
         self.on_frame = on_frame
         self.on_image = on_image
@@ -104,6 +129,19 @@ class RemoteClient:
         self.on_toast = on_toast
         self.on_mode_changed = on_mode_changed
         self.on_file_event = on_file_event
+        self.on_clipboard_image = on_clipboard_image
+        self.on_chat = on_chat
+        self.on_annotation = on_annotation
+        self.on_terminal = on_terminal
+        self.on_power = on_power
+        self.on_wol = on_wol
+        self.on_video_changed = on_video_changed
+        self.on_monitor_changed = on_monitor_changed
+        self.on_audio_changed = on_audio_changed
+        self.on_mic_changed = on_mic_changed
+        self.on_file_list = on_file_list
+        self.on_latency = on_latency
+        self.on_approval_pending = on_approval_pending
         self.info: dict = {}
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._thread: Optional[threading.Thread] = None
@@ -119,15 +157,56 @@ class RemoteClient:
         self._file_waiters: dict[int, asyncio.Future] = {}
         self._next_transfer_id = 1
         self._file_sending = False
+        self._decoders: dict[str, VideoDecoder] = {}
         self._h264_decoder = None
         self._codec = "jpeg"
         self.fps = DEFAULT_FPS
+        self._audio_player: Optional[AudioPlayer] = None
+        self._mic_worker: Optional[MicCaptureWorker] = None
+        self._downloads: dict[int, dict] = {}
+        self._probe_waiters: dict[str, asyncio.Future] = {}
+        self._ping_task: Optional[asyncio.Task] = None
+        self._latency_ms: Optional[float] = None
+        self._audio_enabled = False
+        self._mic_enabled = False
+        self._tls = False
+        self._fingerprint = ""
+        self._password = ""
+        self._totp = ""
+        self._codec_requested = "h264"
+        self._quality = "high"
+        self._resolution = "native"
+        self._color_mode = "420"
+        self._hardware = True
+        self._bitrate_kbps = 0
+        self._monitor = 0
 
     @property
     def is_connected(self) -> bool:
         return self._ws is not None
 
-    def connect(self, host: str, port: int, mode: str, name: str, timeout: float = 10.0, fps: int = DEFAULT_FPS) -> dict:
+    def connect(
+        self,
+        host: str,
+        port: int,
+        mode: str,
+        name: str,
+        timeout: float = 10.0,
+        fps: int = DEFAULT_FPS,
+        password: str = "",
+        totp: str = "",
+        tls: bool = False,
+        fingerprint: str = "",
+        codec: str = "h264",
+        quality: str = "high",
+        resolution: str = "native",
+        color_mode: str = "420",
+        hardware: bool = True,
+        bitrate_kbps: int = 0,
+        monitor: int = 0,
+        audio: bool = False,
+        mic: bool = False,
+    ) -> dict:
         if self._thread and self._thread.is_alive():
             raise ConnectionError("已有连接正在进行")
         host = host.strip()
@@ -142,6 +221,19 @@ class RemoteClient:
         mode = normalize_mode(mode)
         fps = normalize_fps(fps, DEFAULT_FPS)
         self.fps = fps
+        self._password = str(password or "")
+        self._totp = str(totp or "")
+        self._tls = bool(tls)
+        self._fingerprint = str(fingerprint or "")
+        self._codec_requested = normalize_codec(codec, "h264")
+        self._quality = normalize_quality(quality, "high")
+        self._resolution = normalize_resolution(resolution, "native")
+        self._color_mode = normalize_color_mode(color_mode, "420")
+        self._hardware = bool(hardware)
+        self._bitrate_kbps = max(0, int(bitrate_kbps or 0))
+        self._monitor = max(0, int(monitor or 0))
+        self._audio_enabled = bool(audio)
+        self._mic_enabled = bool(mic)
         self._closing = False
         self._closed_notified = False
         self._result_future = concurrent.futures.Future()
@@ -202,10 +294,13 @@ class RemoteClient:
                 pass
 
     async def _run_session(self, host: str, port: int, mode: str, name: str, fps: int) -> None:
-        uri = f"ws://{host}:{port}/"
+        scheme = "wss" if self._tls else "ws"
+        uri = f"{scheme}://{host}:{port}/"
+        ssl_context = client_ssl_context() if self._tls else None
         try:
             async with connect(
                 uri,
+                ssl=ssl_context,
                 open_timeout=5.0,
                 close_timeout=2.0,
                 ping_interval=20.0,
@@ -216,33 +311,70 @@ class RemoteClient:
             ) as ws:
                 self._ws = ws
                 self._send_lock = asyncio.Lock()
+                if self._tls and self._fingerprint:
+                    try:
+                        ssl_object = ws.transport.get_extra_info("ssl_object")
+                        actual = peer_cert_fingerprint(ssl_object)
+                        if actual and actual.lower() != self._fingerprint.lower():
+                            raise ConnectionError("TLS 证书指纹不匹配，可能连接到错误的主机")
+                    except ConnectionError:
+                        raise
+                    except Exception:
+                        pass
                 challenge_raw = await asyncio.wait_for(ws.recv(), timeout=5.0)
                 if not isinstance(challenge_raw, str):
                     raise ConnectionError("远端响应异常")
                 challenge = json.loads(challenge_raw)
                 if not isinstance(challenge, dict) or challenge.get("type") != "challenge":
                     raise ConnectionError("远端响应异常")
+                nonce = str(challenge.get("nonce") or "")
                 auth = {
                     "type": "auth",
                     "role": "controller",
                     "mode": mode,
                     "name": name,
                     "fps": fps,
-                    "codec": "h264" if H264_AVAILABLE else "jpeg",
+                    "codec": self._codec_requested if H264_AVAILABLE else "jpeg",
+                    "quality": self._quality,
+                    "resolution": self._resolution,
+                    "color_mode": self._color_mode,
+                    "hardware": self._hardware,
+                    "bitrate_kbps": self._bitrate_kbps,
+                    "monitor": self._monitor,
+                    "audio": self._audio_enabled,
+                    "mic": self._mic_enabled,
                     "app": APP_NAME,
                     "version": VERSION,
                 }
+                if self._password:
+                    auth["response"] = __import__("hashlib").sha256(f"{nonce}:{self._password}".encode("utf-8")).hexdigest()
+                if self._totp:
+                    auth["totp"] = self._totp
                 await ws.send(json.dumps(auth, ensure_ascii=False))
-                response_raw = await asyncio.wait_for(ws.recv(), timeout=5.0)
-                if not isinstance(response_raw, str):
-                    raise ConnectionError("远端响应异常")
-                response = json.loads(response_raw)
-                if not isinstance(response, dict):
-                    raise ConnectionError("远端响应异常")
-                if response.get("type") == "error":
-                    raise ConnectionError(str(response.get("message") or "连接被拒绝"))
-                if response.get("type") != "hello_ok":
-                    raise ConnectionError("远端响应异常")
+                response = None
+                deadline = time.monotonic() + 65.0
+                while time.monotonic() < deadline:
+                    response_raw = await asyncio.wait_for(ws.recv(), timeout=max(1.0, deadline - time.monotonic()))
+                    if not isinstance(response_raw, str):
+                        continue
+                    candidate = json.loads(response_raw)
+                    if not isinstance(candidate, dict):
+                        raise ConnectionError("远端响应异常")
+                    if candidate.get("type") == "approval_pending":
+                        message = str(candidate.get("message") or "等待被控端批准连接")
+                        if self.on_approval_pending is not None:
+                            try:
+                                self.on_approval_pending(message)
+                            except Exception:
+                                pass
+                        continue
+                    if candidate.get("type") == "error":
+                        raise ConnectionError(str(candidate.get("message") or "连接被拒绝"))
+                    if candidate.get("type") == "hello_ok":
+                        response = candidate
+                        break
+                if response is None:
+                    raise ConnectionError("等待被控端批准超时")
                 self.info = response
                 self._codec = str(response.get("codec") or "jpeg")
                 self._stats_frames = 0
@@ -251,6 +383,12 @@ class RemoteClient:
                 if self._result_future is not None and not self._result_future.done():
                     self._result_future.set_result(response)
                 self._notify_state("connected", str(response.get("host_name") or host))
+                if self._audio_enabled and AUDIO_AVAILABLE:
+                    self._audio_player = AudioPlayer()
+                if self._mic_enabled and AUDIO_AVAILABLE:
+                    self._mic_worker = MicCaptureWorker(self._on_mic_packet)
+                    self._mic_worker.start()
+                self._ping_task = asyncio.create_task(self._ping_loop())
                 async for raw in ws:
                     if isinstance(raw, str):
                         self._handle_text(raw)
@@ -265,6 +403,21 @@ class RemoteClient:
             self._notify_closed(friendly_error(exc))
         finally:
             self._ws = None
+            if self._ping_task is not None:
+                self._ping_task.cancel()
+                self._ping_task = None
+            if self._mic_worker is not None:
+                self._mic_worker.stop()
+                self._mic_worker = None
+            if self._audio_player is not None:
+                self._audio_player.close()
+                self._audio_player = None
+            for download in list(self._downloads.values()):
+                try:
+                    download["handle"].close()
+                except Exception:
+                    pass
+            self._downloads.clear()
             if self._file_task is not None:
                 self._file_task.cancel()
                 self._file_task = None
@@ -272,9 +425,32 @@ class RemoteClient:
                 if not waiter.done():
                     waiter.set_exception(ConnectionError("连接已断开"))
             self._file_waiters.clear()
+            for waiter in list(self._probe_waiters.values()):
+                if not waiter.done():
+                    waiter.set_exception(ConnectionError("连接已断开"))
+            self._probe_waiters.clear()
             self._file_sending = False
             if self._result_future is not None and self._result_future.done() and self._result_future.exception() is None:
                 self._notify_closed("已断开连接" if self._closing else "与远端的连接已断开")
+
+    async def _ping_loop(self) -> None:
+        try:
+            while True:
+                await self._send_json({"type": "ping", "t": time.time()})
+                await asyncio.sleep(1.0)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
+
+    def _on_mic_packet(self, payload: bytes, sample_rate: int, channels: int) -> None:
+        loop = self._loop
+        if loop is None or not loop.is_running():
+            return
+        try:
+            asyncio.run_coroutine_threadsafe(self._send_bytes(pack_mic_frame(0, sample_rate, channels, payload)), loop)
+        except RuntimeError:
+            pass
 
     def _notify_state(self, state: str, message: str) -> None:
         if self.on_state is not None:
@@ -290,6 +466,31 @@ class RemoteClient:
         self._notify_state("closed", message)
 
     def _handle_binary(self, raw: bytes) -> None:
+        try:
+            kind, _seq, sample_rate, channels, payload = unpack_audio_frame(raw)
+        except ValueError:
+            kind = ""
+        if kind == "audio":
+            player = self._audio_player
+            if player is not None:
+                player.play(payload)
+            return
+        if kind == "mic":
+            return
+        try:
+            transfer_id, chunk = unpack_file_chunk(raw)
+        except ValueError:
+            transfer_id = None
+            chunk = b""
+        if transfer_id is not None:
+            download = self._downloads.get(transfer_id)
+            if download is not None:
+                try:
+                    download["handle"].write(chunk)
+                    download["received"] += len(chunk)
+                except Exception as exc:
+                    self._notify_file_event("error", {"name": download.get("name", ""), "message": str(exc)})
+            return
         try:
             codec, seq, width, height, payload = unpack_video_frame(raw)
         except ValueError:
@@ -309,13 +510,15 @@ class RemoteClient:
                     self.on_stats(round(fps, 1), round(kbps, 1))
                 except Exception:
                     pass
-        if codec == "h264":
+        if codec != "jpeg":
             if not H264_AVAILABLE:
                 return
             try:
-                if self._h264_decoder is None:
-                    self._h264_decoder = H264Decoder()
-                images = self._h264_decoder.decode(payload)
+                decoder = self._decoders.get(codec)
+                if decoder is None:
+                    decoder = VideoDecoder(codec)
+                    self._decoders[codec] = decoder
+                images = decoder.decode(payload)
             except Exception:
                 images = []
             for image in images:
@@ -404,6 +607,168 @@ class RemoteClient:
                     "total_size": int(message.get("total_size") or 0),
                 },
             )
+        elif kind == "file_offer":
+            if str(message.get("direction") or "") == "download":
+                self._accept_download(message)
+        elif kind == "file_end":
+            transfer_id = message.get("transfer_id")
+            try:
+                transfer_id = int(transfer_id)
+            except (TypeError, ValueError):
+                return
+            download = self._downloads.pop(transfer_id, None)
+            if download is not None:
+                try:
+                    download["handle"].close()
+                except Exception:
+                    pass
+                self._notify_file_event("download_done", {"name": download.get("name", ""), "size": download.get("received", 0), "path": str(download.get("path", ""))})
+                self._send({"type": "file_received", "transfer_id": transfer_id})
+        elif kind == "file_probe_result":
+            name = str(message.get("name") or "")
+            waiter = self._probe_waiters.pop(name, None)
+            if waiter is not None and not waiter.done():
+                waiter.set_result(int(message.get("offset") or 0))
+        elif kind == "file_list_result":
+            if self.on_file_list is not None:
+                try:
+                    self.on_file_list(message)
+                except Exception:
+                    pass
+        elif kind == "clipboard_image":
+            data = message.get("data")
+            if isinstance(data, str) and self.on_clipboard_image is not None:
+                try:
+                    raw = base64.b64decode(data, validate=True)
+                    self.on_clipboard_image(raw)
+                except Exception:
+                    pass
+        elif kind == "chat":
+            if self.on_chat is not None:
+                try:
+                    self.on_chat(message)
+                except Exception:
+                    pass
+        elif kind == "annotation":
+            if self.on_annotation is not None:
+                try:
+                    self.on_annotation(message)
+                except Exception:
+                    pass
+        elif kind == "terminal_result":
+            if self.on_terminal is not None:
+                try:
+                    self.on_terminal(message)
+                except Exception:
+                    pass
+        elif kind == "power_result":
+            if self.on_power is not None:
+                try:
+                    self.on_power(message)
+                except Exception:
+                    pass
+        elif kind == "wol_result":
+            if self.on_wol is not None:
+                try:
+                    self.on_wol(message)
+                except Exception:
+                    pass
+        elif kind == "video_changed":
+            self.info.update({key: message.get(key) for key in ("codec", "quality", "resolution", "color_mode", "hardware", "bitrate_kbps") if key in message})
+            if self.on_video_changed is not None:
+                try:
+                    self.on_video_changed(message)
+                except Exception:
+                    pass
+        elif kind == "monitor_changed":
+            monitor = int(message.get("monitor") or 0)
+            self.info["monitor"] = monitor
+            if self.on_monitor_changed is not None:
+                try:
+                    self.on_monitor_changed(monitor)
+                except Exception:
+                    pass
+        elif kind == "audio_changed":
+            enabled = bool(message.get("enabled"))
+            self._audio_enabled = enabled
+            if enabled and self._audio_player is None and AUDIO_AVAILABLE:
+                self._audio_player = AudioPlayer()
+            elif not enabled and self._audio_player is not None:
+                self._audio_player.close()
+                self._audio_player = None
+            if self.on_audio_changed is not None:
+                try:
+                    self.on_audio_changed(enabled)
+                except Exception:
+                    pass
+        elif kind == "mic_changed":
+            enabled = bool(message.get("enabled"))
+            self._mic_enabled = enabled
+            if enabled and self._mic_worker is None and AUDIO_AVAILABLE:
+                self._mic_worker = MicCaptureWorker(self._on_mic_packet)
+                self._mic_worker.start()
+            elif not enabled and self._mic_worker is not None:
+                self._mic_worker.stop()
+                self._mic_worker = None
+            if self.on_mic_changed is not None:
+                try:
+                    self.on_mic_changed(enabled)
+                except Exception:
+                    pass
+        elif kind == "pong":
+            sent = message.get("t")
+            if isinstance(sent, (int, float)):
+                self._latency_ms = max(0.0, (time.time() - float(sent)) * 1000.0)
+                if self.on_latency is not None:
+                    try:
+                        self.on_latency(self._latency_ms)
+                    except Exception:
+                        pass
+        elif kind == "approval_pending":
+            text = str(message.get("message") or "等待被控端批准连接")
+            if self.on_approval_pending is not None:
+                try:
+                    self.on_approval_pending(text)
+                except Exception:
+                    pass
+
+    def _accept_download(self, message: dict) -> None:
+        try:
+            transfer_id = int(message.get("transfer_id"))
+        except (TypeError, ValueError):
+            return
+        name = str(message.get("name") or "download.bin")
+        safe_name = Path(name).name or "download.bin"
+        size = int(message.get("size") or 0)
+        root = receive_dir()
+        target = root / safe_name
+        offset = 0
+        if target.exists():
+            try:
+                existing = target.stat().st_size
+            except OSError:
+                existing = 0
+            if 0 < existing < size:
+                offset = existing
+            else:
+                stem, dot, suffix = safe_name.rpartition(".")
+                if not dot or len(suffix) > 16:
+                    stem, suffix = safe_name, ""
+                index = 1
+                while True:
+                    candidate = root / f"{stem} ({index}){('.' + suffix) if suffix else ''}"
+                    if not candidate.exists():
+                        target = candidate
+                        break
+                    index += 1
+        try:
+            handle = open(target, "ab" if offset else "wb")
+        except OSError as exc:
+            self._notify_file_event("error", {"name": safe_name, "message": f"无法保存下载文件：{exc}"})
+            return
+        self._downloads[transfer_id] = {"handle": handle, "name": safe_name, "path": target, "received": offset, "size": size}
+        self._notify_file_event("download_started", {"name": safe_name, "size": size, "path": str(target), "offset": offset})
+        self._send({"type": "file_accept", "transfer_id": transfer_id, "offset": offset})
 
     def _notify_file_event(self, event: str, payload: dict) -> None:
         if self.on_file_event is not None:
@@ -474,6 +839,72 @@ class RemoteClient:
         if text:
             self._send({"type": "clipboard", "text": text[:MAX_CLIPBOARD_LENGTH]})
 
+    def send_clipboard_image(self, data: bytes) -> None:
+        if data:
+            self._send({"type": "clipboard_image", "data": base64.b64encode(data).decode("ascii")})
+
+    def set_video(self, **kwargs) -> None:
+        payload = {"type": "set_video"}
+        for key in ("codec", "quality", "resolution", "color_mode", "hardware", "bitrate_kbps"):
+            if key in kwargs:
+                payload[key] = kwargs[key]
+        self._send(payload)
+
+    def set_monitor(self, monitor: int) -> None:
+        self._monitor = max(0, int(monitor))
+        self._send({"type": "set_monitor", "monitor": self._monitor})
+
+    def set_audio(self, enabled: bool) -> None:
+        self._audio_enabled = bool(enabled)
+        self._send({"type": "set_audio", "enabled": self._audio_enabled})
+
+    def set_mic(self, enabled: bool) -> None:
+        self._mic_enabled = bool(enabled)
+        self._send({"type": "set_mic", "enabled": self._mic_enabled})
+
+    def send_chat(self, text: str) -> None:
+        if text:
+            self._send({"type": "chat", "text": text[:4000]})
+
+    def send_annotation(self, data) -> None:
+        if isinstance(data, list):
+            data = {"points": data, "color": "#ff3b30"}
+        self._send({"type": "annotation", "data": data})
+
+    def send_terminal(self, command: str, request_id: object = None, timeout: float = 30.0) -> None:
+        if command:
+            self._send({"type": "terminal", "command": command, "request_id": request_id, "timeout": timeout})
+
+    def send_power(self, action: str, delay: int = 0) -> None:
+        self._send({"type": "power", "action": action, "delay": delay})
+
+    def send_wol(self, mac: str = "", broadcast: str = "255.255.255.255") -> None:
+        self._send({"type": "wol", "mac": mac, "broadcast": broadcast})
+
+    def download_file(self, path: str, offset: int = 0) -> bool:
+        if not self.is_connected:
+            return False
+        transfer_id = self._alloc_transfer_id()
+        self._send({"type": "file_download_request", "transfer_id": transfer_id, "path": path, "offset": offset})
+        return True
+
+    def list_files(self, path: str = "") -> None:
+        self._send({"type": "file_list", "path": path})
+
+    async def _probe_file(self, name: str) -> int:
+        waiter = asyncio.get_running_loop().create_future()
+        self._probe_waiters[name] = waiter
+        ok = await self._send_json({"type": "file_probe", "name": name})
+        if not ok:
+            self._probe_waiters.pop(name, None)
+            return 0
+        try:
+            return int(await asyncio.wait_for(waiter, timeout=5.0))
+        except Exception:
+            return 0
+        finally:
+            self._probe_waiters.pop(name, None)
+
     async def _send_bytes(self, data: bytes) -> bool:
         ws = self._ws
         lock = self._send_lock
@@ -537,12 +968,16 @@ class RemoteClient:
                 waiter = asyncio.get_running_loop().create_future()
                 self._file_waiters[transfer_id] = waiter
                 try:
+                    offset = await self._probe_file(rel_name)
+                    if offset > size:
+                        offset = 0
                     ok = await self._send_json(
                         {
                             "type": "file_offer",
                             "transfer_id": transfer_id,
                             "name": rel_name,
                             "size": size,
+                            "offset": offset,
                             "batch_id": batch_id,
                         }
                     )
@@ -551,9 +986,11 @@ class RemoteClient:
                     kind, _ = await asyncio.wait_for(waiter, timeout=15.0)
                     if kind != "file_accept":
                         raise ConnectionError("远端未接受文件")
-                    sent = 0
+                    sent = offset
                     last_emit = time.monotonic()
                     with open(file_path, "rb") as handle:
+                        if offset:
+                            handle.seek(offset)
                         while True:
                             chunk = await asyncio.to_thread(handle.read, FILE_CHUNK_SIZE)
                             if not chunk:

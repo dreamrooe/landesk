@@ -12,9 +12,20 @@ from typing import Optional
 from PIL import Image, ImageTk
 
 from . import ui_theme as T
-from .config import save_config
-from .protocol import DEFAULT_FPS, FPS_OPTIONS, clamp01, normalize_fps, normalize_mode, tk_keysym_to_key
-from .winapi import get_clipboard_text, set_clipboard_text
+from .config import recordings_dir, save_config
+from .protocol import (
+    DEFAULT_FPS,
+    FPS_OPTIONS,
+    QUALITY_PRESETS,
+    RESOLUTION_PRESETS,
+    clamp01,
+    normalize_fps,
+    normalize_mode,
+    normalize_quality,
+    tk_keysym_to_key,
+)
+from .security import SessionRecorder
+from .winapi import get_clipboard_image, get_clipboard_text, set_clipboard_image, set_clipboard_text
 
 try:
     from tkinterdnd2 import DND_FILES
@@ -45,6 +56,34 @@ class ViewerWindow:
         self.reason = str(info.get("mode_reason") or "")
         self.host_name = str(info.get("host_name") or "远端电脑")
         self.fps = normalize_fps(info.get("fps"), DEFAULT_FPS)
+        self.monitors = info.get("monitors") if isinstance(info.get("monitors"), list) else []
+        self.monitor = int(info.get("monitor") or 0)
+        self.codec = str(info.get("codec") or "h264")
+        self.quality = normalize_quality(info.get("quality_preset") or info.get("quality"), "high")
+        self.resolution = str(info.get("resolution") or "native")
+        self.color_mode = str(info.get("color_mode") or "420")
+        self.hardware = bool(info.get("hardware", True))
+        self.audio_enabled = bool(info.get("audio", False))
+        self.mic_enabled = bool(info.get("mic", False))
+        self._latency_ms = 0.0
+        self._input_blocked = False
+        self._recorder = None
+        self._recording_path = None
+        self._annotating = False
+        self._annotation_start = None
+        self._annotation_points: list[list[float]] = []
+        self._annotation_items: list[int] = []
+        self._chat_window = None
+        self._chat_text = None
+        self._terminal_window = None
+        self._terminal_output = None
+        self._terminal_entry = None
+        self._terminal_request_id = 0
+        self._file_list_window = None
+        self._file_list_box = None
+        self._file_list_path = ""
+        self._file_list_entries: list[dict] = []
+        self._high_latency_threshold = int(getattr(app, "cfg", {}).get("high_latency_input_block_ms", 0) or 0)
 
         self._frame_queue: queue.Queue = queue.Queue(maxsize=2)
         self._event_queue: queue.Queue = queue.Queue()
@@ -65,6 +104,9 @@ class ViewerWindow:
         self._clipboard_after = None
         self._placeholder_visible = False
         self._dnd_enabled = False
+        self._last_frame_size = (1280, 720)
+        self._last_clipboard_image = None
+        self._clipboard_tick = 0
         try:
             self._last_clipboard = get_clipboard_text()
         except Exception:
@@ -151,21 +193,87 @@ class ViewerWindow:
         )
         self.fps_menu.pack(side="left", padx=3, pady=8)
         T.make_label(right, "fps", size=9, fg=T.MUTED, bg="#0F1A2B").pack(side="left", padx=(0, 4))
+        self.monitor_var = tk.StringVar(value=str(self.monitor))
+        self.monitor_menu = tk.OptionMenu(right, self.monitor_var, *[str(i) for i in range(max(1, len(self.monitors)))], command=self._on_monitor_change)
+        self._style_menu(self.monitor_menu, width=3)
+        self.monitor_menu.pack(side="left", padx=3, pady=8)
+        self.quality_var = tk.StringVar(value=self.quality)
+        self.quality_menu = tk.OptionMenu(right, self.quality_var, *QUALITY_PRESETS, command=self._on_quality_change)
+        self._style_menu(self.quality_menu, width=6)
+        self.quality_menu.pack(side="left", padx=3, pady=8)
+        self.audio_btn = T.make_button(right, "音频", self._toggle_audio, kind="secondary", small=True, takefocus=0)
+        self.audio_btn.pack(side="left", padx=3, pady=8)
+        self.mic_btn = T.make_button(right, "麦克风", self._toggle_mic, kind="secondary", small=True, takefocus=0)
+        self.mic_btn.pack(side="left", padx=3, pady=8)
+        self.more_btn = tk.Menubutton(right, text="更多 ▾", bg=T.FIELD, fg=T.TEXT, activebackground=T.CARD_ALT, activeforeground=T.TEXT, relief="flat", bd=0, font=T.font(9), cursor="hand2", padx=8, pady=4)
+        self.more_menu = tk.Menu(self.more_btn, tearoff=0, bg=T.FIELD, fg=T.TEXT, activebackground=T.ACCENT_DARK, activeforeground=T.WHITE, font=T.font(9))
+        self.more_menu.add_command(label="发送文字", command=self._send_text)
+        self.more_menu.add_command(label="发送文件", command=self._send_files)
+        self.more_menu.add_command(label="Win 键", command=self._send_win)
+        self.more_menu.add_command(label="Alt+Tab", command=self._send_alt_tab)
+        self.more_menu.add_command(label="任务管理器", command=self._send_taskmgr)
+        self.more_menu.add_separator()
+        self.more_menu.add_command(label="聊天", command=self._open_chat)
+        self.more_menu.add_command(label="终端 / CMD", command=self._open_terminal)
+        self.more_menu.add_command(label="远程文件列表 / 下载", command=self._open_file_list)
+        self.more_menu.add_command(label="发送图片剪贴板", command=self._send_clipboard_image)
+        self.more_menu.add_command(label="批注：开/关", command=self._toggle_annotation)
+        self.more_menu.add_command(label="录制会话：开/关", command=self._toggle_recording)
+        self.more_menu.add_separator()
+        self.more_menu.add_command(label="锁定远端", command=lambda: self._send_power("lock"))
+        self.more_menu.add_command(label="重启远端", command=lambda: self._send_power("reboot"))
+        self.more_menu.add_command(label="关闭远端", command=lambda: self._send_power("shutdown"))
+        self.more_menu.add_command(label="睡眠远端", command=lambda: self._send_power("sleep"))
+        self.more_menu.add_command(label="注销远端", command=lambda: self._send_power("logoff"))
+        self.more_menu.add_command(label="发送 WOL 开机包", command=self._send_wol)
+        self.more_menu.add_separator()
+        self.more_menu.add_command(label="分辨率：原始", command=lambda: self._set_resolution("native"))
+        self.more_menu.add_command(label="分辨率：1080p", command=lambda: self._set_resolution("1080p"))
+        self.more_menu.add_command(label="分辨率：720p", command=lambda: self._set_resolution("720p"))
+        self.more_menu.add_command(label="编码：H.264", command=lambda: self._set_codec("h264"))
+        self.more_menu.add_command(label="编码：HEVC", command=lambda: self._set_codec("hevc"))
+        self.more_menu.add_command(label="编码：AV1", command=lambda: self._set_codec("av1"))
+        self.more_menu.add_command(label="编码：JPEG 回退", command=lambda: self._set_codec("jpeg"))
+        self.more_menu.add_command(label="色彩：4:2:0", command=lambda: self._set_color_mode("420"))
+        self.more_menu.add_command(label="色彩：4:4:4", command=lambda: self._set_color_mode("444"))
+        self.more_menu.add_command(label="硬件编码：开/关", command=self._toggle_hardware)
+        self.more_btn.configure(menu=self.more_menu)
+        self.more_btn.pack(side="left", padx=3, pady=8)
         self.fullscreen_btn = T.make_button(right, "全屏 F11", self._toggle_fullscreen, kind="secondary", small=True, takefocus=0)
         self.fullscreen_btn.pack(side="left", padx=3, pady=8)
         self.input_buttons: list[tuple[tk.Button, str]] = []
         for text, command in (
             ("发送文字", self._send_text),
             ("发送文件", self._send_files),
-            ("Win", self._send_win),
-            ("Alt+Tab", self._send_alt_tab),
-            ("任务管理器", self._send_taskmgr),
         ):
             button = T.make_button(right, text, command, kind="secondary", small=True, takefocus=0)
-            button.pack(side="left", padx=3, pady=8)
+            button.pack(side="left", padx=2, pady=8)
             self.input_buttons.append((button, "secondary"))
         self.disconnect_btn = T.make_button(right, "断开", self.close, kind="danger", small=True, takefocus=0)
         self.disconnect_btn.pack(side="left", padx=(6, 0), pady=8)
+
+    def _style_menu(self, menu, width: int = 6) -> None:
+        menu.configure(
+            bg=T.FIELD,
+            fg=T.TEXT,
+            activebackground=T.CARD_ALT,
+            activeforeground=T.TEXT,
+            highlightthickness=1,
+            highlightbackground=T.BORDER,
+            highlightcolor=T.ACCENT,
+            relief="flat",
+            bd=0,
+            font=T.font(9),
+            width=width,
+            cursor="hand2",
+        )
+        menu["menu"].configure(
+            bg=T.FIELD,
+            fg=T.TEXT,
+            activebackground=T.ACCENT_DARK,
+            activeforeground=T.WHITE,
+            font=T.font(9),
+        )
 
     def _setup_dnd(self) -> None:
         if DND_FILES is None:
@@ -226,6 +334,13 @@ class ViewerWindow:
         enabled = self.mode == "control"
         for button, kind in self.input_buttons:
             T.set_button_enabled(button, enabled, kind)
+        try:
+            T.set_button_enabled(self.audio_btn, True, "secondary")
+            T.set_button_enabled(self.mic_btn, enabled, "secondary")
+        except Exception:
+            pass
+        self.audio_btn.configure(text="音频 开" if self.audio_enabled else "音频")
+        self.mic_btn.configure(text="麦克风 开" if self.mic_enabled else "麦克风")
         if self.mode == "view":
             if self.requested_mode == "control" and self.reason:
                 self.banner.configure(text=f"已降为仅观看：{self.reason}", fg=T.AMBER, bg="#2A1F0A")
@@ -311,6 +426,12 @@ class ViewerWindow:
                 self._show_toast("已同步远端剪贴板，可直接在本机粘贴")
             else:
                 self._show_toast("收到远端剪贴板，但写入本机剪贴板失败")
+        elif kind == "clipboard_image":
+            data = args[0] if args else b""
+            if isinstance(data, (bytes, bytearray)) and set_clipboard_image(bytes(data)):
+                self._show_toast("已同步远端图片剪贴板，可直接在本机粘贴")
+            else:
+                self._show_toast("收到远端图片剪贴板，但写入本机剪贴板失败")
         elif kind == "file":
             self._handle_file_event(str(args[0]), args[1] if len(args) > 1 else {})
         elif kind == "mode_changed":
@@ -321,6 +442,45 @@ class ViewerWindow:
             self._update_mode_ui()
             if self.mode == "view":
                 self._show_toast(f"已切换为仅观看：{self.reason}" if self.reason else "已切换为仅观看模式")
+        elif kind == "latency":
+            self._latency_ms = float(args[0])
+            self._update_latency_state()
+        elif kind == "chat":
+            self._append_chat(args[0] if args else {})
+        elif kind == "annotation":
+            self._draw_annotation(args[0] if args else {})
+        elif kind == "terminal":
+            self._append_terminal(args[0] if args else {})
+        elif kind == "power":
+            payload = args[0] if args else {}
+            self._show_toast(f"电源操作 {payload.get('action', '')}：{'成功' if payload.get('ok') else '失败'}")
+        elif kind == "wol":
+            payload = args[0] if args else {}
+            self._show_toast(f"WOL 开机包：{'已发送' if payload.get('ok') else '发送失败'}")
+        elif kind == "video_changed":
+            payload = args[0] if args else {}
+            if isinstance(payload, dict):
+                self.codec = str(payload.get("codec") or self.codec)
+                self.quality = str(payload.get("quality") or self.quality)
+                self.resolution = str(payload.get("resolution") or self.resolution)
+                self.color_mode = str(payload.get("color_mode") or self.color_mode)
+                self.hardware = bool(payload.get("hardware", self.hardware))
+                self.quality_var.set(self.quality)
+                self._show_toast(f"画质已切换：{self.codec} / {self.quality} / {self.resolution} / {self.color_mode}")
+        elif kind == "monitor_changed":
+            self.monitor = int(args[0]) if args else 0
+            self.monitor_var.set(str(self.monitor))
+            self._show_toast(f"已切换显示器 {self.monitor + 1}")
+        elif kind == "audio_changed":
+            self.audio_enabled = bool(args[0]) if args else False
+            self.audio_btn.configure(text="音频 开" if self.audio_enabled else "音频")
+        elif kind == "mic_changed":
+            self.mic_enabled = bool(args[0]) if args else False
+            self.mic_btn.configure(text="麦克风 开" if self.mic_enabled else "麦克风")
+        elif kind == "file_list":
+            self._show_file_list(args[0] if args else {})
+        elif kind == "approval_pending":
+            self._show_toast(str(args[0]) if args else "等待被控端批准连接")
         elif kind == "closed":
             message = str(args[0]) if args else "与远端的连接已断开"
             if not self._closing:
@@ -357,6 +517,10 @@ class ViewerWindow:
             total_size = int(payload.get("total_size") or 0)
             if count > 0:
                 self._show_toast(f"已发送 {count} 个文件到远端（{_format_size(total_size)}）")
+        elif event == "download_started":
+            self._set_status(f"正在下载：{name}", T.ACCENT)
+        elif event == "download_done":
+            self._set_status(f"已下载：{name} → {payload.get('path', '')}", T.GREEN)
 
     def _poll_clipboard(self) -> None:
         self._clipboard_after = None
@@ -371,6 +535,17 @@ class ViewerWindow:
             if text and self.mode == "control":
                 self.client.send_clipboard(text)
                 self._show_toast("已同步本机剪贴板到远端")
+        self._clipboard_tick += 1
+        if self.mode == "control" and self._clipboard_tick % 8 == 0:
+            try:
+                image = get_clipboard_image()
+            except Exception:
+                image = None
+            if image and image != self._last_clipboard_image:
+                self._last_clipboard_image = image
+                if hasattr(self.client, "send_clipboard_image"):
+                    self.client.send_clipboard_image(image)
+                    self._show_toast("已同步本机图片剪贴板到远端")
         self._clipboard_after = self.win.after(500, self._poll_clipboard)
 
     # --------------------------------------------------------------- rendering
@@ -419,6 +594,12 @@ class ViewerWindow:
         iw, ih = image.size
         if iw <= 0 or ih <= 0:
             return
+        self._last_frame_size = (iw, ih)
+        if self._recorder is not None:
+            try:
+                self._recorder.add_frame(image)
+            except Exception:
+                pass
         scale = max(cw / float(iw), ch / float(ih)) if self._fullscreen else min(cw / float(iw), ch / float(ih))
         dw = max(1, int(iw * scale))
         dh = max(1, int(ih * scale))
@@ -450,7 +631,14 @@ class ViewerWindow:
         return clamp01(nx), clamp01(ny)
 
     def _on_mouse_move(self, event) -> None:
-        if self.mode != "control":
+        if self._annotating:
+            norm = self._norm(event)
+            if norm is None:
+                return
+            self._annotation_points.append([norm[0], norm[1]])
+            self._draw_annotation()
+            return
+        if not self._input_allowed():
             return
         norm = self._norm(event)
         if norm is None:
@@ -463,7 +651,13 @@ class ViewerWindow:
 
     def _on_mouse_down(self, event, button: str) -> str:
         self._focus_canvas()
-        if self.mode != "control":
+        if self._annotating and button == "left":
+            norm = self._norm(event)
+            if norm is not None:
+                self._annotation_points = [[norm[0], norm[1]]]
+                self._draw_annotation()
+            return "break"
+        if not self._input_allowed():
             return "break"
         norm = self._norm(event)
         if norm is None:
@@ -475,7 +669,13 @@ class ViewerWindow:
         return "break"
 
     def _on_mouse_up(self, event, button: str) -> str:
-        if self.mode != "control":
+        if self._annotating and button == "left":
+            if len(self._annotation_points) >= 2:
+                self.client.send_annotation({"points": list(self._annotation_points), "color": "#ff3b30"})
+            self._annotation_points = []
+            self._draw_annotation()
+            return "break"
+        if not self._input_allowed():
             return "break"
         norm = self._norm(event) or self._last_norm
         self._last_norm = norm
@@ -485,7 +685,7 @@ class ViewerWindow:
         return "break"
 
     def _on_wheel(self, event) -> str:
-        if self.mode != "control":
+        if not self._input_allowed():
             return "break"
         delta = int(event.delta)
         if delta == 0:
@@ -499,7 +699,7 @@ class ViewerWindow:
         if event.keysym == "F11":
             self._toggle_fullscreen()
             return "break"
-        if self.mode != "control":
+        if not self._input_allowed():
             return "break"
         keysym = event.keysym
         if keysym in self._pressed_keys:
@@ -519,7 +719,7 @@ class ViewerWindow:
         return "break"
 
     def _on_key_release(self, event) -> str:
-        if self.mode != "control":
+        if not self._input_allowed():
             return "break"
         keysym = event.keysym
         if keysym in self._pressed_keys:
@@ -559,22 +759,22 @@ class ViewerWindow:
         self._focus_canvas()
 
     def _send_win(self) -> None:
-        if self.mode == "control":
+        if self._input_allowed():
             self.client.send_key("tap", "win")
         self._focus_canvas()
 
     def _send_alt_tab(self) -> None:
-        if self.mode == "control":
+        if self._input_allowed():
             self.client.send_combo(["alt", "tab"])
         self._focus_canvas()
 
     def _send_taskmgr(self) -> None:
-        if self.mode == "control":
+        if self._input_allowed():
             self.client.send_combo(["ctrl", "shift", "esc"])
         self._focus_canvas()
 
     def _send_text(self) -> None:
-        if self.mode != "control":
+        if not self._input_allowed():
             return
         text = simpledialog.askstring("发送文字", "输入要发送到远端的文字（支持中文）：", parent=self.win)
         if text:
@@ -583,12 +783,370 @@ class ViewerWindow:
         self._focus_canvas()
 
     def _send_files(self) -> None:
-        if self.mode != "control":
+        if not self._input_allowed():
             return
         paths = filedialog.askopenfilenames(title="选择要发送到远端的文件", parent=self.win)
         if paths:
             if self.client.send_files(list(paths)):
                 self._set_status(f"正在发送 {len(paths)} 个文件到远端…", T.ACCENT)
+        self._focus_canvas()
+
+    def _input_allowed(self) -> bool:
+        if self.mode != "control":
+            return False
+        if self._input_blocked:
+            return False
+        return True
+
+    def _update_latency_state(self) -> None:
+        threshold = self._high_latency_threshold
+        blocked = bool(threshold and self._latency_ms > threshold)
+        if blocked != self._input_blocked:
+            self._input_blocked = blocked
+            if blocked:
+                self._show_toast(f"网络延迟 {self._latency_ms:.0f} ms，已临时屏蔽输入")
+            else:
+                self._show_toast("网络延迟恢复，输入已恢复")
+
+    def _on_monitor_change(self, value=None) -> None:
+        try:
+            monitor = int(self.monitor_var.get())
+        except (TypeError, ValueError):
+            return
+        self.monitor = monitor
+        if hasattr(self.client, "set_monitor"):
+            self.client.set_monitor(monitor)
+        self._show_toast(f"已请求显示器 {monitor + 1}")
+        self._focus_canvas()
+
+    def _on_quality_change(self, value=None) -> None:
+        quality = self.quality_var.get()
+        self.quality = quality
+        if hasattr(self.client, "set_video"):
+            self.client.set_video(quality=quality)
+        self._show_toast(f"已请求画质：{quality}")
+        self._focus_canvas()
+
+    def _set_resolution(self, resolution: str) -> None:
+        self.resolution = resolution
+        if hasattr(self.client, "set_video"):
+            self.client.set_video(resolution=resolution)
+        self._show_toast(f"已请求分辨率：{resolution}")
+        self._focus_canvas()
+
+    def _set_codec(self, codec: str) -> None:
+        self.codec = codec
+        if hasattr(self.client, "set_video"):
+            self.client.set_video(codec=codec)
+        self._show_toast(f"已请求编码：{codec}")
+        self._focus_canvas()
+
+    def _set_color_mode(self, mode: str) -> None:
+        self.color_mode = mode
+        if hasattr(self.client, "set_video"):
+            self.client.set_video(color_mode=mode)
+        self._show_toast(f"已请求色彩：4:{mode}")
+        self._focus_canvas()
+
+    def _toggle_hardware(self) -> None:
+        self.hardware = not self.hardware
+        if hasattr(self.client, "set_video"):
+            self.client.set_video(hardware=self.hardware)
+        self._show_toast(f"硬件编码：{'开' if self.hardware else '关'}")
+        self._focus_canvas()
+
+    def _toggle_audio(self) -> None:
+        self.audio_enabled = not self.audio_enabled
+        if hasattr(self.client, "set_audio"):
+            self.client.set_audio(self.audio_enabled)
+        self.audio_btn.configure(text="音频 开" if self.audio_enabled else "音频")
+        self._show_toast(f"远程音频：{'开' if self.audio_enabled else '关'}")
+        self._focus_canvas()
+
+    def _toggle_mic(self) -> None:
+        if self.mode != "control":
+            self._show_toast("仅观看模式无法使用麦克风")
+            return
+        self.mic_enabled = not self.mic_enabled
+        if hasattr(self.client, "set_mic"):
+            self.client.set_mic(self.mic_enabled)
+        self.mic_btn.configure(text="麦克风 开" if self.mic_enabled else "麦克风")
+        self._show_toast(f"本机麦克风：{'开' if self.mic_enabled else '关'}")
+        self._focus_canvas()
+
+    def _open_chat(self) -> None:
+        if self._chat_window is not None:
+            try:
+                self._chat_window.lift()
+            except tk.TclError:
+                pass
+            return
+        win = tk.Toplevel(self.win)
+        win.title(f"聊天 · {self.host_name}")
+        win.configure(bg=T.BG)
+        win.geometry("420x360")
+        win.protocol("WM_DELETE_WINDOW", self._close_chat)
+        text = tk.Text(win, bg=T.FIELD, fg=T.TEXT, insertbackground=T.TEXT, relief="flat", font=T.font(9), wrap="word")
+        text.pack(fill="both", expand=True, padx=10, pady=(10, 6))
+        text.configure(state="disabled")
+        entry = tk.Entry(win, bg=T.FIELD, fg=T.TEXT, insertbackground=T.TEXT, relief="flat", font=T.font(10))
+        entry.pack(fill="x", padx=10, pady=(0, 10), ipady=6)
+        def send(_event=None):
+            value = entry.get().strip()
+            if value and hasattr(self.client, "send_chat"):
+                self.client.send_chat(value)
+                entry.delete(0, tk.END)
+        entry.bind("<Return>", send)
+        self._chat_window = win
+        self._chat_text = text
+        self._chat_entry = entry
+
+    def _close_chat(self) -> None:
+        if self._chat_window is not None:
+            try:
+                self._chat_window.destroy()
+            except tk.TclError:
+                pass
+        self._chat_window = None
+        self._chat_text = None
+
+    def _append_chat(self, payload: dict) -> None:
+        if self._chat_window is None:
+            self._open_chat()
+        if self._chat_text is None:
+            return
+        try:
+            self._chat_text.configure(state="normal")
+            self._chat_text.insert(tk.END, f"{payload.get('from', '远端')}: {payload.get('text', '')}\n")
+            self._chat_text.see(tk.END)
+            self._chat_text.configure(state="disabled")
+        except tk.TclError:
+            pass
+
+    def _open_terminal(self) -> None:
+        if self.mode != "control":
+            self._show_toast("仅观看模式无法使用终端")
+            return
+        if self._terminal_window is not None:
+            try:
+                self._terminal_window.lift()
+            except tk.TclError:
+                pass
+            return
+        win = tk.Toplevel(self.win)
+        win.title(f"终端 / CMD · {self.host_name}")
+        win.configure(bg=T.BG)
+        win.geometry("620x420")
+        win.protocol("WM_DELETE_WINDOW", self._close_terminal)
+        output = tk.Text(win, bg="#020617", fg="#E2E8F0", insertbackground="#E2E8F0", relief="flat", font=("Consolas", 10), wrap="word")
+        output.pack(fill="both", expand=True, padx=10, pady=(10, 6))
+        output.configure(state="disabled")
+        entry = tk.Entry(win, bg=T.FIELD, fg=T.TEXT, insertbackground=T.TEXT, relief="flat", font=("Consolas", 10))
+        entry.pack(fill="x", padx=10, pady=(0, 10), ipady=6)
+        def send(_event=None):
+            value = entry.get().strip()
+            if value and hasattr(self.client, "send_terminal"):
+                self._terminal_request_id += 1
+                self.client.send_terminal(value, request_id=self._terminal_request_id)
+                self._append_terminal({"command": value, "output": "…", "ok": True})
+                entry.delete(0, tk.END)
+        entry.bind("<Return>", send)
+        self._terminal_window = win
+        self._terminal_output = output
+        self._terminal_entry = entry
+
+    def _close_terminal(self) -> None:
+        if self._terminal_window is not None:
+            try:
+                self._terminal_window.destroy()
+            except tk.TclError:
+                pass
+        self._terminal_window = None
+        self._terminal_output = None
+        self._terminal_entry = None
+
+    def _append_terminal(self, payload: dict) -> None:
+        if self._terminal_output is None:
+            return
+        try:
+            self._terminal_output.configure(state="normal")
+            command = payload.get("command") or ""
+            output = payload.get("output") or payload.get("error") or ""
+            self._terminal_output.insert(tk.END, f"> {command}\n{output}\n")
+            self._terminal_output.see(tk.END)
+            self._terminal_output.configure(state="disabled")
+        except tk.TclError:
+            pass
+
+    def _open_file_list(self) -> None:
+        if self.mode != "control":
+            self._show_toast("仅观看模式无法浏览远端文件")
+            return
+        if self._file_list_window is not None:
+            try:
+                self._file_list_window.lift()
+            except tk.TclError:
+                pass
+            return
+        win = tk.Toplevel(self.win)
+        win.title(f"远端文件 · {self.host_name}")
+        win.configure(bg=T.BG)
+        win.geometry("620x460")
+        win.protocol("WM_DELETE_WINDOW", self._close_file_list)
+        path_label = tk.Label(win, text="", bg=T.BG, fg=T.MUTED, anchor="w", font=T.font(9))
+        path_label.pack(fill="x", padx=10, pady=(8, 4))
+        box = tk.Listbox(win, bg=T.FIELD, fg=T.TEXT, selectbackground=T.ACCENT_DARK, selectforeground=T.WHITE, relief="flat", font=T.font(9))
+        box.pack(fill="both", expand=True, padx=10, pady=4)
+        buttons = tk.Frame(win, bg=T.BG)
+        buttons.pack(fill="x", padx=10, pady=(4, 10))
+        def refresh():
+            if hasattr(self.client, "list_files"):
+                self.client.list_files(self._file_list_path)
+        def open_selected(_event=None):
+            selection = box.curselection()
+            if not selection:
+                return
+            entry = self._file_list_entries[selection[0]]
+            if entry.get("is_dir"):
+                self._file_list_path = entry.get("path", "")
+                refresh()
+            else:
+                if hasattr(self.client, "download_file"):
+                    self.client.download_file(entry.get("path", ""))
+                    self._show_toast(f"开始下载：{entry.get('name', '')}")
+        def download_selected():
+            selection = box.curselection()
+            if not selection:
+                return
+            entry = self._file_list_entries[selection[0]]
+            if not entry.get("is_dir") and hasattr(self.client, "download_file"):
+                self.client.download_file(entry.get("path", ""))
+                self._show_toast(f"开始下载：{entry.get('name', '')}")
+        box.bind("<Double-Button-1>", open_selected)
+        T.make_button(buttons, "刷新", refresh, kind="secondary", small=True).pack(side="left")
+        T.make_button(buttons, "下载所选", download_selected, kind="primary", small=True).pack(side="left", padx=(6, 0))
+        T.make_button(buttons, "关闭", self._close_file_list, kind="ghost", small=True).pack(side="right")
+        self._file_list_window = win
+        self._file_list_box = box
+        self._file_list_path_label = path_label
+        self._file_list_path = ""
+        refresh()
+
+    def _close_file_list(self) -> None:
+        if self._file_list_window is not None:
+            try:
+                self._file_list_window.destroy()
+            except tk.TclError:
+                pass
+        self._file_list_window = None
+        self._file_list_box = None
+
+    def _show_file_list(self, payload: dict) -> None:
+        if self._file_list_box is None:
+            return
+        self._file_list_path = str(payload.get("path") or self._file_list_path)
+        try:
+            self._file_list_path_label.configure(text=self._file_list_path)
+            self._file_list_box.delete(0, tk.END)
+            self._file_list_entries = payload.get("entries") if isinstance(payload.get("entries"), list) else []
+            for entry in self._file_list_entries:
+                prefix = "[目录] " if entry.get("is_dir") else ""
+                size = "" if entry.get("is_dir") else f"  ·  {_format_size(int(entry.get('size') or 0))}"
+                self._file_list_box.insert(tk.END, f"{prefix}{entry.get('name', '')}{size}")
+            if payload.get("error"):
+                self._file_list_box.insert(tk.END, f"错误：{payload.get('error')}")
+        except tk.TclError:
+            pass
+
+    def _send_clipboard_image(self) -> None:
+        if self.mode != "control":
+            self._show_toast("仅观看模式无法发送剪贴板")
+            return
+        data = get_clipboard_image()
+        if not data:
+            self._show_toast("本机剪贴板没有图片")
+            return
+        if hasattr(self.client, "send_clipboard_image"):
+            self.client.send_clipboard_image(data)
+            self._show_toast("已发送图片剪贴板到远端")
+        self._focus_canvas()
+
+    def _toggle_annotation(self) -> None:
+        if self.mode != "control":
+            self._show_toast("仅观看模式无法批注")
+            return
+        self._annotating = not self._annotating
+        self._show_toast("批注已开启：在画面上拖动绘制" if self._annotating else "批注已关闭")
+        self._focus_canvas()
+
+    def _draw_annotation(self, payload: Optional[dict] = None) -> None:
+        rect = self._display_rect
+        if rect is None:
+            return
+        ox, oy, dw, dh = rect
+        if payload is None:
+            points = self._annotation_points
+            color = "#ff3b30"
+            try:
+                self.canvas.delete("annotation")
+            except tk.TclError:
+                pass
+        else:
+            data = payload.get("data") if isinstance(payload, dict) else None
+            if not isinstance(data, dict):
+                return
+            points = data.get("points")
+            color = str(data.get("color") or "#ff3b30")
+        if not isinstance(points, list) or len(points) < 2:
+            return
+        coords = []
+        for point in points:
+            if isinstance(point, (list, tuple)) and len(point) >= 2:
+                coords.extend([ox + float(point[0]) * dw, oy + float(point[1]) * dh])
+        if len(coords) >= 4:
+            try:
+                self.canvas.create_line(*coords, fill=color, width=3, tags="annotation", capstyle="round", smooth=True)
+            except tk.TclError:
+                pass
+
+    def _toggle_recording(self) -> None:
+        if self._recorder is not None:
+            error = self._recorder.close()
+            path = self._recording_path
+            self._recorder = None
+            self._recording_path = None
+            self._show_toast(f"录制已保存：{path}" if not error else f"录制结束：{error}")
+            return
+        width, height = getattr(self, "_last_frame_size", (1280, 720))
+        path = recordings_dir() / time.strftime("LanDesk-Client-%Y%m%d-%H%M%S.mp4")
+        try:
+            self._recorder = SessionRecorder(path, width, height, fps=30)
+            self._recording_path = path
+            self._show_toast(f"开始录制：{path}")
+        except Exception as exc:
+            self._show_toast(f"无法开始录制：{exc}")
+
+    def _send_power(self, action: str) -> None:
+        if self.mode != "control":
+            self._show_toast("仅观看模式无法执行电源操作")
+            return
+        if action in ("shutdown", "reboot"):
+            if not messagebox.askyesno("确认", f"确定要{('关闭' if action == 'shutdown' else '重启')}远端电脑吗？", parent=self.win):
+                return
+        if hasattr(self.client, "send_power"):
+            self.client.send_power(action)
+            self._show_toast(f"已发送电源操作：{action}")
+        self._focus_canvas()
+
+    def _send_wol(self) -> None:
+        mac = str(self.info.get("mac") or "")
+        if not mac:
+            mac = simpledialog.askstring("WOL 开机", "输入远端电脑的 MAC 地址（如 AA:BB:CC:DD:EE:FF）：", parent=self.win) or ""
+        if not mac:
+            return
+        if hasattr(self.client, "send_wol"):
+            self.client.send_wol(mac)
+            self._show_toast("已发送 WOL 开机包")
         self._focus_canvas()
 
     def _toggle_fullscreen(self, _event=None) -> str:
@@ -631,6 +1189,17 @@ class ViewerWindow:
         if self._closed:
             return
         self._closed = True
+        if self._recorder is not None:
+            try:
+                self._recorder.close()
+            except Exception:
+                pass
+            self._recorder = None
+        for closer in (self._close_chat, self._close_terminal, self._close_file_list):
+            try:
+                closer()
+            except Exception:
+                pass
         for after_id in (self._poll_after, self._toast_after, self._resize_after, self._clipboard_after):
             if after_id is not None:
                 try:

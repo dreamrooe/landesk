@@ -6,6 +6,7 @@ import ctypes
 import socket
 import time
 from ctypes import wintypes
+from typing import Optional
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -133,6 +134,112 @@ def get_clipboard_text() -> str:
                 user32.CloseClipboard()
         time.sleep(0.03)
     return ""
+
+
+
+
+class MONITORINFOEXW(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("rcMonitor", wintypes.RECT),
+        ("rcWork", wintypes.RECT),
+        ("dwFlags", wintypes.DWORD),
+        ("szDevice", wintypes.WCHAR * 32),
+    ]
+
+
+MONITORENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC, ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
+user32.EnumDisplayMonitors.argtypes = [wintypes.HDC, ctypes.POINTER(wintypes.RECT), MONITORENUMPROC, wintypes.LPARAM]
+user32.EnumDisplayMonitors.restype = wintypes.BOOL
+user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MONITORINFOEXW)]
+user32.GetMonitorInfoW.restype = wintypes.BOOL
+
+
+def enumerate_monitors() -> list[dict]:
+    monitors: list[dict] = []
+
+    def callback(hmonitor, _hdc, _rect, _data):
+        info = MONITORINFOEXW()
+        info.cbSize = ctypes.sizeof(MONITORINFOEXW)
+        if user32.GetMonitorInfoW(hmonitor, ctypes.byref(info)):
+            monitors.append({
+                "index": len(monitors),
+                "x": int(info.rcMonitor.left),
+                "y": int(info.rcMonitor.top),
+                "width": int(info.rcMonitor.right - info.rcMonitor.left),
+                "height": int(info.rcMonitor.bottom - info.rcMonitor.top),
+                "primary": bool(info.dwFlags & 1),
+                "device": str(info.szDevice),
+            })
+        return True
+
+    try:
+        user32.EnumDisplayMonitors(None, None, MONITORENUMPROC(callback), 0)
+    except Exception:
+        pass
+    if not monitors:
+        vx, vy, vw, vh = get_virtual_screen_rect()
+        monitors.append({"index": 0, "x": vx, "y": vy, "width": vw, "height": vh, "primary": True, "device": "DISPLAY"})
+    return monitors
+
+
+def get_monitor_rect(index: int = 0) -> tuple[int, int, int, int]:
+    monitors = enumerate_monitors()
+    try:
+        index = int(index)
+    except (TypeError, ValueError):
+        index = 0
+    if index < 0 or index >= len(monitors):
+        index = 0
+    monitor = monitors[index]
+    return monitor["x"], monitor["y"], monitor["width"], monitor["height"]
+
+
+def get_clipboard_image() -> Optional[bytes]:
+    try:
+        from PIL import ImageGrab
+        import io
+        data = ImageGrab.grabclipboard()
+        if data is None or isinstance(data, list):
+            return None
+        if hasattr(data, "convert"):
+            image = data.convert("RGB")
+            buf = io.BytesIO()
+            image.save(buf, format="JPEG", quality=90)
+            return buf.getvalue()
+    except Exception:
+        pass
+    return None
+
+
+def set_clipboard_image(data: bytes) -> bool:
+    try:
+        import io
+        from PIL import Image
+        import win32clipboard
+        image = Image.open(io.BytesIO(data)).convert("RGB")
+        output = io.BytesIO()
+        image.save(output, "BMP")
+        dib = output.getvalue()[14:]
+        win32clipboard.OpenClipboard()
+        try:
+            win32clipboard.EmptyClipboard()
+            win32clipboard.SetClipboardData(win32clipboard.CF_DIB, dib)
+        finally:
+            win32clipboard.CloseClipboard()
+        return True
+    except Exception:
+        return False
+
+
+def get_mac_address() -> str:
+    try:
+        import uuid
+        node = uuid.getnode()
+        raw = node.to_bytes(6, "big")
+        return ":".join(f"{b:02X}" for b in raw)
+    except Exception:
+        return ""
 
 
 def set_clipboard_text(text: str) -> bool:

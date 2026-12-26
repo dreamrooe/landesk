@@ -12,7 +12,7 @@ public final class Protocol {
     public static final int DISCOVERY_PORT = 8766;
     public static final String DISCOVERY_MAGIC = "LANDESK_DISCOVER_V1";
     public static final String APP_NAME = "LanDesk";
-    public static final String VERSION = "1.0.0";
+    public static final String VERSION = "2.0.0";
     public static final int FRAME_HEADER_SIZE = 20;
     public static final int MAX_FRAME_SIZE = 8 * 1024 * 1024;
     private static final byte[] FRAME_MAGIC = new byte[]{'L', 'D', 'F', '1'};

@@ -8,26 +8,100 @@ import struct
 from typing import Optional
 
 APP_NAME = "LanDesk"
-VERSION = "1.0.0"
+VERSION = "2.0.0"
 
 DEFAULT_PORT = 8765
 DISCOVERY_PORT = 8766
+WEB_PORT = 8767
 DISCOVERY_MAGIC = "LANDESK_DISCOVER_V1"
 FPS_OPTIONS = (60, 90, 120, 144, 165, 180, 240)
 DEFAULT_FPS = 120
 
 FRAME_MAGIC = b"LDF1"
 H264_FRAME_MAGIC = b"LDH1"
+HEVC_FRAME_MAGIC = b"LDH2"
+AV1_FRAME_MAGIC = b"LDH3"
 FRAME_HEADER = struct.Struct("!4sIIII")
 MAX_FRAME_SIZE = 8 * 1024 * 1024
 MAX_TEXT_LENGTH = 20000
 MAX_CLIPBOARD_LENGTH = 200000
+MAX_CHAT_LENGTH = 4000
+MAX_TERMINAL_OUTPUT = 200000
+
+CODECS = ("jpeg", "h264", "hevc", "av1")
+QUALITY_PRESETS = ("low", "medium", "high", "ultra")
+RESOLUTION_PRESETS = ("native", "4k", "1440p", "1080p", "720p", "540p")
+COLOR_MODES = ("420", "444")
 
 FILE_CHUNK_MAGIC = b"LDFF"
 FILE_CHUNK_HEADER = struct.Struct("!4sI")
 FILE_CHUNK_SIZE = 64 * 1024
 
+AUDIO_FRAME_MAGIC = b"LDA1"
+MIC_FRAME_MAGIC = b"LDM1"
+AUDIO_HEADER = struct.Struct("!4sIIII")
+AUDIO_SAMPLE_RATE = 48000
+AUDIO_CHANNELS = 2
+AUDIO_FRAME_SAMPLES = 960
+
 AUTH_TIMEOUT = 10.0
+APPROVAL_TIMEOUT = 60.0
+
+DEFAULT_PERMISSIONS = {
+    "input": True,
+    "clipboard": True,
+    "files": True,
+    "audio": True,
+    "mic": True,
+    "terminal": True,
+    "power": True,
+    "recording": True,
+    "annotation": True,
+    "chat": True,
+    "wol": True,
+}
+
+
+def normalize_codec(value: object, default: str = "h264") -> str:
+    codec = str(value or "").lower()
+    return codec if codec in CODECS else default
+
+
+def normalize_quality(value: object, default: str = "high") -> str:
+    quality = str(value or "").lower()
+    return quality if quality in QUALITY_PRESETS else default
+
+
+def normalize_resolution(value: object, default: str = "native") -> str:
+    resolution = str(value or "").lower()
+    return resolution if resolution in RESOLUTION_PRESETS else default
+
+
+def normalize_color_mode(value: object, default: str = "420") -> str:
+    mode = str(value or "").lower()
+    return mode if mode in COLOR_MODES else default
+
+
+def normalize_permissions(value: object) -> dict:
+    result = dict(DEFAULT_PERMISSIONS)
+    if isinstance(value, dict):
+        for key in result:
+            if key in value:
+                result[key] = bool(value[key])
+    return result
+
+
+def resolution_width(value: object) -> Optional[int]:
+    preset = normalize_resolution(value)
+    return {"4k": 3840, "1440p": 2560, "1080p": 1920, "720p": 1280, "540p": 960}.get(preset)
+
+
+def quality_crf(value: object) -> int:
+    return {"low": 30, "medium": 25, "high": 20, "ultra": 16}.get(normalize_quality(value), 20)
+
+
+def quality_bitrate_kbps(value: object) -> int:
+    return {"low": 1500, "medium": 4000, "high": 8000, "ultra": 16000}.get(normalize_quality(value), 8000)
 
 
 def pack_frame(seq: int, width: int, height: int, jpeg: bytes) -> bytes:
@@ -36,6 +110,39 @@ def pack_frame(seq: int, width: int, height: int, jpeg: bytes) -> bytes:
 
 def pack_h264_frame(seq: int, width: int, height: int, payload: bytes) -> bytes:
     return FRAME_HEADER.pack(H264_FRAME_MAGIC, seq & 0xFFFFFFFF, width, height, len(payload)) + payload
+
+
+def pack_video_frame(codec: str, seq: int, width: int, height: int, payload: bytes) -> bytes:
+    magic = {
+        "jpeg": FRAME_MAGIC,
+        "h264": H264_FRAME_MAGIC,
+        "hevc": HEVC_FRAME_MAGIC,
+        "av1": AV1_FRAME_MAGIC,
+    }.get(str(codec).lower(), FRAME_MAGIC)
+    return FRAME_HEADER.pack(magic, seq & 0xFFFFFFFF, width, height, len(payload)) + payload
+
+
+def pack_audio_frame(seq: int, sample_rate: int, channels: int, payload: bytes) -> bytes:
+    return AUDIO_HEADER.pack(AUDIO_FRAME_MAGIC, seq & 0xFFFFFFFF, sample_rate, channels, len(payload)) + payload
+
+
+def pack_mic_frame(seq: int, sample_rate: int, channels: int, payload: bytes) -> bytes:
+    return AUDIO_HEADER.pack(MIC_FRAME_MAGIC, seq & 0xFFFFFFFF, sample_rate, channels, len(payload)) + payload
+
+
+def unpack_audio_frame(data: bytes) -> tuple[str, int, int, int, bytes]:
+    if len(data) < AUDIO_HEADER.size:
+        raise ValueError("audio frame too short")
+    magic, seq, sample_rate, channels, payload_len = AUDIO_HEADER.unpack_from(data, 0)
+    if magic == AUDIO_FRAME_MAGIC:
+        kind = "audio"
+    elif magic == MIC_FRAME_MAGIC:
+        kind = "mic"
+    else:
+        raise ValueError("bad audio magic")
+    if payload_len > MAX_FRAME_SIZE or AUDIO_HEADER.size + payload_len > len(data):
+        raise ValueError("bad audio length")
+    return kind, seq, sample_rate, channels, data[AUDIO_HEADER.size:AUDIO_HEADER.size + payload_len]
 
 
 def pack_file_chunk(transfer_id: int, data: bytes) -> bytes:
@@ -66,6 +173,10 @@ def unpack_video_frame(data: bytes) -> tuple[str, int, int, int, bytes]:
         codec = "jpeg"
     elif magic == H264_FRAME_MAGIC:
         codec = "h264"
+    elif magic == HEVC_FRAME_MAGIC:
+        codec = "hevc"
+    elif magic == AV1_FRAME_MAGIC:
+        codec = "av1"
     else:
         raise ValueError("bad frame magic")
     if payload_len > MAX_FRAME_SIZE or FRAME_HEADER.size + payload_len > len(data):

@@ -7,7 +7,17 @@ import os
 import socket
 from pathlib import Path
 
-from .protocol import DEFAULT_FPS, DEFAULT_PORT, FPS_OPTIONS
+from .protocol import (
+    DEFAULT_FPS,
+    DEFAULT_PERMISSIONS,
+    DEFAULT_PORT,
+    FPS_OPTIONS,
+    normalize_codec,
+    normalize_color_mode,
+    normalize_permissions,
+    normalize_quality,
+    normalize_resolution,
+)
 
 
 def config_dir() -> Path:
@@ -27,9 +37,45 @@ def default_config() -> dict:
         "fps": DEFAULT_FPS,
         "last_fps": DEFAULT_FPS,
         "allow_control": True,
+        "allow_multi_control": False,
         "last_host": "",
         "last_port": DEFAULT_PORT,
         "last_mode": "control",
+        "password": "",
+        "totp_secret": "",
+        "require_approval": False,
+        "tls": False,
+        "permissions": dict(DEFAULT_PERMISSIONS),
+        "codec": "h264",
+        "quality": "high",
+        "resolution": "native",
+        "color_mode": "420",
+        "hardware": True,
+        "bitrate_kbps": 0,
+        "adaptive_bitrate": True,
+        "bandwidth_limit_kbps": 0,
+        "high_latency_input_block_ms": 0,
+        "audio": True,
+        "mic": False,
+        "monitor": 0,
+        "privacy_screen": False,
+        "host_mute": False,
+        "auto_lock": False,
+        "physical_input_lock": False,
+        "hide_wallpaper": False,
+        "prevent_sleep": True,
+        "watermark": "",
+        "recording": False,
+        "autostart": False,
+        "history": [],
+        "favorites": [],
+        "device_alias": "",
+        "language": "zh",
+        "file_roots": [],
+        "totp_code": "",
+        "fingerprint": "",
+        "web_client": False,
+        "web_port": 8767,
     }
 
 
@@ -53,6 +99,29 @@ def load_config() -> dict:
                 cfg["last_port"] = data["last_port"]
             if data.get("last_mode") in ("control", "view"):
                 cfg["last_mode"] = data["last_mode"]
+            for key in (
+                "allow_multi_control", "require_approval", "tls", "hardware", "adaptive_bitrate",
+                "audio", "mic", "privacy_screen", "host_mute", "auto_lock", "physical_input_lock",
+                "hide_wallpaper", "prevent_sleep", "recording", "autostart", "web_client",
+            ):
+                if isinstance(data.get(key), bool):
+                    cfg[key] = data[key]
+            for key in ("password", "totp_secret", "watermark", "device_alias", "language", "totp_code", "fingerprint"):
+                if isinstance(data.get(key), str):
+                    cfg[key] = data[key]
+            if isinstance(data.get("file_roots"), list):
+                cfg["file_roots"] = [str(item) for item in data["file_roots"] if isinstance(item, str)][:20]
+            for key in ("bitrate_kbps", "bandwidth_limit_kbps", "high_latency_input_block_ms", "monitor", "web_port"):
+                if isinstance(data.get(key), int) and data[key] >= 0:
+                    cfg[key] = data[key]
+            cfg["codec"] = normalize_codec(data.get("codec"), cfg["codec"])
+            cfg["quality"] = normalize_quality(data.get("quality"), cfg["quality"])
+            cfg["resolution"] = normalize_resolution(data.get("resolution"), cfg["resolution"])
+            cfg["color_mode"] = normalize_color_mode(data.get("color_mode"), cfg["color_mode"])
+            cfg["permissions"] = normalize_permissions(data.get("permissions"))
+            for key in ("history", "favorites"):
+                if isinstance(data.get(key), list):
+                    cfg[key] = [item for item in data[key] if isinstance(item, dict)][:50]
     except (OSError, ValueError):
         pass
     return cfg
@@ -74,5 +143,23 @@ def host_name() -> str:
 
 def receive_dir() -> Path:
     path = Path.home() / "Downloads" / "LanDesk"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def recordings_dir() -> Path:
+    path = Path.home() / "Videos" / "LanDesk"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def logs_dir() -> Path:
+    path = config_dir() / "logs"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def cert_dir() -> Path:
+    path = config_dir() / "certs"
     path.mkdir(parents=True, exist_ok=True)
     return path
