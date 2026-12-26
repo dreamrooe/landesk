@@ -1,6 +1,7 @@
 package com.landesk.remote;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
@@ -125,7 +126,7 @@ public class HomeActivity extends Activity implements RemoteSession.Listener {
     private void setupFpsSpinner() {
         final String[] labels = new String[Protocol.FPS_OPTIONS.length];
         for (int i = 0; i < Protocol.FPS_OPTIONS.length; i++) {
-            labels[i] = Protocol.FPS_OPTIONS[i] + " fps";
+            labels[i] = Protocol.FPS_OPTIONS[i] + " 帧/秒";
         }
         ArrayAdapter<String> adapter = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, labels) {
             @Override
@@ -289,7 +290,7 @@ public class HomeActivity extends Activity implements RemoteSession.Listener {
     private void updateHosts(List<Discovery.Host> hosts) {
         if (sameHosts(discovered, hosts)) {
             if (hosts.isEmpty()) {
-                tvHostsEmpty.setText("未发现电脑，可手动输入 IP 或点击刷新。");
+                tvHostsEmpty.setText("未发现电脑，可手动输入网络地址或点击刷新。");
                 tvHostsEmpty.setVisibility(View.VISIBLE);
             } else {
                 tvHostsEmpty.setVisibility(View.GONE);
@@ -323,7 +324,7 @@ public class HomeActivity extends Activity implements RemoteSession.Listener {
             hostsContainer.addView(row);
         }
         if (hosts.isEmpty()) {
-            tvHostsEmpty.setText("未发现电脑，可手动输入 IP 或点击刷新。");
+            tvHostsEmpty.setText("未发现电脑，可手动输入网络地址或点击刷新。");
             tvHostsEmpty.setVisibility(View.VISIBLE);
         } else {
             tvHostsEmpty.setVisibility(View.GONE);
@@ -366,9 +367,12 @@ public class HomeActivity extends Activity implements RemoteSession.Listener {
             return;
         }
         String ip = etIp.getText().toString().trim();
+        if (ip.startsWith("[") && ip.endsWith("]")) {
+            ip = ip.substring(1, ip.length() - 1).trim();
+        }
         String portText = etPort.getText().toString().trim();
         if (ip.isEmpty()) {
-            setStatus("请输入电脑的 IP 地址，或从上方列表选择发现的电脑。", R.color.red);
+            setStatus("请输入电脑的网络地址，或从上方列表选择发现的电脑。", R.color.red);
             etIp.requestFocus();
             return;
         }
@@ -385,6 +389,21 @@ public class HomeActivity extends Activity implements RemoteSession.Listener {
             etPort.requestFocus();
             return;
         }
+        final String targetIp = ip;
+        final int targetPort = port;
+        if (targetIp.contains(":")) {
+            new AlertDialog.Builder(this)
+                    .setTitle("公网连接安全提醒")
+                    .setMessage("你正在使用公网第六版地址连接，手机端当前未提供加密传输，画面、键盘和文件可能被网络中的其他人截获。\n\n建议仅在可信网络使用，或改用电脑客户端开启加密传输。\n\n仍要继续连接吗？")
+                    .setPositiveButton("继续连接", (dialog, which) -> startConnect(targetIp, targetPort))
+                    .setNegativeButton("取消", null)
+                    .show();
+            return;
+        }
+        startConnect(targetIp, targetPort);
+    }
+
+    private void startConnect(String ip, int port) {
         String mode = rbView.isChecked() ? "view" : "control";
         int fps = Protocol.isValidFps(selectedFps) ? selectedFps : Protocol.DEFAULT_FPS;
         prefs.edit()
@@ -394,7 +413,8 @@ public class HomeActivity extends Activity implements RemoteSession.Listener {
                 .putInt("last_fps", fps)
                 .apply();
         setConnectingUi(true);
-        setStatus(String.format(Locale.ROOT, "正在连接 %s:%d…", ip, port), R.color.accent);
+        String display = ip.contains(":") ? "[" + ip + "]:" + port : ip + ":" + port;
+        setStatus(String.format(Locale.ROOT, "正在连接 %s…", display), R.color.accent);
         String name = (android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL).trim();
         if (name.length() > 40) {
             name = name.substring(0, 40);

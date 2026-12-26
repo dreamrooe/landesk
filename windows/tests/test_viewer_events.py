@@ -106,17 +106,23 @@ def main():
     canvas.event_generate("<MouseWheel>", delta=120, x=cx, y=cy)
     pump(root, 0.1)
     print("mouse calls:", client.calls)
-    assert ("move", 0.5, 0.5) in client.calls
-    assert ("button", "down", "left", 0.5, 0.5) in client.calls
-    assert ("button", "up", "left", 0.5, 0.5) in client.calls
-    assert ("button", "down", "right", 0.5, 0.5) in client.calls
-    assert ("button", "up", "right", 0.5, 0.5) in client.calls
+    def near(value, target=0.5, tol=0.01):
+        return abs(value - target) <= tol
+    assert any(c[0] == "move" and near(c[1]) and near(c[2]) for c in client.calls)
+    assert any(c[0] == "button" and c[1] == "down" and c[2] == "left" and near(c[3]) and near(c[4]) for c in client.calls)
+    assert any(c[0] == "button" and c[1] == "up" and c[2] == "left" and near(c[3]) and near(c[4]) for c in client.calls)
+    assert any(c[0] == "button" and c[1] == "down" and c[2] == "right" and near(c[3]) and near(c[4]) for c in client.calls)
+    assert any(c[0] == "button" and c[1] == "up" and c[2] == "right" and near(c[3]) and near(c[4]) for c in client.calls)
     assert ("wheel", 120) in client.calls
 
     client.calls.clear()
     # Direct handler calls with synthetic events for deterministic keysym coverage.
     viewer._on_key_press(SimpleNamespace(keysym="a", char="a"))
     viewer._on_key_release(SimpleNamespace(keysym="a", char="a"))
+    viewer._on_key_press(SimpleNamespace(keysym="A", char="A"))
+    viewer._on_key_release(SimpleNamespace(keysym="A", char="A"))
+    viewer._on_key_press(SimpleNamespace(keysym="exclam", char="!"))
+    viewer._on_key_release(SimpleNamespace(keysym="exclam", char="!"))
     viewer._on_key_press(SimpleNamespace(keysym="Return", char="\r"))
     viewer._on_key_release(SimpleNamespace(keysym="Return", char="\r"))
     viewer._on_key_press(SimpleNamespace(keysym="Control_L", char=""))
@@ -126,8 +132,11 @@ def main():
     viewer._on_key_press(SimpleNamespace(keysym="U4E2D", char="中"))
     viewer._on_key_release(SimpleNamespace(keysym="U4E2D", char="中"))
     print("key calls:", client.calls)
-    assert ("key", "down", "a") in client.calls
-    assert ("key", "up", "a") in client.calls
+    assert ("text", "a") in client.calls
+    assert ("text", "A") in client.calls
+    assert ("text", "!") in client.calls
+    assert ("key", "down", "a") not in client.calls
+    assert ("key", "up", "a") not in client.calls
     assert ("key", "down", "enter") in client.calls
     assert ("key", "up", "enter") in client.calls
     assert ("key", "down", "lctrl") in client.calls

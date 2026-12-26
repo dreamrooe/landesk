@@ -52,6 +52,7 @@ def default_config() -> dict:
         "color_mode": "420",
         "hardware": True,
         "bitrate_kbps": 0,
+        "custom_crf": 20,
         "adaptive_bitrate": True,
         "bandwidth_limit_kbps": 0,
         "high_latency_input_block_ms": 0,
@@ -69,6 +70,7 @@ def default_config() -> dict:
         "autostart": False,
         "history": [],
         "favorites": [],
+        "devices": [],
         "device_alias": "",
         "language": "zh",
         "file_roots": [],
@@ -114,6 +116,8 @@ def load_config() -> dict:
             for key in ("bitrate_kbps", "bandwidth_limit_kbps", "high_latency_input_block_ms", "monitor", "web_port"):
                 if isinstance(data.get(key), int) and data[key] >= 0:
                     cfg[key] = data[key]
+            if isinstance(data.get("custom_crf"), int):
+                cfg["custom_crf"] = max(12, min(40, data["custom_crf"]))
             cfg["codec"] = normalize_codec(data.get("codec"), cfg["codec"])
             cfg["quality"] = normalize_quality(data.get("quality"), cfg["quality"])
             cfg["resolution"] = normalize_resolution(data.get("resolution"), cfg["resolution"])
@@ -122,6 +126,23 @@ def load_config() -> dict:
             for key in ("history", "favorites"):
                 if isinstance(data.get(key), list):
                     cfg[key] = [item for item in data[key] if isinstance(item, dict)][:50]
+            if isinstance(data.get("devices"), list):
+                devices = []
+                for item in data["devices"]:
+                    if not isinstance(item, dict):
+                        continue
+                    name = str(item.get("name") or "").strip()
+                    if not name:
+                        continue
+                    devices.append({
+                        "name": name,
+                        "host": str(item.get("host") or "").strip(),
+                        "port": int(item.get("port") or DEFAULT_PORT) if str(item.get("port") or "").isdigit() else DEFAULT_PORT,
+                        "alias": str(item.get("alias") or "").strip(),
+                        "note": str(item.get("note") or "").strip(),
+                        "last_time": float(item.get("last_time") or 0),
+                    })
+                cfg["devices"] = devices[:100]
     except (OSError, ValueError):
         pass
     return cfg

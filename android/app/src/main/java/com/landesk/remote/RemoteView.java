@@ -420,7 +420,6 @@ public class RemoteView extends View {
             if (baseRect.isEmpty()) {
                 computeBaseRect();
             }
-            drawCursor(canvas);
             return;
         }
         canvas.drawColor(Color.BLACK);
@@ -431,7 +430,6 @@ public class RemoteView extends View {
             if (!dstRect.isEmpty()) {
                 canvas.drawBitmap(bitmap, null, dstRect, bitmapPaint);
             }
-            drawCursor(canvas);
         } else {
             canvas.drawText("正在等待电脑画面…", getWidth() / 2f, getHeight() / 2f, textPaint);
         }

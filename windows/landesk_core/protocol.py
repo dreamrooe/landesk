@@ -8,7 +8,7 @@ import struct
 from typing import Optional
 
 APP_NAME = "LanDesk"
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 
 DEFAULT_PORT = 8765
 DISCOVERY_PORT = 8766
@@ -29,9 +29,35 @@ MAX_CHAT_LENGTH = 4000
 MAX_TERMINAL_OUTPUT = 200000
 
 CODECS = ("jpeg", "h264", "hevc", "av1")
-QUALITY_PRESETS = ("low", "medium", "high", "ultra")
+QUALITY_PRESETS = ("low", "medium", "high", "ultra", "custom")
 RESOLUTION_PRESETS = ("native", "4k", "1440p", "1080p", "720p", "540p")
 COLOR_MODES = ("420", "444")
+
+CODEC_LABELS = {
+    "jpeg": "图片编码（兼容性最好）",
+    "h264": "标准视频编码（推荐）",
+    "hevc": "高效视频编码（更省带宽）",
+    "av1": "新一代视频编码（压缩率最高）",
+}
+QUALITY_LABELS = {
+    "low": "流畅（省流量，画面较糊）",
+    "medium": "均衡（清晰与流畅兼顾）",
+    "high": "清晰（推荐，细节更好）",
+    "ultra": "超清（最清晰，流量最大）",
+    "custom": "自定义（自己调整参数）",
+}
+RESOLUTION_LABELS = {
+    "native": "原始分辨率（跟随被控电脑）",
+    "4k": "超高清 3840×2160（最清晰，最吃性能）",
+    "1440p": "2K 2560×1440（清晰，较吃性能）",
+    "1080p": "全高清 1920×1080（推荐）",
+    "720p": "高清 1280×720（更流畅）",
+    "540p": "标清 960×540（最流畅，画面较糊）",
+}
+COLOR_LABELS = {
+    "420": "标准色彩 4:2:0（省带宽，颜色稍淡）",
+    "444": "全色彩 4:4:4（颜色更鲜艳，带宽更高）",
+}
 
 FILE_CHUNK_MAGIC = b"LDFF"
 FILE_CHUNK_HEADER = struct.Struct("!4sI")
@@ -96,12 +122,21 @@ def resolution_width(value: object) -> Optional[int]:
     return {"4k": 3840, "1440p": 2560, "1080p": 1920, "720p": 1280, "540p": 960}.get(preset)
 
 
-def quality_crf(value: object) -> int:
-    return {"low": 30, "medium": 25, "high": 20, "ultra": 16}.get(normalize_quality(value), 20)
+def quality_crf(value: object, custom: int = 20) -> int:
+    preset = normalize_quality(value)
+    if preset == "custom":
+        try:
+            return max(12, min(40, int(custom)))
+        except (TypeError, ValueError):
+            return 20
+    return {"low": 30, "medium": 25, "high": 20, "ultra": 16}.get(preset, 20)
 
 
 def quality_bitrate_kbps(value: object) -> int:
-    return {"low": 1500, "medium": 4000, "high": 8000, "ultra": 16000}.get(normalize_quality(value), 8000)
+    preset = normalize_quality(value)
+    if preset == "custom":
+        return 0
+    return {"low": 1500, "medium": 4000, "high": 8000, "ultra": 16000}.get(preset, 8000)
 
 
 def pack_frame(seq: int, width: int, height: int, jpeg: bytes) -> bytes:

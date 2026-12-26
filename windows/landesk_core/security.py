@@ -484,8 +484,12 @@ def run_terminal_command(command: str, timeout: float = 30.0, cwd: Optional[str]
 def make_connection_uri(host: str, port: int, password: str = "", tls: bool = False) -> str:
     from urllib.parse import quote
     scheme = "landesk+tls" if tls else "landesk"
+    value = str(host or "").strip()
+    if value.startswith("[") and value.endswith("]"):
+        value = value[1:-1]
+    host_part = f"[{value}]" if ":" in value else value
     query = f"?password={quote(password)}" if password else ""
-    return f"{scheme}://{host}:{port}{query}"
+    return f"{scheme}://{host_part}:{port}{query}"
 
 
 def set_autostart(enabled: bool) -> bool:

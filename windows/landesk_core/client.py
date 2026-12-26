@@ -49,15 +49,15 @@ from .video import H264_AVAILABLE, H264Decoder, VideoDecoder
 
 def friendly_error(exc: BaseException) -> str:
     if isinstance(exc, ConnectionRefusedError):
-        return "连接被拒绝：请确认对方已开启被控，且 IP 和端口正确"
+        return "连接被拒绝：请确认对方已开启被控，且网络地址和端口正确"
     if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
         return "连接超时：请检查两台设备是否在同一局域网，以及防火墙是否放行"
     if isinstance(exc, socket.gaierror):
-        return "无法解析主机地址，请检查 IP 地址是否正确"
+        return "无法解析主机地址，请检查网络地址是否正确"
     if isinstance(exc, InvalidURI):
-        return "地址格式不正确，请检查 IP 和端口"
+        return "地址格式不正确，请检查网络地址和端口"
     if isinstance(exc, InvalidStatus):
-        return "远端服务响应异常，请确认对方是 LanDesk 被控端"
+        return "远端服务响应异常，请确认对方是蓝桌被控端"
     if isinstance(exc, ConnectionClosed):
         return "连接已断开"
     if isinstance(exc, ConnectionError):
@@ -65,11 +65,11 @@ def friendly_error(exc: BaseException) -> str:
     if isinstance(exc, OSError):
         code = getattr(exc, "winerror", None) or getattr(exc, "errno", None)
         if code == 10061:
-            return "连接被拒绝：请确认对方已开启被控，且 IP 和端口正确"
+            return "连接被拒绝：请确认对方已开启被控，且网络地址和端口正确"
         if code == 10060:
             return "连接超时：请检查两台设备是否在同一局域网，以及防火墙是否放行"
         if code in (10051, 10065, 10064):
-            return "网络不可达：请检查局域网连接和 IP 地址"
+            return "网络不可达：请检查局域网连接和网络地址"
         return f"网络错误：{exc}"
     return f"连接失败：{exc}"
 
@@ -179,6 +179,7 @@ class RemoteClient:
         self._color_mode = "420"
         self._hardware = True
         self._bitrate_kbps = 0
+        self._custom_crf = 20
         self._monitor = 0
 
     @property
@@ -203,15 +204,18 @@ class RemoteClient:
         color_mode: str = "420",
         hardware: bool = True,
         bitrate_kbps: int = 0,
+        custom_crf: int = 20,
         monitor: int = 0,
         audio: bool = False,
         mic: bool = False,
     ) -> dict:
         if self._thread and self._thread.is_alive():
             raise ConnectionError("已有连接正在进行")
-        host = host.strip()
+        host = str(host or "").strip()
+        if host.startswith("[") and host.endswith("]"):
+            host = host[1:-1]
         if not host:
-            raise ConnectionError("请输入电脑的 IP 地址")
+            raise ConnectionError("请输入电脑的网络地址")
         try:
             port = int(port)
         except (TypeError, ValueError):
@@ -231,6 +235,10 @@ class RemoteClient:
         self._color_mode = normalize_color_mode(color_mode, "420")
         self._hardware = bool(hardware)
         self._bitrate_kbps = max(0, int(bitrate_kbps or 0))
+        try:
+            self._custom_crf = max(12, min(40, int(custom_crf or 20)))
+        except (TypeError, ValueError):
+            self._custom_crf = 20
         self._monitor = max(0, int(monitor or 0))
         self._audio_enabled = bool(audio)
         self._mic_enabled = bool(mic)
@@ -295,7 +303,8 @@ class RemoteClient:
 
     async def _run_session(self, host: str, port: int, mode: str, name: str, fps: int) -> None:
         scheme = "wss" if self._tls else "ws"
-        uri = f"{scheme}://{host}:{port}/"
+        host_part = f"[{host}]" if ":" in host else host
+        uri = f"{scheme}://{host_part}:{port}/"
         ssl_context = client_ssl_context() if self._tls else None
         try:
             async with connect(
@@ -340,6 +349,7 @@ class RemoteClient:
                     "color_mode": self._color_mode,
                     "hardware": self._hardware,
                     "bitrate_kbps": self._bitrate_kbps,
+                    "custom_crf": self._custom_crf,
                     "monitor": self._monitor,
                     "audio": self._audio_enabled,
                     "mic": self._mic_enabled,
@@ -375,6 +385,8 @@ class RemoteClient:
                         break
                 if response is None:
                     raise ConnectionError("等待被控端批准超时")
+                response["ipv6"] = ":" in host
+                response["encrypted"] = bool(self._tls)
                 self.info = response
                 self._codec = str(response.get("codec") or "jpeg")
                 self._stats_frames = 0
@@ -674,7 +686,7 @@ class RemoteClient:
                 except Exception:
                     pass
         elif kind == "video_changed":
-            self.info.update({key: message.get(key) for key in ("codec", "quality", "resolution", "color_mode", "hardware", "bitrate_kbps") if key in message})
+            self.info.update({key: message.get(key) for key in ("codec", "quality", "resolution", "color_mode", "hardware", "bitrate_kbps", "custom_crf") if key in message})
             if self.on_video_changed is not None:
                 try:
                     self.on_video_changed(message)
@@ -845,7 +857,7 @@ class RemoteClient:
 
     def set_video(self, **kwargs) -> None:
         payload = {"type": "set_video"}
-        for key in ("codec", "quality", "resolution", "color_mode", "hardware", "bitrate_kbps"):
+        for key in ("codec", "quality", "resolution", "color_mode", "hardware", "bitrate_kbps", "custom_crf"):
             if key in kwargs:
                 payload[key] = kwargs[key]
         self._send(payload)

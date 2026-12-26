@@ -198,6 +198,7 @@ class ClientSession:
     color_mode: str = "420"
     hardware: bool = True
     bitrate_kbps: int = 0
+    custom_crf: int = 20
     audio: bool = False
     mic: bool = False
     needs_keyframe: bool = False
@@ -265,6 +266,7 @@ class HostServer:
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._thread: Optional[threading.Thread] = None
         self._server = None
+        self._servers: list = []
         self._clients: dict[int, ClientSession] = {}
         self._clients_snapshot: list[dict] = []
         self._controller_id: Optional[int] = None
@@ -615,6 +617,7 @@ class HostServer:
                     "color_mode": normalize_color_mode(self._config.get("color_mode"), "420"),
                     "hardware": bool(self._config.get("hardware", True)),
                     "bitrate_kbps": int(self._config.get("bitrate_kbps", 0) or 0),
+                    "custom_crf": int(self._config.get("custom_crf", 20) or 20),
                     "adaptive_bitrate": bool(self._config.get("adaptive_bitrate", True)),
                     "bandwidth_limit_kbps": int(self._config.get("bandwidth_limit_kbps", 0) or 0),
                 }
@@ -625,6 +628,7 @@ class HostServer:
             "color_mode": source.color_mode,
             "hardware": source.hardware,
             "bitrate_kbps": source.bitrate_kbps,
+            "custom_crf": source.custom_crf,
             "adaptive_bitrate": bool(self._config.get("adaptive_bitrate", True)),
             "bandwidth_limit_kbps": int(self._config.get("bandwidth_limit_kbps", 0) or 0),
         }
@@ -782,17 +786,34 @@ class HostServer:
                 self._ready.set()
                 raise
         self._ssl_context = ssl_context
-        self._server = await serve(
-            self._handle_connection,
-            self._bind_host,
-            port,
-            ssl=ssl_context,
-            max_size=MAX_FRAME_SIZE,
-            compression=None,
-            write_limit=2 * 1024 * 1024,
-            ping_interval=20,
-            ping_timeout=20,
-        )
+        bind_host = str(self._bind_host or "0.0.0.0")
+        if bind_host in ("0.0.0.0", "::", "", "dual"):
+            hosts = ["0.0.0.0", "::"]
+        else:
+            hosts = [bind_host]
+        last_error: Optional[Exception] = None
+        for host in hosts:
+            try:
+                server = await serve(
+                    self._handle_connection,
+                    host,
+                    port,
+                    ssl=ssl_context,
+                    max_size=MAX_FRAME_SIZE,
+                    compression=None,
+                    write_limit=2 * 1024 * 1024,
+                    ping_interval=20,
+                    ping_timeout=20,
+                )
+                self._servers.append(server)
+            except Exception as exc:
+                last_error = exc
+                if host == "::":
+                    continue
+                raise
+        if not self._servers:
+            raise last_error or OSError("无法监听端口")
+        self._server = self._servers[0]
         self._running = True
         if self._config.get("prevent_sleep", True):
             self._prevent_sleep.set_active(True)
@@ -824,13 +845,14 @@ class HostServer:
         if self._clipboard_task is not None:
             self._clipboard_task.cancel()
             self._clipboard_task = None
-        if self._server is not None:
-            self._server.close()
+        for server in list(self._servers):
+            server.close()
             try:
-                await asyncio.wait_for(self._server.wait_closed(), timeout=2.0)
+                await asyncio.wait_for(server.wait_closed(), timeout=2.0)
             except Exception:
                 pass
-            self._server = None
+        self._servers.clear()
+        self._server = None
         for client in list(self._clients.values()):
             await self._close_client(client, 1001, "host stopped")
         self._clients.clear()
@@ -858,13 +880,14 @@ class HostServer:
         self._injector.release_all()
 
     async def _shutdown_async(self) -> None:
-        if self._server is not None:
-            self._server.close()
+        for server in list(self._servers):
+            server.close()
             try:
-                await asyncio.wait_for(self._server.wait_closed(), timeout=1.0)
+                await asyncio.wait_for(server.wait_closed(), timeout=1.0)
             except Exception:
                 pass
-            self._server = None
+        self._servers.clear()
+        self._server = None
         for client in list(self._clients.values()):
             if client.sender_task is not None:
                 client.sender_task.cancel()
@@ -1032,6 +1055,7 @@ class HostServer:
             color_mode=normalize_color_mode(message.get("color_mode"), "420"),
             hardware=bool(message.get("hardware", True)),
             bitrate_kbps=max(0, int(message.get("bitrate_kbps") or 0)),
+            custom_crf=max(12, min(40, int(message.get("custom_crf") or 20))),
             audio=bool(message.get("audio", False)) and self._has_permission("audio"),
             mic=bool(message.get("mic", False)) and self._has_permission("mic") and mode == "control",
             needs_keyframe=(requested_codec != "jpeg"),
@@ -1074,6 +1098,7 @@ class HostServer:
             "color_mode": client.color_mode,
             "hardware": client.hardware,
             "bitrate_kbps": client.bitrate_kbps,
+            "custom_crf": client.custom_crf,
             "allow_control": self.allow_control,
             "allow_multi_control": self.allow_multi_control,
             "permissions": self.permissions,
@@ -1278,7 +1303,7 @@ class HostServer:
                             width,
                             height,
                             fps=self.target_fps,
-                            crf=quality_crf(settings["quality"]),
+                            crf=quality_crf(settings["quality"], settings.get("custom_crf", 20)),
                             codec=codec,
                             hardware=settings["hardware"],
                             bitrate_kbps=settings["bitrate_kbps"],
@@ -1481,6 +1506,11 @@ class HostServer:
                     client.bitrate_kbps = max(0, int(message.get("bitrate_kbps") or 0))
                 except (TypeError, ValueError):
                     pass
+            if "custom_crf" in message:
+                try:
+                    client.custom_crf = max(12, min(40, int(message.get("custom_crf") or 20)))
+                except (TypeError, ValueError):
+                    pass
             self._apply_capture_settings()
             with self._h264_lock:
                 for encoder in self._encoders.values():
@@ -1495,6 +1525,7 @@ class HostServer:
                     "color_mode": client.color_mode,
                     "hardware": client.hardware,
                     "bitrate_kbps": client.bitrate_kbps,
+                    "custom_crf": client.custom_crf,
                 })
             except Exception:
                 pass

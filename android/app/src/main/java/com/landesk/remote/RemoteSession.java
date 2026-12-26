@@ -80,7 +80,7 @@ public final class RemoteSession {
 
     public static final class HelloInfo {
         public int clientId;
-        public String hostName = "Windows 电脑";
+        public String hostName = "电脑";
         public String mode = "view";
         public String requestedMode = "view";
         public String modeReason = "";
@@ -228,11 +228,16 @@ public final class RemoteSession {
         statsBytes = 0;
         postState(State.CONNECTING, "正在连接…");
         try {
-            Request request = new Request.Builder().url("ws://" + host + ":" + port + "/").build();
+            String cleanHost = host == null ? "" : host.trim();
+            if (cleanHost.startsWith("[") && cleanHost.endsWith("]")) {
+                cleanHost = cleanHost.substring(1, cleanHost.length() - 1);
+            }
+            String hostPart = cleanHost.contains(":") ? "[" + cleanHost + "]" : cleanHost;
+            Request request = new Request.Builder().url("ws://" + hostPart + ":" + port + "/").build();
             WebSocket ws = httpClient.newWebSocket(request, new SocketListener(gen));
             webSocket = ws;
         } catch (Exception e) {
-            finish(gen, State.ERROR, "地址格式不正确，请检查 IP 和端口");
+            finish(gen, State.ERROR, "地址格式不正确，请检查网络地址和端口");
         }
     }
 
@@ -296,19 +301,19 @@ public final class RemoteSession {
         Throwable cause = t;
         for (int i = 0; i < 5 && cause != null; i++) {
             if (cause instanceof ConnectException) {
-                return "连接被拒绝：请确认电脑已开启被控，且 IP 和端口正确";
+                return "连接被拒绝：请确认电脑已开启被控，且网络地址和端口正确";
             }
             if (cause instanceof SocketTimeoutException) {
                 return "连接超时：请检查手机/电视与电脑是否在同一局域网，以及电脑防火墙是否放行";
             }
             if (cause instanceof UnknownHostException) {
-                return "无法解析地址，请检查 IP 是否正确";
+                return "无法解析地址，请检查网络地址是否正确";
             }
             String msg = cause.getMessage();
             if (msg != null) {
                 String lower = msg.toLowerCase();
                 if (lower.contains("econnrefused") || lower.contains("connection refused")) {
-                    return "连接被拒绝：请确认电脑已开启被控，且 IP 和端口正确";
+                    return "连接被拒绝：请确认电脑已开启被控，且网络地址和端口正确";
                 }
                 if (lower.contains("timeout") || lower.contains("timed out")) {
                     return "连接超时：请检查手机/电视与电脑是否在同一局域网，以及电脑防火墙是否放行";
@@ -317,7 +322,7 @@ public final class RemoteSession {
             cause = cause.getCause();
         }
         String msg = t.getMessage();
-        return "连接失败：" + (msg == null || msg.isEmpty() ? t.getClass().getSimpleName() : msg);
+        return "连接失败：" + (msg == null || msg.isEmpty() ? "未知错误" : msg);
     }
 
     private void handleText(WebSocket ws, int gen, String text) {
@@ -521,7 +526,7 @@ public final class RemoteSession {
     private HelloInfo parseHello(JSONObject message) {
         HelloInfo hello = new HelloInfo();
         hello.clientId = message.optInt("client_id", 0);
-        hello.hostName = message.optString("host_name", "Windows 电脑");
+        hello.hostName = message.optString("host_name", "电脑");
         hello.mode = "control".equals(message.optString("mode", "")) ? "control" : "view";
         hello.requestedMode = "control".equals(message.optString("requested_mode", requestedMode)) ? "control" : "view";
         hello.modeReason = message.optString("mode_reason", "");

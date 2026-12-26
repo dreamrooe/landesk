@@ -14,14 +14,21 @@ from PIL import Image, ImageTk
 from . import ui_theme as T
 from .config import recordings_dir, save_config
 from .protocol import (
+    CODEC_LABELS,
+    COLOR_LABELS,
     DEFAULT_FPS,
     FPS_OPTIONS,
+    QUALITY_LABELS,
     QUALITY_PRESETS,
+    RESOLUTION_LABELS,
     RESOLUTION_PRESETS,
     clamp01,
+    normalize_codec,
+    normalize_color_mode,
     normalize_fps,
     normalize_mode,
     normalize_quality,
+    normalize_resolution,
     tk_keysym_to_key,
 )
 from .security import SessionRecorder
@@ -34,16 +41,25 @@ except Exception:
 
 _MODIFIER_KEYS = {"lshift", "rshift", "lctrl", "rctrl", "lalt", "ralt", "lwin", "rwin", "caps", "numlock", "scrolllock"}
 
+_QUALITY_SHORT = {"low": "流畅", "medium": "均衡", "high": "清晰", "ultra": "超清", "custom": "自定义"}
+_QUALITY_SHORT_REV = {v: k for k, v in _QUALITY_SHORT.items()}
+_RESOLUTION_SHORT = {"native": "原始", "4k": "超高清", "1440p": "2K", "1080p": "全高清", "720p": "高清", "540p": "标清"}
+_RESOLUTION_SHORT_REV = {v: k for k, v in _RESOLUTION_SHORT.items()}
+_CODEC_SHORT = {"jpeg": "图片", "h264": "标准", "hevc": "高效", "av1": "新一代"}
+_CODEC_SHORT_REV = {v: k for k, v in _CODEC_SHORT.items()}
+_COLOR_SHORT = {"420": "标准色彩", "444": "全色彩"}
+_COLOR_SHORT_REV = {v: k for k, v in _COLOR_SHORT.items()}
+
 
 def _format_size(size: int) -> str:
     value = float(max(0, size))
-    for unit in ("B", "KB", "MB", "GB"):
-        if value < 1024.0 or unit == "GB":
-            if unit == "B":
-                return f"{int(value)} B"
+    for unit in ("字节", "千字节", "兆字节", "吉字节"):
+        if value < 1024.0 or unit == "吉字节":
+            if unit == "字节":
+                return f"{int(value)} 字节"
             return f"{value:.1f} {unit}"
         value /= 1024.0
-    return f"{value:.1f} GB"
+    return f"{value:.1f} 吉字节"
 
 
 class ViewerWindow:
@@ -63,8 +79,12 @@ class ViewerWindow:
         self.resolution = str(info.get("resolution") or "native")
         self.color_mode = str(info.get("color_mode") or "420")
         self.hardware = bool(info.get("hardware", True))
+        self.bitrate_kbps = int(info.get("bitrate_kbps") or getattr(app, "cfg", {}).get("bitrate_kbps", 0) or 0)
+        self.custom_crf = int(info.get("custom_crf") or getattr(app, "cfg", {}).get("custom_crf", 20) or 20)
         self.audio_enabled = bool(info.get("audio", False))
         self.mic_enabled = bool(info.get("mic", False))
+        self.ipv6 = bool(info.get("ipv6", False))
+        self.encrypted = bool(info.get("encrypted", False))
         self._latency_ms = 0.0
         self._input_blocked = False
         self._recorder = None
@@ -113,7 +133,7 @@ class ViewerWindow:
             self._last_clipboard = ""
 
         self.win = tk.Toplevel(app.root)
-        self.win.title(f"LanDesk · {'控制' if self.mode == 'control' else '仅观看'} · {self.host_name}")
+        self.win.title(f"蓝桌 · {'控制' if self.mode == 'control' else '仅观看'} · {self.host_name}")
         self.win.configure(bg=T.BG_DEEP)
         self.win.minsize(900, 560)
         self.win.protocol("WM_DELETE_WINDOW", self.close)
@@ -126,9 +146,9 @@ class ViewerWindow:
 
         self._build_toolbar()
         self.banner = tk.Label(self.win, text="", font=T.font(9, "bold"), anchor="w", padx=12, pady=6)
-        self.canvas = tk.Canvas(self.win, bg="#000000", highlightthickness=0, bd=0, takefocus=1)
+        self.canvas = tk.Canvas(self.win, bg="#000000", highlightthickness=0, bd=0, takefocus=1, cursor="none")
         self.canvas.pack(fill="both", expand=True)
-        self.status = tk.Label(self.win, text="", font=T.font(9), fg=T.MUTED, bg=T.BG, anchor="w", padx=12, pady=5)
+        self.status = tk.Label(self.win, text="", font=T.font(9), fg=T.MUTED, bg=T.CARD, anchor="w", padx=12, pady=5, highlightbackground=T.BORDER, highlightthickness=1)
         self.status.pack(fill="x", side="bottom")
         self._update_mode_ui()
         self._set_status(self._default_hint(), T.MUTED)
@@ -153,68 +173,51 @@ class ViewerWindow:
 
     # ------------------------------------------------------------------- UI
     def _build_toolbar(self) -> None:
-        self.toolbar = tk.Frame(self.win, bg="#0F1A2B", height=46)
+        self.toolbar = tk.Frame(self.win, bg=T.CARD, height=48, highlightbackground=T.BORDER, highlightthickness=1)
         self.toolbar.pack(fill="x", side="top")
         self.toolbar.pack_propagate(False)
 
-        left = tk.Frame(self.toolbar, bg="#0F1A2B")
+        left = tk.Frame(self.toolbar, bg=T.CARD)
         left.pack(side="left", fill="y", padx=(12, 0))
         self.mode_badge = tk.Label(left, text="", font=T.font(9, "bold"), padx=10, pady=4)
         self.mode_badge.pack(side="left", pady=9)
-        self.host_label = tk.Label(left, text=self.host_name, font=T.font(10, "bold"), fg=T.TEXT, bg="#0F1A2B")
+        self.host_label = tk.Label(left, text=self.host_name, font=T.font(10, "bold"), fg=T.TEXT, bg=T.CARD)
         self.host_label.pack(side="left", padx=(10, 0))
-        self.stats_label = tk.Label(left, text="已连接", font=T.font(9), fg=T.MUTED, bg="#0F1A2B")
+        self.stats_label = tk.Label(left, text="已连接", font=T.font(9), fg=T.MUTED, bg=T.CARD)
         self.stats_label.pack(side="left", padx=(12, 0))
 
-        right = tk.Frame(self.toolbar, bg="#0F1A2B")
+        right = tk.Frame(self.toolbar, bg=T.CARD)
         right.pack(side="right", fill="y", padx=(0, 10))
         self.fps_var = tk.StringVar(value=str(self.fps))
         self.fps_menu = tk.OptionMenu(right, self.fps_var, *[str(v) for v in FPS_OPTIONS], command=self._on_fps_change)
-        self.fps_menu.configure(
-            bg=T.FIELD,
-            fg=T.TEXT,
-            activebackground=T.CARD_ALT,
-            activeforeground=T.TEXT,
-            highlightthickness=1,
-            highlightbackground=T.BORDER,
-            highlightcolor=T.ACCENT,
-            relief="flat",
-            bd=0,
-            font=T.font(9),
-            width=4,
-            cursor="hand2",
-        )
-        self.fps_menu["menu"].configure(
-            bg=T.FIELD,
-            fg=T.TEXT,
-            activebackground=T.ACCENT_DARK,
-            activeforeground=T.WHITE,
-            font=T.font(9),
-        )
+        self._style_menu(self.fps_menu, width=4)
         self.fps_menu.pack(side="left", padx=3, pady=8)
-        T.make_label(right, "fps", size=9, fg=T.MUTED, bg="#0F1A2B").pack(side="left", padx=(0, 4))
-        self.monitor_var = tk.StringVar(value=str(self.monitor))
-        self.monitor_menu = tk.OptionMenu(right, self.monitor_var, *[str(i) for i in range(max(1, len(self.monitors)))], command=self._on_monitor_change)
+        T.make_label(right, "帧/秒", size=9, fg=T.MUTED, bg=T.CARD).pack(side="left", padx=(0, 4))
+        T.make_label(right, "显示器", size=9, fg=T.MUTED, bg=T.CARD).pack(side="left", padx=(4, 2))
+        self.monitor_var = tk.StringVar(value=str(self.monitor + 1))
+        monitor_values = [str(i + 1) for i in range(max(1, len(self.monitors)))]
+        self.monitor_menu = tk.OptionMenu(right, self.monitor_var, *monitor_values, command=self._on_monitor_change)
         self._style_menu(self.monitor_menu, width=3)
         self.monitor_menu.pack(side="left", padx=3, pady=8)
-        self.quality_var = tk.StringVar(value=self.quality)
-        self.quality_menu = tk.OptionMenu(right, self.quality_var, *QUALITY_PRESETS, command=self._on_quality_change)
-        self._style_menu(self.quality_menu, width=6)
+        T.make_label(right, "画质", size=9, fg=T.MUTED, bg=T.CARD).pack(side="left", padx=(4, 2))
+        self.quality_var = tk.StringVar(value=_QUALITY_SHORT.get(self.quality, _QUALITY_SHORT["high"]))
+        self.quality_menu = tk.OptionMenu(right, self.quality_var, *[_QUALITY_SHORT[q] for q in QUALITY_PRESETS], command=self._on_quality_change)
+        self._style_menu(self.quality_menu, width=5)
         self.quality_menu.pack(side="left", padx=3, pady=8)
-        self.audio_btn = T.make_button(right, "音频", self._toggle_audio, kind="secondary", small=True, takefocus=0)
+        self.audio_btn = T.make_button(right, "音频：关", self._toggle_audio, kind="secondary", small=True, takefocus=0)
         self.audio_btn.pack(side="left", padx=3, pady=8)
-        self.mic_btn = T.make_button(right, "麦克风", self._toggle_mic, kind="secondary", small=True, takefocus=0)
+        self.mic_btn = T.make_button(right, "麦克风：关", self._toggle_mic, kind="secondary", small=True, takefocus=0)
         self.mic_btn.pack(side="left", padx=3, pady=8)
         self.more_btn = tk.Menubutton(right, text="更多 ▾", bg=T.FIELD, fg=T.TEXT, activebackground=T.CARD_ALT, activeforeground=T.TEXT, relief="flat", bd=0, font=T.font(9), cursor="hand2", padx=8, pady=4)
         self.more_menu = tk.Menu(self.more_btn, tearoff=0, bg=T.FIELD, fg=T.TEXT, activebackground=T.ACCENT_DARK, activeforeground=T.WHITE, font=T.font(9))
         self.more_menu.add_command(label="发送文字", command=self._send_text)
         self.more_menu.add_command(label="发送文件", command=self._send_files)
-        self.more_menu.add_command(label="Win 键", command=self._send_win)
-        self.more_menu.add_command(label="Alt+Tab", command=self._send_alt_tab)
+        self.more_menu.add_command(label="开始菜单键", command=self._send_win)
+        self.more_menu.add_command(label="切换窗口", command=self._send_alt_tab)
         self.more_menu.add_command(label="任务管理器", command=self._send_taskmgr)
         self.more_menu.add_separator()
         self.more_menu.add_command(label="聊天", command=self._open_chat)
-        self.more_menu.add_command(label="终端 / CMD", command=self._open_terminal)
+        self.more_menu.add_command(label="命令提示符", command=self._open_terminal)
         self.more_menu.add_command(label="远程文件列表 / 下载", command=self._open_file_list)
         self.more_menu.add_command(label="发送图片剪贴板", command=self._send_clipboard_image)
         self.more_menu.add_command(label="批注：开/关", command=self._toggle_annotation)
@@ -225,21 +228,23 @@ class ViewerWindow:
         self.more_menu.add_command(label="关闭远端", command=lambda: self._send_power("shutdown"))
         self.more_menu.add_command(label="睡眠远端", command=lambda: self._send_power("sleep"))
         self.more_menu.add_command(label="注销远端", command=lambda: self._send_power("logoff"))
-        self.more_menu.add_command(label="发送 WOL 开机包", command=self._send_wol)
+        self.more_menu.add_command(label="发送网络唤醒包", command=self._send_wol)
         self.more_menu.add_separator()
         self.more_menu.add_command(label="分辨率：原始", command=lambda: self._set_resolution("native"))
-        self.more_menu.add_command(label="分辨率：1080p", command=lambda: self._set_resolution("1080p"))
-        self.more_menu.add_command(label="分辨率：720p", command=lambda: self._set_resolution("720p"))
-        self.more_menu.add_command(label="编码：H.264", command=lambda: self._set_codec("h264"))
-        self.more_menu.add_command(label="编码：HEVC", command=lambda: self._set_codec("hevc"))
-        self.more_menu.add_command(label="编码：AV1", command=lambda: self._set_codec("av1"))
-        self.more_menu.add_command(label="编码：JPEG 回退", command=lambda: self._set_codec("jpeg"))
-        self.more_menu.add_command(label="色彩：4:2:0", command=lambda: self._set_color_mode("420"))
-        self.more_menu.add_command(label="色彩：4:4:4", command=lambda: self._set_color_mode("444"))
+        self.more_menu.add_command(label="分辨率：全高清 1920×1080", command=lambda: self._set_resolution("1080p"))
+        self.more_menu.add_command(label="分辨率：高清 1280×720", command=lambda: self._set_resolution("720p"))
+        self.more_menu.add_command(label="编码：标准视频编码", command=lambda: self._set_codec("h264"))
+        self.more_menu.add_command(label="编码：高效视频编码", command=lambda: self._set_codec("hevc"))
+        self.more_menu.add_command(label="编码：新一代视频编码", command=lambda: self._set_codec("av1"))
+        self.more_menu.add_command(label="编码：图片编码（兜底）", command=lambda: self._set_codec("jpeg"))
+        self.more_menu.add_command(label="色彩：标准色彩 4:2:0", command=lambda: self._set_color_mode("420"))
+        self.more_menu.add_command(label="色彩：全色彩 4:4:4", command=lambda: self._set_color_mode("444"))
         self.more_menu.add_command(label="硬件编码：开/关", command=self._toggle_hardware)
+        self.more_menu.add_separator()
+        self.more_menu.add_command(label="参数说明", command=self._show_parameter_help)
         self.more_btn.configure(menu=self.more_menu)
         self.more_btn.pack(side="left", padx=3, pady=8)
-        self.fullscreen_btn = T.make_button(right, "全屏 F11", self._toggle_fullscreen, kind="secondary", small=True, takefocus=0)
+        self.fullscreen_btn = T.make_button(right, "全屏", self._toggle_fullscreen, kind="secondary", small=True, takefocus=0)
         self.fullscreen_btn.pack(side="left", padx=3, pady=8)
         self.input_buttons: list[tuple[tk.Button, str]] = []
         for text, command in (
@@ -304,8 +309,8 @@ class ViewerWindow:
 
     def _default_hint(self) -> str:
         if self.mode == "control":
-            return "拖拽文件或文件夹到窗口即可发送到远端 · 剪贴板自动同步 · F11 全屏 · 中文输入可用“发送文字”"
-        return "仅观看模式 · 剪贴板自动接收 · 不会向远端发送任何鼠标、键盘或文件操作 · F11 切换全屏"
+            return "拖拽文件或文件夹到窗口即可发送到远端 · 剪贴板自动同步 · 点击“全屏”切换 · 直接打字已改为文字直送，中文和符号不再错位"
+        return "仅观看模式 · 剪贴板自动接收 · 不会向远端发送任何鼠标、键盘或文件操作 · 点击“全屏”切换"
 
     def _set_status(self, text: str, fg: str = T.MUTED) -> None:
         self.status.configure(text=text, fg=fg)
@@ -324,34 +329,54 @@ class ViewerWindow:
         if not self._closed:
             self._set_status(self._default_hint(), T.MUTED)
 
+    def _refresh_audio_buttons(self) -> None:
+        try:
+            T.set_button_enabled(self.audio_btn, True, "success" if self.audio_enabled else "secondary")
+            self.audio_btn.configure(text="音频：开" if self.audio_enabled else "音频：关")
+            mic_ok = self.mode == "control"
+            T.set_button_enabled(self.mic_btn, mic_ok, "success" if (self.mic_enabled and mic_ok) else "secondary")
+            self.mic_btn.configure(text="麦克风：开" if (self.mic_enabled and mic_ok) else "麦克风：关")
+        except Exception:
+            pass
+
     def _update_mode_ui(self) -> None:
         if self.mode == "control":
-            self.mode_badge.configure(text="控制模式", fg="#052E16", bg=T.GREEN)
-            self.win.title(f"LanDesk · 控制 · {self.host_name}")
+            self.mode_badge.configure(text="控制模式", fg=T.WHITE, bg=T.GREEN)
+            self.win.title(f"蓝桌 · 控制 · {self.host_name}")
         else:
-            self.mode_badge.configure(text="仅观看模式", fg="#0B2233", bg=T.BLUE)
-            self.win.title(f"LanDesk · 仅观看 · {self.host_name}")
+            self.mode_badge.configure(text="仅观看模式", fg=T.WHITE, bg=T.BLUE)
+            self.win.title(f"蓝桌 · 仅观看 · {self.host_name}")
         enabled = self.mode == "control"
         for button, kind in self.input_buttons:
             T.set_button_enabled(button, enabled, kind)
-        try:
-            T.set_button_enabled(self.audio_btn, True, "secondary")
-            T.set_button_enabled(self.mic_btn, enabled, "secondary")
-        except Exception:
-            pass
-        self.audio_btn.configure(text="音频 开" if self.audio_enabled else "音频")
-        self.mic_btn.configure(text="麦克风 开" if self.mic_enabled else "麦克风")
+        self._refresh_audio_buttons()
+        banner_text = ""
+        banner_fg = T.ACCENT_DARK
+        banner_bg = "#DBEAFE"
         if self.mode == "view":
             if self.requested_mode == "control" and self.reason:
-                self.banner.configure(text=f"已降为仅观看：{self.reason}", fg=T.AMBER, bg="#2A1F0A")
+                banner_text = f"已降为仅观看：{self.reason}"
+                banner_fg, banner_bg = "#92400E", "#FEF3C7"
             else:
-                self.banner.configure(text="仅观看模式：不会向远端发送任何鼠标或键盘操作", fg=T.BLUE, bg="#0B2233")
+                banner_text = "仅观看模式：不会向远端发送任何鼠标或键盘操作"
+        elif self.ipv6 and not self.encrypted:
+            banner_text = "公网第六版地址连接未加密：画面、键盘和文件可能被截获，建议断开后在连接设置中开启加密传输。"
+            banner_fg, banner_bg = "#92400E", "#FEF3C7"
+        if banner_text:
+            self.banner.configure(text=banner_text, fg=banner_fg, bg=banner_bg)
             if not self._fullscreen and not self.banner.winfo_ismapped():
                 self.banner.pack(fill="x", before=self.canvas)
         else:
             self.banner.pack_forget()
+        try:
+            self.canvas.configure(cursor="crosshair" if self._annotating else "none")
+        except tk.TclError:
+            pass
         if not self._closed:
-            self._set_status(self._default_hint(), T.MUTED)
+            if self.ipv6 and self.encrypted:
+                self._set_status("已通过公网第六版地址加密连接，数据传输已加密。", T.GREEN)
+            else:
+                self._set_status(self._default_hint(), T.MUTED)
 
     def _focus_canvas(self) -> None:
         if not self._closed:
@@ -414,7 +439,7 @@ class ViewerWindow:
     def _handle_event(self, kind: str, *args) -> None:
         if kind == "stats":
             fps, kbps = args
-            self.stats_label.configure(text=f"{fps:.0f} fps · {kbps:.0f} KB/s")
+            self.stats_label.configure(text=f"{fps:.0f} 帧/秒 · {kbps:.0f} 千字节/秒")
         elif kind == "toast":
             self._show_toast(str(args[0]))
         elif kind == "clipboard":
@@ -453,10 +478,12 @@ class ViewerWindow:
             self._append_terminal(args[0] if args else {})
         elif kind == "power":
             payload = args[0] if args else {}
-            self._show_toast(f"电源操作 {payload.get('action', '')}：{'成功' if payload.get('ok') else '失败'}")
+            action_names = {"lock": "锁定", "reboot": "重启", "shutdown": "关闭", "sleep": "睡眠", "logoff": "注销"}
+            action = action_names.get(str(payload.get("action", "")), str(payload.get("action", "")))
+            self._show_toast(f"电源操作（{action}）：{'成功' if payload.get('ok') else '失败'}")
         elif kind == "wol":
             payload = args[0] if args else {}
-            self._show_toast(f"WOL 开机包：{'已发送' if payload.get('ok') else '发送失败'}")
+            self._show_toast(f"网络唤醒包：{'已发送' if payload.get('ok') else '发送失败'}")
         elif kind == "video_changed":
             payload = args[0] if args else {}
             if isinstance(payload, dict):
@@ -465,18 +492,36 @@ class ViewerWindow:
                 self.resolution = str(payload.get("resolution") or self.resolution)
                 self.color_mode = str(payload.get("color_mode") or self.color_mode)
                 self.hardware = bool(payload.get("hardware", self.hardware))
-                self.quality_var.set(self.quality)
-                self._show_toast(f"画质已切换：{self.codec} / {self.quality} / {self.resolution} / {self.color_mode}")
+                if "bitrate_kbps" in payload:
+                    try:
+                        self.bitrate_kbps = max(0, int(payload.get("bitrate_kbps") or 0))
+                    except (TypeError, ValueError):
+                        pass
+                if "custom_crf" in payload:
+                    try:
+                        self.custom_crf = max(12, min(40, int(payload.get("custom_crf") or 20)))
+                    except (TypeError, ValueError):
+                        pass
+                self.quality_var.set(_QUALITY_SHORT.get(self.quality, self.quality))
+                self._show_toast(
+                    "画质已切换："
+                    + " / ".join((
+                        _CODEC_SHORT.get(self.codec, self.codec),
+                        _QUALITY_SHORT.get(self.quality, self.quality),
+                        _RESOLUTION_SHORT.get(self.resolution, self.resolution),
+                        _COLOR_SHORT.get(self.color_mode, self.color_mode),
+                    ))
+                )
         elif kind == "monitor_changed":
             self.monitor = int(args[0]) if args else 0
-            self.monitor_var.set(str(self.monitor))
+            self.monitor_var.set(str(self.monitor + 1))
             self._show_toast(f"已切换显示器 {self.monitor + 1}")
         elif kind == "audio_changed":
             self.audio_enabled = bool(args[0]) if args else False
-            self.audio_btn.configure(text="音频 开" if self.audio_enabled else "音频")
+            self._refresh_audio_buttons()
         elif kind == "mic_changed":
             self.mic_enabled = bool(args[0]) if args else False
-            self.mic_btn.configure(text="麦克风 开" if self.mic_enabled else "麦克风")
+            self._refresh_audio_buttons()
         elif kind == "file_list":
             self._show_file_list(args[0] if args else {})
         elif kind == "approval_pending":
@@ -702,18 +747,30 @@ class ViewerWindow:
         if not self._input_allowed():
             return "break"
         keysym = event.keysym
+        ch = event.char
+        printable = bool(ch and len(ch) == 1 and ch.isprintable() and ch not in ("\r", "\n", "\t"))
         if keysym in self._pressed_keys:
             key = self._pressed_keys[keysym]
-            if key and key not in _MODIFIER_KEYS:
+            if key is None:
+                if printable:
+                    self.client.send_text(ch)
+            elif key and key not in _MODIFIER_KEYS:
                 self.client.send_key("down", key)
             return "break"
         key = tk_keysym_to_key(keysym)
+        shortcut = any(
+            self._pressed_keys.get(name) in ("lctrl", "rctrl", "lalt", "ralt", "lwin", "rwin")
+            for name in self._pressed_keys
+        )
+        if printable and not shortcut and not keysym.startswith("KP_"):
+            self._pressed_keys[keysym] = None
+            self.client.send_text(ch)
+            return "break"
         if key is not None:
             self._pressed_keys[keysym] = key
             self.client.send_key("down", key)
             return "break"
-        ch = event.char
-        if ch and len(ch) == 1 and ch.isprintable() and ch not in ("\r", "\n", "\t"):
+        if printable:
             self._pressed_keys[keysym] = None
             self.client.send_text(ch)
         return "break"
@@ -755,7 +812,7 @@ class ViewerWindow:
                 save_config(self.app.cfg)
         except Exception:
             pass
-        self._show_toast(f"已请求 {fps} fps")
+        self._show_toast(f"已请求 {fps} 帧/秒")
         self._focus_canvas()
 
     def _send_win(self) -> None:
@@ -776,7 +833,7 @@ class ViewerWindow:
     def _send_text(self) -> None:
         if not self._input_allowed():
             return
-        text = simpledialog.askstring("发送文字", "输入要发送到远端的文字（支持中文）：", parent=self.win)
+        text = simpledialog.askstring("发送文字", "输入要发送到远端的文字（支持中文、英文和符号）：", parent=self.win)
         if text:
             self.client.send_text(text)
             self._show_toast("已发送文字到远端")
@@ -810,42 +867,133 @@ class ViewerWindow:
 
     def _on_monitor_change(self, value=None) -> None:
         try:
-            monitor = int(self.monitor_var.get())
+            monitor = int(str(value if value is not None else self.monitor_var.get())) - 1
         except (TypeError, ValueError):
             return
+        monitor = max(0, monitor)
         self.monitor = monitor
+        self.monitor_var.set(str(monitor + 1))
         if hasattr(self.client, "set_monitor"):
             self.client.set_monitor(monitor)
         self._show_toast(f"已请求显示器 {monitor + 1}")
         self._focus_canvas()
 
     def _on_quality_change(self, value=None) -> None:
-        quality = self.quality_var.get()
+        label = str(value if value is not None else self.quality_var.get())
+        quality = normalize_quality(_QUALITY_SHORT_REV.get(label, label), self.quality)
+        if quality == "custom":
+            self.quality = "custom"
+            self.quality_var.set(_QUALITY_SHORT["custom"])
+            self._open_custom_quality_dialog()
+            return
         self.quality = quality
+        self.quality_var.set(_QUALITY_SHORT.get(quality, quality))
         if hasattr(self.client, "set_video"):
             self.client.set_video(quality=quality)
-        self._show_toast(f"已请求画质：{quality}")
+        self._show_toast(f"已请求画质：{_QUALITY_SHORT.get(quality, quality)}（{QUALITY_LABELS.get(quality, '')}）")
         self._focus_canvas()
 
+    def _open_custom_quality_dialog(self) -> None:
+        win = tk.Toplevel(self.win)
+        win.title("自定义画质") 
+        win.configure(bg=T.BG)
+        win.geometry("620x680")
+        win.minsize(560, 520)
+        outer = tk.Frame(win, bg=T.CARD)
+        outer.pack(fill="both", expand=True, padx=12, pady=12)
+        scroll = T.ScrollableFrame(outer, bg=T.CARD)
+        scroll.pack(fill="both", expand=True)
+        body = scroll.body
+
+        def field(title, desc, widget):
+            row = tk.Frame(body, bg=T.CARD)
+            row.pack(fill="x", padx=16, pady=(10, 0))
+            T.make_label(row, title, size=10, weight="bold").pack(anchor="w")
+            widget.pack(fill="x", pady=(4, 0), ipady=4)
+            T.make_label(row, desc, size=9, fg=T.MUTED, wraplength=540, justify="left").pack(anchor="w", pady=(3, 0))
+
+        T.make_label(body, "自定义画质", size=13, weight="bold").pack(anchor="w", padx=16, pady=(14, 2))
+        T.make_label(body, "自己选择精细度、码率、分辨率、编码、色彩和刷新率；数值越高画面越清晰，但越吃网络和性能。", size=9, fg=T.MUTED, wraplength=540, justify="left").pack(anchor="w", padx=16)
+        crf_var = tk.StringVar(value=str(self.custom_crf))
+        field("画质精细度（12–40）", "数值越小画面越清晰、码率越高；数值越大越省流量但画面越糊。推荐 18–24。", T.make_entry(body, crf_var, width=12))
+        bitrate_var = tk.StringVar(value=str(self.bitrate_kbps))
+        field("码率上限（千比特/秒，0=自动）", "限制每秒传输的数据量；数值越小越省流量但画面越糊，数值越大越清晰但越吃网络。", T.make_entry(body, bitrate_var, width=12))
+        resolution_var = tk.StringVar(value=_RESOLUTION_SHORT.get(self.resolution, "原始"))
+        field("分辨率", "原始分辨率跟随被控电脑；分辨率越高画面越清晰但越吃带宽和性能；网络差时选高清或标清更流畅。", T.make_option(body, resolution_var, [_RESOLUTION_SHORT[r] for r in RESOLUTION_PRESETS], width=20))
+        codec_var = tk.StringVar(value=_CODEC_SHORT.get(self.codec, "标准"))
+        field("视频编码", "标准视频编码兼容性最好、最流畅；高效视频编码更省带宽、画质更好；新一代视频编码压缩率最高但更吃性能；图片编码兼容性兜底。", T.make_option(body, codec_var, [_CODEC_SHORT[c] for c in ("h264", "hevc", "av1", "jpeg")], width=20))
+        color_var = tk.StringVar(value=_COLOR_SHORT.get(self.color_mode, "标准色彩"))
+        field("色彩模式", "标准色彩 4:2:0 省带宽、颜色稍淡；全色彩 4:4:4 颜色更鲜艳、文字边缘更清晰，但带宽更高。", T.make_option(body, color_var, [_COLOR_SHORT[c] for c in ("420", "444")], width=20))
+        fps_var = tk.StringVar(value=str(self.fps))
+        field("刷新率（帧/秒）", "数值越高画面越流畅、鼠标越跟手，但越吃网络和性能；网络差时选 60 更稳。", T.make_option(body, fps_var, [str(v) for v in FPS_OPTIONS], width=10))
+        hw_var = tk.BooleanVar(value=bool(self.hardware))
+        hw_row = tk.Frame(body, bg=T.CARD)
+        hw_row.pack(fill="x", padx=16, pady=(12, 0))
+        hw_left = tk.Frame(hw_row, bg=T.CARD)
+        hw_left.pack(side="left", fill="x", expand=True)
+        T.make_label(hw_left, "启用硬件编码", size=10, weight="bold").pack(anchor="w")
+        T.make_label(hw_left, "开启后优先使用显卡硬件编码，画面更流畅、处理器占用更低；显卡不支持时自动回退软件编码。", size=9, fg=T.MUTED, wraplength=460, justify="left").pack(anchor="w", pady=(2, 0))
+        T.ToggleSwitch(hw_row, hw_var, bg=T.CARD).pack(side="right", anchor="n", padx=(8, 0))
+
+        footer = tk.Frame(win, bg=T.BG)
+        footer.pack(fill="x", padx=12, pady=(0, 12))
+        def apply():
+            def as_int(value, default=0):
+                try:
+                    return max(0, int(str(value).strip() or default))
+                except ValueError:
+                    return default
+            crf = max(12, min(40, as_int(crf_var.get(), 20) or 20))
+            bitrate = as_int(bitrate_var.get(), 0)
+            resolution = _RESOLUTION_SHORT_REV.get(resolution_var.get(), self.resolution)
+            codec = _CODEC_SHORT_REV.get(codec_var.get(), self.codec)
+            color_mode = _COLOR_SHORT_REV.get(color_var.get(), self.color_mode)
+            fps = normalize_fps(fps_var.get(), self.fps)
+            hardware = bool(hw_var.get())
+            self.custom_crf = crf
+            self.bitrate_kbps = bitrate
+            self.resolution = resolution
+            self.codec = codec
+            self.color_mode = color_mode
+            self.fps = fps
+            self.hardware = hardware
+            self.quality = "custom"
+            self.quality_var.set(_QUALITY_SHORT["custom"])
+            if hasattr(self.client, "set_video"):
+                self.client.set_video(quality="custom", custom_crf=crf, bitrate_kbps=bitrate, resolution=resolution, codec=codec, color_mode=color_mode, hardware=hardware)
+            if hasattr(self.client, "set_fps"):
+                self.client.set_fps(fps)
+            try:
+                cfg = self.app.cfg
+                cfg.update({"custom_crf": crf, "bitrate_kbps": bitrate, "resolution": resolution, "codec": codec, "color_mode": color_mode, "hardware": hardware, "last_fps": fps})
+                save_config(cfg)
+            except Exception:
+                pass
+            self._show_toast(f"已应用自定义画质：精细度 {crf} · 码率 {bitrate or '自动'} · {_RESOLUTION_SHORT.get(resolution, resolution)} · {_CODEC_SHORT.get(codec, codec)} · {_COLOR_SHORT.get(color_mode, color_mode)} · {fps} 帧/秒")
+            win.destroy()
+            self._focus_canvas()
+        T.make_button(footer, "取消", win.destroy, kind="ghost").pack(side="right")
+        T.make_button(footer, "应用", apply, kind="primary").pack(side="right", padx=(0, 8))
+
     def _set_resolution(self, resolution: str) -> None:
-        self.resolution = resolution
+        self.resolution = normalize_resolution(resolution, self.resolution)
         if hasattr(self.client, "set_video"):
-            self.client.set_video(resolution=resolution)
-        self._show_toast(f"已请求分辨率：{resolution}")
+            self.client.set_video(resolution=self.resolution)
+        self._show_toast(f"已请求分辨率：{_RESOLUTION_SHORT.get(self.resolution, self.resolution)}")
         self._focus_canvas()
 
     def _set_codec(self, codec: str) -> None:
-        self.codec = codec
+        self.codec = normalize_codec(codec, self.codec)
         if hasattr(self.client, "set_video"):
-            self.client.set_video(codec=codec)
-        self._show_toast(f"已请求编码：{codec}")
+            self.client.set_video(codec=self.codec)
+        self._show_toast(f"已请求编码：{_CODEC_SHORT.get(self.codec, self.codec)}")
         self._focus_canvas()
 
     def _set_color_mode(self, mode: str) -> None:
-        self.color_mode = mode
+        self.color_mode = normalize_color_mode(mode, self.color_mode)
         if hasattr(self.client, "set_video"):
-            self.client.set_video(color_mode=mode)
-        self._show_toast(f"已请求色彩：4:{mode}")
+            self.client.set_video(color_mode=self.color_mode)
+        self._show_toast(f"已请求色彩：{_COLOR_SHORT.get(self.color_mode, self.color_mode)}")
         self._focus_canvas()
 
     def _toggle_hardware(self) -> None:
@@ -859,7 +1007,7 @@ class ViewerWindow:
         self.audio_enabled = not self.audio_enabled
         if hasattr(self.client, "set_audio"):
             self.client.set_audio(self.audio_enabled)
-        self.audio_btn.configure(text="音频 开" if self.audio_enabled else "音频")
+        self._refresh_audio_buttons()
         self._show_toast(f"远程音频：{'开' if self.audio_enabled else '关'}")
         self._focus_canvas()
 
@@ -870,7 +1018,7 @@ class ViewerWindow:
         self.mic_enabled = not self.mic_enabled
         if hasattr(self.client, "set_mic"):
             self.client.set_mic(self.mic_enabled)
-        self.mic_btn.configure(text="麦克风 开" if self.mic_enabled else "麦克风")
+        self._refresh_audio_buttons()
         self._show_toast(f"本机麦克风：{'开' if self.mic_enabled else '关'}")
         self._focus_canvas()
 
@@ -934,7 +1082,7 @@ class ViewerWindow:
                 pass
             return
         win = tk.Toplevel(self.win)
-        win.title(f"终端 / CMD · {self.host_name}")
+        win.title(f"命令提示符 · {self.host_name}")
         win.configure(bg=T.BG)
         win.geometry("620x420")
         win.protocol("WM_DELETE_WINDOW", self._close_terminal)
@@ -1076,6 +1224,10 @@ class ViewerWindow:
             self._show_toast("仅观看模式无法批注")
             return
         self._annotating = not self._annotating
+        try:
+            self.canvas.configure(cursor="crosshair" if self._annotating else "none")
+        except tk.TclError:
+            pass
         self._show_toast("批注已开启：在画面上拖动绘制" if self._annotating else "批注已关闭")
         self._focus_canvas()
 
@@ -1118,7 +1270,7 @@ class ViewerWindow:
             self._show_toast(f"录制已保存：{path}" if not error else f"录制结束：{error}")
             return
         width, height = getattr(self, "_last_frame_size", (1280, 720))
-        path = recordings_dir() / time.strftime("LanDesk-Client-%Y%m%d-%H%M%S.mp4")
+        path = recordings_dir() / time.strftime("蓝桌-控制端-%Y%m%d-%H%M%S.mp4")
         try:
             self._recorder = SessionRecorder(path, width, height, fps=30)
             self._recording_path = path
@@ -1135,19 +1287,49 @@ class ViewerWindow:
                 return
         if hasattr(self.client, "send_power"):
             self.client.send_power(action)
-            self._show_toast(f"已发送电源操作：{action}")
+            action_names = {"lock": "锁定", "reboot": "重启", "shutdown": "关闭", "sleep": "睡眠", "logoff": "注销"}
+            self._show_toast(f"已发送电源操作：{action_names.get(action, action)}")
         self._focus_canvas()
 
     def _send_wol(self) -> None:
         mac = str(self.info.get("mac") or "")
         if not mac:
-            mac = simpledialog.askstring("WOL 开机", "输入远端电脑的 MAC 地址（如 AA:BB:CC:DD:EE:FF）：", parent=self.win) or ""
+            mac = simpledialog.askstring("网络唤醒", "输入远端电脑的物理地址（例如 00:11:22:33:44:55）：", parent=self.win) or ""
         if not mac:
             return
         if hasattr(self.client, "send_wol"):
             self.client.send_wol(mac)
-            self._show_toast("已发送 WOL 开机包")
+            self._show_toast("已发送网络唤醒包")
         self._focus_canvas()
+
+    def _show_parameter_help(self) -> None:
+        win = tk.Toplevel(self.win)
+        win.title("画面与输入参数说明")
+        win.configure(bg=T.BG)
+        win.geometry("680x700")
+        win.minsize(600, 520)
+        outer = tk.Frame(win, bg=T.CARD)
+        outer.pack(fill="both", expand=True, padx=12, pady=12)
+        scroll = T.ScrollableFrame(outer, bg=T.CARD)
+        scroll.pack(fill="both", expand=True)
+        body = scroll.body
+        items = [
+            ("刷新率（帧/秒）", "数值越高画面越流畅、鼠标越跟手，但越吃网络和电脑性能；网络差时选 60 更稳，电脑性能强且网络好可选 120 或更高。"),
+            ("画质预设", "流畅省流量但画面较糊；均衡兼顾清晰与流畅；清晰细节更好、推荐；超清最清晰但流量最大、对网络要求最高；自定义可自己调整精细度、码率、分辨率、编码、色彩和刷新率。"),
+            ("分辨率", "原始分辨率跟随被控电脑；分辨率越高画面越清晰但越吃带宽和性能；网络差时选高清 1280×720 或标清 960×540 更流畅。"),
+            ("视频编码", "标准视频编码兼容性最好、最流畅；高效视频编码更省带宽、画质更好；新一代视频编码压缩率最高但更吃性能；图片编码兼容性兜底，画面较糊但最省资源。"),
+            ("色彩模式", "标准色彩 4:2:0 省带宽、颜色稍淡；全色彩 4:4:4 颜色更鲜艳、文字边缘更清晰，但带宽更高。"),
+            ("硬件编码", "开启后优先使用显卡硬件编码，画面更流畅、处理器占用更低；显卡不支持时自动回退软件编码。关闭后使用处理器编码，兼容性更好但更吃处理器。"),
+            ("音频", "开启后接收被控端声音，更沉浸；会占用少量带宽，安静环境可关闭。"),
+            ("麦克风", "开启后把本机麦克风声音送到被控端；仅控制模式可用，会占用带宽并涉及隐私。"),
+            ("公网第六版地址与加密", "使用公网第六版地址连接时，画面、键盘、剪贴板和文件都会经过公网；未开启加密传输时可能被截获，建议先在“连接设置”中开启加密传输。"),
+        ]
+        for title, desc in items:
+            box = tk.Frame(body, bg=T.CARD)
+            box.pack(fill="x", padx=16, pady=(12, 0))
+            T.make_label(box, title, size=10, weight="bold").pack(anchor="w")
+            T.make_label(box, desc, size=9, fg=T.MUTED, wraplength=600, justify="left").pack(anchor="w", pady=(2, 0))
+        T.make_button(body, "关闭", win.destroy, kind="primary").pack(pady=16)
 
     def _toggle_fullscreen(self, _event=None) -> str:
         self._fullscreen = not self._fullscreen
@@ -1164,7 +1346,7 @@ class ViewerWindow:
             self.status.pack(fill="x", side="bottom")
             if self.mode == "view":
                 self.banner.pack(fill="x", before=self.canvas)
-        self.fullscreen_btn.configure(text="退出全屏" if self._fullscreen else "全屏 F11")
+        self.fullscreen_btn.configure(text="退出全屏" if self._fullscreen else "全屏")
         self._focus_canvas()
         if self._last_jpeg is not None:
             self.win.after(50, self._rerender_last)

@@ -78,12 +78,12 @@ def main():
     assert viewer.mode == "control"
     assert viewer._dnd_enabled, "drag and drop was not registered"
     assert "控制中" in app.clients_list.get(0)
-    assert "120 fps" in app.clients_list.get(0)
+    assert "120 帧/秒" in app.clients_list.get(0)
     assert "正在被控" in app.header_pill.cget("text")
     assert hasattr(viewer, "fps_menu")
     viewer.fps_var.set("144")
     viewer._on_fps_change()
-    assert pump(lambda: "144 fps" in app.clients_list.get(0), timeout=3), app.clients_list.get(0)
+    assert pump(lambda: "144 帧/秒" in app.clients_list.get(0), timeout=3), app.clients_list.get(0)
     shot("landesk_viewer_control.png")
 
     # 2. View-only connection

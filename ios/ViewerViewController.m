@@ -12,14 +12,14 @@ static UIColor *ldColor(uint32_t hex) {
 
 static NSString *ldFormatSize(int64_t size) {
     double value = (double)MAX((int64_t)0, size);
-    NSArray<NSString *> *units = @[@"B", @"KB", @"MB", @"GB"];
+    NSArray<NSString *> *units = @[@"字节", @"千字节", @"兆字节", @"吉字节"];
     NSInteger unit = 0;
     while (value >= 1024.0 && unit < (NSInteger)units.count - 1) {
         value /= 1024.0;
         unit++;
     }
     if (unit == 0) {
-        return [NSString stringWithFormat:@"%lld B", (long long)value];
+        return [NSString stringWithFormat:@"%lld 字节", (long long)value];
     }
     return [NSString stringWithFormat:@"%.1f %@", value, units[unit]];
 }
@@ -158,13 +158,13 @@ static NSString *ldFormatSize(int64_t size) {
     ]];
 
     _statusLabel = [[UILabel alloc] init];
-    _statusLabel.text = @"点击按键发送到电脑；先点 Ctrl / Alt / Shift / Win 再点按键可发送组合键。";
+    _statusLabel.text = @"点击按键发送到电脑；先点控制键 / 切换键 / 上档键 / 开始键再点按键可发送组合键。";
     _statusLabel.textColor = ldColor(0x38BDF8);
     _statusLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
     _statusLabel.numberOfLines = 0;
     [stack addArrangedSubview:_statusLabel];
 
-    [self addRowToStack:stack titles:@[@"Ctrl", @"Alt", @"Shift", @"Win"] keys:@[@"ctrl", @"alt", @"shift", @"win"] modifier:YES];
+    [self addRowToStack:stack titles:@[@"控制键", @"切换键", @"上档键", @"开始键"] keys:@[@"ctrl", @"alt", @"shift", @"win"] modifier:YES];
     [self addRowToStack:stack titles:@[@"Esc", @"F1", @"F2", @"F3", @"F4", @"F5", @"F6"] keys:@[@"esc", @"f1", @"f2", @"f3", @"f4", @"f5", @"f6"] modifier:NO];
     [self addRowToStack:stack titles:@[@"F7", @"F8", @"F9", @"F10", @"F11", @"F12", @"PrtSc"] keys:@[@"f7", @"f8", @"f9", @"f10", @"f11", @"f12", @"printscreen"] modifier:NO];
     [self addRowToStack:stack titles:@[@"1", @"2", @"3", @"4", @"5", @"6", @"7", @"8", @"9", @"0", @"-", @"="] keys:@[@"1", @"2", @"3", @"4", @"5", @"6", @"7", @"8", @"9", @"0", @"minus", @"equals"] modifier:NO];
@@ -223,16 +223,16 @@ static NSString *ldFormatSize(int64_t size) {
 
 - (NSString *)labelForModifier:(NSString *)modifier {
     if ([modifier isEqualToString:@"ctrl"]) {
-        return @"Ctrl";
+        return @"控制键";
     }
     if ([modifier isEqualToString:@"alt"]) {
-        return @"Alt";
+        return @"切换键";
     }
     if ([modifier isEqualToString:@"shift"]) {
-        return @"Shift";
+        return @"上档键";
     }
     if ([modifier isEqualToString:@"win"]) {
-        return @"Win";
+        return @"开始键";
     }
     return modifier;
 }
@@ -459,7 +459,7 @@ static NSString *ldFormatSize(int64_t size) {
     row1.alignment = UIStackViewAlignmentCenter;
     row1.spacing = 8.0;
     self.hostTitleLabel = [[UILabel alloc] init];
-    self.hostTitleLabel.text = @"Windows 电脑";
+    self.hostTitleLabel.text = @"电脑";
     self.hostTitleLabel.textColor = ldColor(0xE2E8F0);
     self.hostTitleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightBold];
     self.hostTitleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
@@ -648,17 +648,17 @@ static NSString *ldFormatSize(int64_t size) {
     [self.kbShortcutScroll addSubview:self.kbShortcutRow];
 
     NSArray<NSArray<NSString *> *> *shortcuts = @[
-        @[@"Esc", @"esc"],
-        @[@"Tab", @"tab"],
-        @[@"Ctrl+C", @"combo:ctrl+c"],
-        @[@"Ctrl+V", @"combo:ctrl+v"],
-        @[@"Ctrl+Z", @"combo:ctrl+z"],
+        @[@"退出键", @"esc"],
+        @[@"制表键", @"tab"],
+        @[@"复制", @"combo:ctrl+c"],
+        @[@"粘贴", @"combo:ctrl+v"],
+        @[@"撤销", @"combo:ctrl+z"],
         @[@"←", @"left"],
         @[@"↑", @"up"],
         @[@"↓", @"down"],
         @[@"→", @"right"],
-        @[@"Win", @"win"],
-        @[@"Alt+Tab", @"combo:alt+tab"],
+        @[@"开始键", @"win"],
+        @[@"切换窗口", @"combo:alt+tab"],
     ];
     for (NSArray<NSString *> *item in shortcuts) {
         [self.kbShortcutRow addArrangedSubview:[self shortcutButtonWithTitle:item[0] key:item[1]]];
@@ -729,7 +729,7 @@ static NSString *ldFormatSize(int64_t size) {
 - (void)applyInfo:(LDHelloInfo *)info {
     self.mode = [info.mode isEqualToString:@"control"] ? @"control" : @"view";
     self.currentFps = [LanDeskSession normalizeFps:info.fps];
-    self.hostTitleLabel.text = info.hostName.length > 0 ? info.hostName : @"Windows 电脑";
+    self.hostTitleLabel.text = info.hostName.length > 0 ? info.hostName : @"电脑";
     self.remoteView.controlEnabled = [self.mode isEqualToString:@"control"];
     if ([info.codec isEqualToString:@"h264"] && info.frameW > 0 && info.frameH > 0) {
         [self.remoteView setVideoActive:YES size:CGSizeMake(info.frameW, info.frameH)];
@@ -921,32 +921,32 @@ static NSString *ldFormatSize(int64_t size) {
             [weakSelf showKeyboardInput];
         });
     });
-    add([NSString stringWithFormat:@"刷新率（当前 %ld fps）", (long)self.currentFps], YES, ^{
+    add([NSString stringWithFormat:@"刷新率（当前 %ld 帧/秒）", (long)self.currentFps], YES, ^{
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             [weakSelf showFpsMenu];
         });
     });
-    add(@"复制 (Ctrl+C)", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"ctrl", @"c"]]; });
-    add(@"粘贴 (Ctrl+V)", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"ctrl", @"v"]]; });
-    add(@"剪切 (Ctrl+X)", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"ctrl", @"x"]]; });
-    add(@"撤销 (Ctrl+Z)", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"ctrl", @"z"]]; });
-    add(@"全选 (Ctrl+A)", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"ctrl", @"a"]]; });
-    add(@"保存 (Ctrl+S)", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"ctrl", @"s"]]; });
-    add(@"显示桌面 (Win+D)", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"win", @"d"]]; });
-    add(@"文件资源管理器 (Win+E)", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"win", @"e"]]; });
-    add(@"运行 (Win+R)", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"win", @"r"]]; });
-    add(@"锁定电脑 (Win+L)", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"win", @"l"]]; });
-    add(@"切换输入法 (Win+Space)", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"win", @"space"]]; });
-    add(@"关闭窗口 (Alt+F4)", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"alt", @"f4"]]; });
-    add(@"截图 (PrintScreen)", canControl, ^{ [[LanDeskSession sharedSession] sendKey:@"tap" key:@"printscreen"]; });
-    add(@"任务管理器 (Ctrl+Shift+Esc)", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"ctrl", @"shift", @"esc"]]; });
-    add(@"Alt + Tab 切换窗口", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"alt", @"tab"]]; });
-    add(@"发送 Win 键", canControl, ^{
+    add(@"复制", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"ctrl", @"c"]]; });
+    add(@"粘贴", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"ctrl", @"v"]]; });
+    add(@"剪切", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"ctrl", @"x"]]; });
+    add(@"撤销", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"ctrl", @"z"]]; });
+    add(@"全选", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"ctrl", @"a"]]; });
+    add(@"保存", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"ctrl", @"s"]]; });
+    add(@"显示桌面", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"win", @"d"]]; });
+    add(@"文件资源管理器", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"win", @"e"]]; });
+    add(@"运行", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"win", @"r"]]; });
+    add(@"锁定电脑", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"win", @"l"]]; });
+    add(@"切换输入法", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"win", @"space"]]; });
+    add(@"关闭窗口", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"alt", @"f4"]]; });
+    add(@"截图", canControl, ^{ [[LanDeskSession sharedSession] sendKey:@"tap" key:@"printscreen"]; });
+    add(@"任务管理器", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"ctrl", @"shift", @"esc"]]; });
+    add(@"切换窗口", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"alt", @"tab"]]; });
+    add(@"发送开始键", canControl, ^{
         [[LanDeskSession sharedSession] sendKey:@"tap" key:@"win"];
-        [weakSelf showHint:@"已发送 Win 键"];
+        [weakSelf showHint:@"已发送开始键"];
     });
-    add(@"Esc", canControl, ^{ [[LanDeskSession sharedSession] sendKey:@"tap" key:@"esc"]; });
-    add(@"Tab", canControl, ^{ [[LanDeskSession sharedSession] sendKey:@"tap" key:@"tab"]; });
+    add(@"退出键", canControl, ^{ [[LanDeskSession sharedSession] sendKey:@"tap" key:@"esc"]; });
+    add(@"制表键", canControl, ^{ [[LanDeskSession sharedSession] sendKey:@"tap" key:@"tab"]; });
     add(@"回车", canControl, ^{ [[LanDeskSession sharedSession] sendKey:@"tap" key:@"enter"]; });
     add(@"退格", canControl, ^{ [[LanDeskSession sharedSession] sendKey:@"tap" key:@"backspace"]; });
     add(@"右键单击", canControl, ^{
@@ -980,13 +980,13 @@ static NSString *ldFormatSize(int64_t size) {
 }
 
 - (void)showFpsMenu {
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"刷新率（当前 %ld fps）", (long)self.currentFps]
-                                                                   message:@"由控制端选择，默认 120 fps；带宽不足时自动降低码率并跳帧"
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"刷新率（当前 %ld 帧/秒）", (long)self.currentFps]
+                                                                   message:@"由控制端选择，默认 120 帧/秒；带宽不足时自动降低码率并跳帧"
                                                             preferredStyle:UIAlertControllerStyleActionSheet];
     __weak typeof(self) weakSelf = self;
     for (NSNumber *number in [LanDeskSession fpsOptions]) {
         NSInteger fps = number.integerValue;
-        NSString *title = [NSString stringWithFormat:@"%ld fps%@", (long)fps, fps == self.currentFps ? @" ✓" : @""];
+        NSString *title = [NSString stringWithFormat:@"%ld 帧/秒%@", (long)fps, fps == self.currentFps ? @" ✓" : @""];
         [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
             typeof(self) strongSelf = weakSelf;
             if (strongSelf == nil) {
@@ -996,7 +996,7 @@ static NSString *ldFormatSize(int64_t size) {
                 strongSelf.currentFps = fps;
                 [[NSUserDefaults standardUserDefaults] setInteger:fps forKey:@"last_fps"];
                 [[NSUserDefaults standardUserDefaults] synchronize];
-                [strongSelf showHint:[NSString stringWithFormat:@"已请求 %ld fps", (long)fps]];
+                [strongSelf showHint:[NSString stringWithFormat:@"已请求 %ld 帧/秒", (long)fps]];
             } else {
                 [strongSelf showHint:@"无法设置刷新率"];
             }
@@ -1197,7 +1197,7 @@ static NSString *ldFormatSize(int64_t size) {
 }
 
 - (void)session:(LanDeskSession *)session didUpdateStats:(CGFloat)fps kbps:(CGFloat)kbps {
-    self.statsLabel.text = [NSString stringWithFormat:@"%.0f fps · %.0f KB/s", fps, kbps];
+    self.statsLabel.text = [NSString stringWithFormat:@"%.0f 帧/秒 · %.0f 千字节/秒", fps, kbps];
 }
 
 - (void)session:(LanDeskSession *)session didReceiveClipboard:(NSString *)text {

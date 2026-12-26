@@ -10,7 +10,7 @@
 #import <unistd.h>
 
 static NSString *const kLDAppName = @"LanDesk";
-static NSString *const kLDVersion = @"2.0.0";
+static NSString *const kLDVersion = @"2.1.0";
 static NSString *const kLDDiscoveryMagic = @"LANDESK_DISCOVER_V1";
 static const NSInteger kLDDiscoveryPort = 8766;
 static const NSUInteger kLDMaxFrameSize = 8 * 1024 * 1024;
@@ -297,7 +297,7 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
     self.info = nil;
     self.lastClipboard = @"";
     self.requestedMode = [mode isEqualToString:@"control"] ? @"control" : @"view";
-    self.clientName = name.length > 0 ? name : @"iPhone";
+    self.clientName = name.length > 0 ? name : @"苹果手机";
     self.requestedFps = [LanDeskSession normalizeFps:fps];
     self.requestedCodec = @"h264";
     [self resetH264State];
@@ -306,10 +306,15 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
     _statsStart = CFAbsoluteTimeGetCurrent();
     [self notifyState:LDSessionStateConnecting message:@"正在连接…"];
 
-    NSString *urlString = [NSString stringWithFormat:@"ws://%@:%ld/", host, (long)port];
+    NSString *cleanHost = host;
+    if ([cleanHost hasPrefix:@"["] && [cleanHost hasSuffix:@"]"]) {
+        cleanHost = [cleanHost substringWithRange:NSMakeRange(1, cleanHost.length - 2)];
+    }
+    NSString *hostPart = [cleanHost containsString:@":"] ? [NSString stringWithFormat:@"[%@]", cleanHost] : cleanHost;
+    NSString *urlString = [NSString stringWithFormat:@"ws://%@:%ld/", hostPart, (long)port];
     NSURL *url = [NSURL URLWithString:urlString];
     if (url == nil) {
-        [self finishWithState:LDSessionStateError message:@"地址格式不正确，请检查 IP 和端口"];
+        [self finishWithState:LDSessionStateError message:@"地址格式不正确，请检查网络地址和端口"];
         return;
     }
     NSURLSessionConfiguration *config = [NSURLSessionConfiguration defaultSessionConfiguration];
@@ -370,7 +375,7 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
     switch (error.code) {
         case NSURLErrorCannotConnectToHost:
         case NSURLErrorCannotFindHost:
-            return @"连接被拒绝：请确认电脑已开启被控，且 IP 和端口正确";
+            return @"连接被拒绝：请确认电脑已开启被控，且网络地址和端口正确";
         case NSURLErrorTimedOut:
             return @"连接超时：请检查手机/电视与电脑是否在同一局域网，以及电脑防火墙是否放行";
         case NSURLErrorNotConnectedToInternet:
@@ -509,7 +514,7 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
 - (LDHelloInfo *)parseHello:(NSDictionary *)message {
     LDHelloInfo *hello = [[LDHelloInfo alloc] init];
     hello.clientId = ld_int(message[@"client_id"], 0);
-    hello.hostName = ld_string(message[@"host_name"], @"Windows 电脑");
+    hello.hostName = ld_string(message[@"host_name"], @"电脑");
     hello.mode = [ld_string(message[@"mode"], @"") isEqualToString:@"control"] ? @"control" : @"view";
     hello.requestedMode = [ld_string(message[@"requested_mode"], self.requestedMode) isEqualToString:@"control"] ? @"control" : @"view";
     hello.modeReason = ld_string(message[@"mode_reason"], @"");

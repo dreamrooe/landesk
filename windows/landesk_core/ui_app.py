@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import queue
 import sys
@@ -10,6 +11,7 @@ import threading
 import time
 import tkinter as tk
 from pathlib import Path
+from urllib.parse import unquote
 import webbrowser
 from tkinter import messagebox, simpledialog, ttk
 from typing import Optional
@@ -23,10 +25,14 @@ from .discovery import discover_hosts
 from .host_server import HostServer
 from .protocol import (
     CODECS,
+    CODEC_LABELS,
+    COLOR_LABELS,
     DEFAULT_FPS,
     DEFAULT_PERMISSIONS,
     DEFAULT_PORT,
+    QUALITY_LABELS,
     QUALITY_PRESETS,
+    RESOLUTION_LABELS,
     RESOLUTION_PRESETS,
     VERSION,
     normalize_codec,
@@ -46,18 +52,18 @@ from .security import (
     totp_code,
 )
 from .ui_viewer import ViewerWindow
-from .winapi import get_local_ips, set_clipboard_text
+from .winapi import format_host_port, get_clipboard_text, get_local_ips, get_local_ipv6, set_clipboard_text
 
 
 def _format_size(size: int) -> str:
     value = float(max(0, size))
-    for unit in ("B", "KB", "MB", "GB"):
-        if value < 1024.0 or unit == "GB":
-            if unit == "B":
-                return f"{int(value)} B"
+    for unit in ("字节", "千字节", "兆字节", "吉字节"):
+        if value < 1024.0 or unit == "吉字节":
+            if unit == "字节":
+                return f"{int(value)} 字节"
             return f"{value:.1f} {unit}"
         value /= 1024.0
-    return f"{value:.1f} GB"
+    return f"{value:.1f} 吉字节"
 
 
 def resource_path(relative: str) -> str:
@@ -100,6 +106,8 @@ class LanDeskApp:
         self._host_terminal_window = None
         self._host_terminal_text = None
         self._recent_hosts: list[dict] = []
+        self._device_entries: list[dict] = []
+        self._last_connect_target: tuple[str, int] = ("", DEFAULT_PORT)
 
         self._setup_window()
         self._build_ui()
@@ -113,14 +121,14 @@ class LanDeskApp:
             self._discovery_thread = threading.Thread(target=self._discovery_loop, name="LanDeskDiscoveryScan", daemon=True)
             self._discovery_thread.start()
         else:
-            self.discovery_status_label.configure(text="未发现电脑，可手动输入 IP 或点击刷新。", fg=T.MUTED)
+            self.discovery_status_label.configure(text="未发现电脑，可手动输入网络地址或点击刷新。", fg=T.MUTED)
 
     # ----------------------------------------------------------------- window
     def _setup_window(self) -> None:
-        self.root.title("LanDesk · 局域网远程桌面")
+        self.root.title("蓝桌 · 局域网远程桌面")
         self.root.configure(bg=T.BG)
-        self.root.minsize(980, 740)
-        self.center_window(self.root, 1080, 830)
+        self.root.minsize(1000, 760)
+        self.center_window(self.root, 1120, 880)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         if self.icon_path:
             try:
@@ -140,58 +148,155 @@ class LanDeskApp:
 
     # --------------------------------------------------------------------- UI
     def _build_ui(self) -> None:
-        header = tk.Frame(self.root, bg=T.BG)
-        header.pack(fill="x", padx=20, pady=(14, 10))
-        left = tk.Frame(header, bg=T.BG)
-        left.pack(side="left")
-        title_row = tk.Frame(left, bg=T.BG)
+        header = tk.Frame(self.root, bg=T.CARD, highlightbackground=T.BORDER, highlightthickness=1)
+        header.pack(fill="x")
+        header_inner = tk.Frame(header, bg=T.CARD)
+        header_inner.pack(fill="x", padx=18, pady=12)
+        brand = tk.Frame(header_inner, bg=T.CARD)
+        brand.pack(side="left")
+        title_row = tk.Frame(brand, bg=T.CARD)
         title_row.pack(anchor="w")
-        tk.Label(title_row, text="LanDesk", font=T.font(20, "bold"), fg=T.ACCENT, bg=T.BG).pack(side="left")
-        tk.Label(title_row, text=" 局域网远程桌面", font=T.font(16, "bold"), fg=T.TEXT, bg=T.BG).pack(side="left", pady=(4, 0))
+        tk.Label(title_row, text="蓝桌", font=T.font(20, "bold"), fg=T.ACCENT, bg=T.CARD).pack(side="left")
+        tk.Label(title_row, text=" 局域网远程桌面", font=T.font(14, "bold"), fg=T.TEXT, bg=T.CARD).pack(side="left", pady=(4, 0))
         tk.Label(
-            left,
-            text="Windows 被控 / 控制 / 仅观看  ·  Android / iOS 控制端  ·  仅限局域网",
+            brand,
+            text="电脑被控 / 控制 / 仅观看  ·  安卓 / 苹果手机控制端  ·  支持局域网与公网第六版地址",
             font=T.font(9),
             fg=T.MUTED,
-            bg=T.BG,
+            bg=T.CARD,
         ).pack(anchor="w", pady=(2, 0))
-        self.header_pill = T.make_pill(header, "被控未开启", fg=T.MUTED, bg="#1B2B42")
+        self.header_pill = T.make_pill(header_inner, "被控未开启", fg=T.MUTED, bg="#F1F5F9")
         self.header_pill.pack(side="right", pady=6)
 
         footer = tk.Label(
             self.root,
-            text=f"LanDesk v{VERSION} · 数据仅在局域网内传输 · 手机端仅作为控制端，不能被控",
+            text=f"蓝桌 v{VERSION} · 数据仅在设备之间传输 · 手机端仅作为控制端，不能被控",
             font=T.font(9),
-            fg="#64748B",
+            fg=T.MUTED,
             bg=T.BG,
         )
-        footer.pack(side="bottom", fill="x", padx=20, pady=(0, 10))
+        footer.pack(side="bottom", fill="x", padx=18, pady=(0, 8))
 
-        main = tk.Frame(self.root, bg=T.BG)
-        main.pack(fill="both", expand=True, padx=20, pady=(0, 8))
-        main.grid_columnconfigure(0, weight=1, uniform="col")
-        main.grid_columnconfigure(1, weight=1, uniform="col")
+        body = tk.Frame(self.root, bg=T.BG)
+        body.pack(fill="both", expand=True, padx=16, pady=(12, 8))
+        body.grid_columnconfigure(0, weight=0, minsize=300)
+        body.grid_columnconfigure(1, weight=1)
+        body.grid_rowconfigure(0, weight=1)
+
+        sidebar = tk.Frame(body, bg=T.CARD, highlightbackground=T.BORDER, highlightthickness=1)
+        sidebar.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
+        main = tk.Frame(body, bg=T.BG)
+        main.grid(row=0, column=1, sticky="nsew")
+        main.grid_columnconfigure(0, weight=1)
         main.grid_rowconfigure(0, weight=1)
+        main_scroll = T.ScrollableFrame(main, bg=T.BG)
+        main_scroll.grid(row=0, column=0, sticky="nsew")
+        main_body = main_scroll.body
 
-        host_card = T.make_card(main)
-        host_card.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
-        connect_card = T.make_card(main)
-        connect_card.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
-        self._build_host_card(host_card)
-        self._build_connect_card(connect_card)
+        self._build_sidebar(sidebar)
+        self._build_host_card(main_body)
+        self._build_connect_card(main_body)
+        self._build_clients_card(main_body)
 
-    def _build_host_card(self, card: tk.Frame) -> None:
+    def _build_sidebar(self, parent: tk.Frame) -> None:
+        outer = tk.Frame(parent, bg=T.CARD)
+        outer.pack(fill="both", expand=True)
+        scroll = T.ScrollableFrame(outer, bg=T.CARD)
+        scroll.pack(fill="both", expand=True)
+        body = tk.Frame(scroll.body, bg=T.CARD)
+        body.pack(fill="both", expand=True, padx=14, pady=14)
+        title_row = tk.Frame(body, bg=T.CARD)
+        title_row.pack(fill="x")
+        T.make_label(title_row, "发现的电脑", size=11, weight="bold").pack(side="left")
+        T.make_button(title_row, "刷新", self._on_refresh, kind="secondary", small=True).pack(side="right")
+        T.make_label(body, "同一局域网内的电脑会自动出现在这里，点击即可填入地址。", size=9, fg=T.MUTED, wraplength=260, justify="left").pack(anchor="w", pady=(4, 6))
+        self.hosts_list = tk.Listbox(
+            body,
+            height=6,
+            bg=T.FIELD,
+            fg=T.TEXT,
+            selectbackground="#DBEAFE",
+            selectforeground=T.ACCENT_DARK,
+            highlightthickness=1,
+            highlightbackground=T.BORDER,
+            highlightcolor=T.ACCENT,
+            relief="flat",
+            bd=0,
+            font=T.font(9),
+            activestyle="none",
+            exportselection=False,
+        )
+        self.hosts_list.pack(fill="both", expand=True)
+        self.hosts_list.bind("<<ListboxSelect>>", self._on_host_select)
+        self.hosts_list.bind("<Double-Button-1>", self._on_host_double_click)
+        self.discovery_status_label = T.make_label(body, "正在搜索局域网内的电脑…", size=9, fg=T.MUTED, wraplength=260, justify="left")
+        self.discovery_status_label.pack(anchor="w", pady=(6, 0))
+
+        recent_row = tk.Frame(body, bg=T.CARD)
+        recent_row.pack(fill="x", pady=(12, 0))
+        T.make_label(recent_row, "最近 / 收藏", size=9, fg=T.MUTED).pack(anchor="w")
+        self.recent_var = tk.StringVar(value="（暂无）")
+        self.recent_menu = tk.OptionMenu(recent_row, self.recent_var, "（暂无）", command=self._on_recent_select)
+        self.recent_menu.configure(
+            bg=T.FIELD, fg=T.TEXT, activebackground=T.CARD_ALT, activeforeground=T.TEXT,
+            highlightthickness=1, highlightbackground=T.BORDER, highlightcolor=T.ACCENT,
+            relief="flat", bd=0, font=T.font(9), width=24, cursor="hand2",
+        )
+        self.recent_menu["menu"].configure(bg=T.CARD, fg=T.TEXT, activebackground=T.ACCENT_DARK, activeforeground=T.WHITE, font=T.font(9))
+        self.recent_menu.pack(fill="x", pady=(4, 0))
+        T.make_button(recent_row, "收藏当前地址", self._on_toggle_favorite, kind="ghost", small=True).pack(anchor="w", pady=(6, 0))
+        self._refresh_recent_menu()
+
+        devices_title = tk.Frame(body, bg=T.CARD)
+        devices_title.pack(fill="x", pady=(14, 0))
+        T.make_label(devices_title, "连接过的设备", size=11, weight="bold").pack(side="left")
+        T.make_label(devices_title, "按设备名识别", size=9, fg=T.MUTED).pack(side="right")
+        T.make_label(body, "同一台设备换了网络地址仍算同一台；可设置别名和备注，双击即可编辑。", size=9, fg=T.MUTED, wraplength=260, justify="left").pack(anchor="w", pady=(4, 6))
+        self.devices_list = tk.Listbox(
+            body,
+            height=6,
+            bg=T.FIELD,
+            fg=T.TEXT,
+            selectbackground="#DBEAFE",
+            selectforeground=T.ACCENT_DARK,
+            highlightthickness=1,
+            highlightbackground=T.BORDER,
+            highlightcolor=T.ACCENT,
+            relief="flat",
+            bd=0,
+            font=T.font(9),
+            activestyle="none",
+            exportselection=False,
+        )
+        self.devices_list.pack(fill="x")
+        self.devices_list.bind("<<ListboxSelect>>", self._on_device_select)
+        self.devices_list.bind("<Double-Button-1>", lambda _e: self._on_edit_device())
+        dev_btns = tk.Frame(body, bg=T.CARD)
+        dev_btns.pack(fill="x", pady=(6, 0))
+        T.make_button(dev_btns, "填入地址", self._on_device_select, kind="secondary", small=True).pack(side="left")
+        T.make_button(dev_btns, "编辑别名/备注", self._on_edit_device, kind="secondary", small=True).pack(side="left", padx=(6, 0))
+        self._refresh_devices_list()
+
+        bottom = tk.Frame(body, bg=T.CARD)
+        bottom.pack(fill="x", pady=(14, 0))
+        T.make_button(bottom, "被控设置", self._open_host_settings, kind="secondary", small=True).pack(fill="x")
+        T.make_button(bottom, "连接设置", self._open_client_settings, kind="secondary", small=True).pack(fill="x", pady=(6, 0))
+        T.make_button(bottom, "检查更新", self._open_releases, kind="ghost", small=True).pack(fill="x", pady=(6, 0))
+
+    def _build_host_card(self, parent: tk.Frame) -> None:
+        card = T.make_card(parent)
+        card.pack(fill="x", pady=(0, 12))
         body = tk.Frame(card, bg=T.CARD)
-        body.pack(fill="both", expand=True, padx=18, pady=16)
+        body.pack(fill="x", padx=18, pady=16)
 
         title_row = tk.Frame(body, bg=T.CARD)
         title_row.pack(fill="x")
         T.make_label(title_row, "本机被控端", size=13, weight="bold").pack(side="left")
         T.make_button(title_row, "安全与高级设置", self._open_host_settings, kind="secondary", small=True).pack(side="right")
-        T.make_label(title_row, "仅限局域网", size=9, fg=T.MUTED).pack(side="right", padx=(0, 8))
+        T.make_label(title_row, "局域网 + 公网第六版地址", size=9, fg=T.MUTED).pack(side="right", padx=(0, 8))
 
         status_row = tk.Frame(body, bg=T.CARD)
-        status_row.pack(fill="x", pady=(12, 10))
+        status_row.pack(fill="x", pady=(12, 8))
         self.host_status_label = T.make_label(status_row, "未开启", size=12, weight="bold", fg=T.MUTED)
         self.host_status_label.pack(side="left")
         self.host_toggle_btn = T.make_button(status_row, "开启被控", self._on_host_toggle, kind="success")
@@ -212,166 +317,85 @@ class LanDeskApp:
         self.copy_addr_btn = T.make_button(addr_row, "复制", self._on_copy_addr, kind="ghost", small=True)
         self.copy_addr_btn.pack(side="right", anchor="n")
 
-        T.make_label(info, "服务端口", size=9, fg=T.MUTED).grid(row=2, column=0, sticky="w", pady=4)
+        T.make_label(info, "公网第六版地址", size=9, fg=T.MUTED).grid(row=2, column=0, sticky="nw", pady=4)
+        ipv6_row = tk.Frame(info, bg=T.CARD)
+        ipv6_row.grid(row=2, column=1, sticky="ew", padx=(12, 0), pady=4)
+        self.ipv6_label = T.make_label(ipv6_row, "", size=9, weight="bold", fg=T.BLUE, justify="left", wraplength=420)
+        self.ipv6_label.pack(side="left", anchor="w")
+        self.copy_v6_btn = T.make_button(ipv6_row, "复制第六版地址", self._on_copy_ipv6, kind="ghost", small=True)
+        self.copy_v6_btn.pack(side="right", anchor="n")
+
+        T.make_label(info, "服务端口", size=9, fg=T.MUTED).grid(row=3, column=0, sticky="w", pady=4)
         port_row = tk.Frame(info, bg=T.CARD)
-        port_row.grid(row=2, column=1, sticky="w", padx=(12, 0), pady=4)
+        port_row.grid(row=3, column=1, sticky="w", padx=(12, 0), pady=4)
         self.host_port_var = tk.StringVar(value=str(self.cfg.get("port", DEFAULT_PORT)))
         self.host_port_entry = T.make_entry(port_row, self.host_port_var, width=7)
         self.host_port_entry.pack(side="left", ipady=4)
         T.make_label(port_row, "修改端口需先停止被控", size=9, fg=T.MUTED).pack(side="left", padx=(8, 0))
         self.host_port_var.trace_add("write", lambda *_: self._update_addr_label())
 
-        T.make_label(info, "访问方式", size=9, fg=T.MUTED).grid(row=3, column=0, sticky="w", pady=4)
-        T.make_label(info, "无需密码，局域网内直接连接", size=10, weight="bold").grid(row=3, column=1, sticky="w", padx=(12, 0), pady=4)
+        T.make_label(info, "访问方式", size=9, fg=T.MUTED).grid(row=4, column=0, sticky="w", pady=4)
+        self.access_label = T.make_label(info, "无需密码，局域网内直接连接", size=10, weight="bold")
+        self.access_label.grid(row=4, column=1, sticky="w", padx=(12, 0), pady=4)
 
         self.allow_control_var = tk.BooleanVar(value=bool(self.cfg.get("allow_control", True)))
         allow_row = tk.Frame(body, bg=T.CARD)
         allow_row.pack(fill="x", pady=(10, 0))
-        tk.Checkbutton(
-            allow_row,
-            text="允许控制端操作鼠标键盘",
-            variable=self.allow_control_var,
-            command=self._on_allow_control_toggle,
-            bg=T.CARD,
-            fg=T.TEXT,
-            activebackground=T.CARD,
-            activeforeground=T.TEXT,
-            selectcolor=T.FIELD,
-            highlightthickness=0,
-            bd=0,
-            font=T.font(10),
-            cursor="hand2",
-        ).pack(anchor="w")
-        T.make_label(allow_row, "关闭后，所有已连接和新建连接都会被强制降为仅观看。", size=9, fg=T.MUTED).pack(anchor="w", padx=(24, 0))
-        self.host_note_label = T.make_label(body, "", size=9, fg=T.ACCENT)
-        self.host_note_label.pack(anchor="w", pady=(4, 0))
-
-        tk.Frame(body, bg=T.BORDER, height=1).pack(fill="x", pady=(8, 10))
-
-        clients_title = tk.Frame(body, bg=T.CARD)
-        clients_title.pack(fill="x")
-        T.make_label(clients_title, "已连接设备", size=11, weight="bold").pack(side="left")
-        self.clients_count_label = T.make_label(clients_title, "0 台", size=9, fg=T.MUTED)
-        self.clients_count_label.pack(side="left", padx=(8, 0))
-
-        self.clients_list = tk.Listbox(
-            body,
-            height=4,
-            bg=T.FIELD,
-            fg=T.TEXT,
-            selectbackground=T.ACCENT_DARK,
-            selectforeground=T.WHITE,
-            highlightthickness=1,
-            highlightbackground=T.BORDER,
-            highlightcolor=T.BORDER,
-            relief="flat",
-            bd=0,
-            font=T.font(9),
-            activestyle="none",
-            exportselection=False,
-        )
-        self.clients_list.pack(fill="x", pady=(6, 0))
-        self.clients_empty_label = T.make_label(body, "暂无设备连接", size=9, fg="#64748B")
-        self.clients_empty_label.pack(anchor="w", pady=(4, 0))
-
-        client_btns = tk.Frame(body, bg=T.CARD)
-        client_btns.pack(fill="x", pady=(8, 0))
-        self.kick_btn = T.make_button(client_btns, "断开所选", self._on_disconnect_selected, kind="danger", small=True)
-        self.kick_btn.pack(side="left")
-        self.kick_all_btn = T.make_button(client_btns, "全部断开", self._on_disconnect_all, kind="ghost", small=True)
-        self.kick_all_btn.pack(side="left", padx=(6, 0))
-        T.make_button(client_btns, "聊天", self._open_host_chat, kind="secondary", small=True).pack(side="left", padx=(6, 0))
-        T.make_button(client_btns, "终端记录", self._open_host_terminal, kind="secondary", small=True).pack(side="left", padx=(6, 0))
-        self.open_receive_btn = T.make_button(
-            client_btns, "打开接收文件夹", self._on_open_receive_folder, kind="secondary", small=True
-        )
-        self.open_receive_btn.pack(side="right")
-
-        self.receive_label = T.make_label(
-            body,
-            f"文件接收目录：{receive_dir()}",
-            size=9,
-            fg=T.MUTED,
-            wraplength=430,
-            justify="left",
-        )
-        self.receive_label.pack(anchor="w", pady=(8, 0))
-
+        allow_text = tk.Frame(allow_row, bg=T.CARD)
+        allow_text.pack(side="left", fill="x", expand=True)
+        T.make_label(allow_text, "允许控制端操作鼠标键盘", size=10, weight="bold").pack(anchor="w")
+        T.make_label(allow_text, "关闭后，所有已连接和新建连接都会被强制降为仅观看；开启后控制端才能移动鼠标、点击和打字。", size=9, fg=T.MUTED, wraplength=600, justify="left").pack(anchor="w", pady=(2, 0))
+        T.ToggleSwitch(allow_row, self.allow_control_var, command=self._on_allow_control_toggle, bg=T.CARD).pack(side="right", anchor="n", padx=(8, 0))
         T.make_label(
             body,
-            "同一时间仅允许一个控制端，其余自动降为仅观看。剪贴板自动双向同步；文件保存到上面的接收目录。刷新率由控制端选择（默认 120 fps，可选 60–240 fps）；带宽不足时自动降低码率并跳帧，分辨率保持不变。",
+            "公网第六版地址可直接连接；未开启加密传输时数据不加密，建议在“安全与高级设置”中开启加密传输。",
             size=9,
-            fg=T.MUTED,
-            wraplength=430,
+            fg=T.AMBER,
+            wraplength=620,
             justify="left",
         ).pack(anchor="w", pady=(6, 0))
+        self.host_note_label = T.make_label(body, "", size=9, fg=T.ACCENT, wraplength=620, justify="left")
+        self.host_note_label.pack(anchor="w", pady=(4, 0))
 
-    def _build_connect_card(self, card: tk.Frame) -> None:
+    def _build_connect_card(self, parent: tk.Frame) -> None:
+        card = T.make_card(parent)
+        card.pack(fill="x", pady=(0, 12))
         body = tk.Frame(card, bg=T.CARD)
-        body.pack(fill="both", expand=True, padx=18, pady=16)
+        body.pack(fill="x", padx=18, pady=16)
 
         title_row = tk.Frame(body, bg=T.CARD)
         title_row.pack(fill="x")
         T.make_label(title_row, "连接其他电脑", size=13, weight="bold").pack(side="left")
-        T.make_button(title_row, "刷新", self._on_refresh, kind="secondary", small=True).pack(side="right")
-        T.make_button(title_row, "连接设置", self._open_client_settings, kind="secondary", small=True).pack(side="right", padx=(0, 6))
-
-        T.make_label(body, "发现的电脑", size=9, fg=T.MUTED).pack(anchor="w", pady=(12, 4))
-        self.hosts_list = tk.Listbox(
-            body,
-            height=5,
-            bg=T.FIELD,
-            fg=T.TEXT,
-            selectbackground=T.ACCENT_DARK,
-            selectforeground=T.WHITE,
-            highlightthickness=1,
-            highlightbackground=T.BORDER,
-            highlightcolor=T.BORDER,
-            relief="flat",
-            bd=0,
-            font=T.font(9),
-            activestyle="none",
-            exportselection=False,
-        )
-        self.hosts_list.pack(fill="x")
-        self.hosts_list.bind("<<ListboxSelect>>", self._on_host_select)
-        self.hosts_list.bind("<Double-Button-1>", self._on_host_double_click)
-        self.discovery_status_label = T.make_label(body, "正在搜索局域网内的电脑…", size=9, fg=T.MUTED)
-        self.discovery_status_label.pack(anchor="w", pady=(4, 0))
-
-        recent_row = tk.Frame(body, bg=T.CARD)
-        recent_row.pack(fill="x", pady=(8, 0))
-        T.make_label(recent_row, "最近 / 收藏", size=9, fg=T.MUTED).pack(side="left")
-        self.recent_var = tk.StringVar(value="（暂无）")
-        self.recent_menu = tk.OptionMenu(recent_row, self.recent_var, "（暂无）", command=self._on_recent_select)
-        self.recent_menu.configure(
-            bg=T.FIELD, fg=T.TEXT, activebackground=T.CARD_ALT, activeforeground=T.TEXT,
-            highlightthickness=1, highlightbackground=T.BORDER, highlightcolor=T.ACCENT,
-            relief="flat", bd=0, font=T.font(9), width=24, cursor="hand2",
-        )
-        self.recent_menu["menu"].configure(bg=T.FIELD, fg=T.TEXT, activebackground=T.ACCENT_DARK, activeforeground=T.WHITE, font=T.font(9))
-        self.recent_menu.pack(side="left", padx=(8, 0))
-        T.make_button(recent_row, "收藏当前", self._on_toggle_favorite, kind="ghost", small=True).pack(side="right")
-        self._refresh_recent_menu()
+        T.make_button(title_row, "连接设置", self._open_client_settings, kind="secondary", small=True).pack(side="right")
 
         form = tk.Frame(body, bg=T.CARD)
-        form.pack(fill="x", pady=(10, 0))
+        form.pack(fill="x", pady=(12, 0))
         form.grid_columnconfigure(1, weight=1)
 
-        T.make_label(form, "IP 地址", size=9, fg=T.MUTED).grid(row=0, column=0, sticky="w", pady=4)
+        T.make_label(form, "网络地址", size=9, fg=T.MUTED).grid(row=0, column=0, sticky="w", pady=4)
         ip_row = tk.Frame(form, bg=T.CARD)
         ip_row.grid(row=0, column=1, sticky="ew", padx=(12, 0), pady=4)
         self.ip_var = tk.StringVar(value=str(self.cfg.get("last_host", "")))
-        self.ip_entry = T.make_entry(ip_row, self.ip_var, width=18)
+        self.ip_entry = T.make_entry(ip_row, self.ip_var, width=22)
         self.ip_entry.pack(side="left", fill="x", expand=True, ipady=4)
-        T.make_label(ip_row, "端口", size=9, fg=T.MUTED).pack(side="left", padx=(10, 4))
+        self.paste_addr_btn = T.make_button(ip_row, "粘贴地址", self._on_paste_addr, kind="secondary", small=True)
+        self.paste_addr_btn.pack(side="left", padx=(6, 0))
+        T.make_label(ip_row, "端口", size=9, fg=T.MUTED).pack(side="left", padx=(8, 4))
         self.port_var = tk.StringVar(value=str(self.cfg.get("last_port", DEFAULT_PORT)))
-        self.port_entry = T.make_entry(ip_row, self.port_var, width=7)
+        self.port_entry = T.make_entry(ip_row, self.port_var, width=6)
         self.port_entry.pack(side="left", ipady=4)
+        T.make_label(
+            form,
+            "支持局域网地址或公网第六版地址（例如 2408:...）。复制对方的地址后点“粘贴地址”，会自动填入地址和端口。",
+            size=9,
+            fg=T.MUTED,
+            wraplength=620,
+            justify="left",
+        ).grid(row=1, column=1, sticky="w", padx=(12, 0), pady=(0, 4))
 
-        T.make_label(form, "连接模式", size=9, fg=T.MUTED).grid(row=1, column=0, sticky="nw", pady=6)
+        T.make_label(form, "连接模式", size=9, fg=T.MUTED).grid(row=2, column=0, sticky="nw", pady=6)
         mode_box = tk.Frame(form, bg=T.CARD)
-        mode_box.grid(row=1, column=1, sticky="w", padx=(12, 0), pady=6)
+        mode_box.grid(row=2, column=1, sticky="w", padx=(12, 0), pady=6)
         self.mode_var = tk.StringVar(value=normalize_mode(self.cfg.get("last_mode", "control")))
         for text, value in (("控制模式", "control"), ("仅观看模式", "view")):
             tk.Radiobutton(
@@ -390,26 +414,79 @@ class LanDeskApp:
                 font=T.font(10),
                 cursor="hand2",
             ).pack(side="left", padx=(0, 14))
-        self.mode_desc_label = T.make_label(form, "", size=9, fg=T.MUTED, wraplength=390, justify="left")
-        self.mode_desc_label.grid(row=2, column=1, sticky="w", padx=(12, 0), pady=(0, 4))
+        self.mode_desc_label = T.make_label(form, "", size=9, fg=T.MUTED, wraplength=600, justify="left")
+        self.mode_desc_label.grid(row=3, column=1, sticky="w", padx=(12, 0), pady=(0, 4))
 
         self.connect_btn = T.make_button(body, "连接", self._on_connect, kind="primary")
         self.connect_btn.pack(fill="x", pady=(12, 0), ipady=3)
-        self.connect_status_label = T.make_label(body, "", size=9, fg=T.MUTED, wraplength=430, justify="left")
+        self.connect_status_label = T.make_label(body, "", size=9, fg=T.MUTED, wraplength=620, justify="left")
         self.connect_status_label.pack(anchor="w", pady=(6, 0))
 
+        tips = tk.Frame(body, bg="#F8FAFC", highlightbackground=T.BORDER, highlightthickness=1)
+        tips.pack(fill="x", pady=(12, 0))
+        T.make_label(tips, "连接提示", size=10, weight="bold", bg="#F8FAFC").pack(anchor="w", padx=12, pady=(10, 4))
+        for line in (
+            "· 使用公网第六版地址连接时，如果未开启加密传输，会先提醒确认；建议在“连接设置”中开启加密传输。",
+            "· 安卓 / 苹果手机安装后，同样输入这里显示的网络地址和端口连接；手机端只能作为控制端，不能被控。",
+            "· 直接打字已改为文字直送，中文、英文和符号不再错位；也可以点“发送文字”批量发送。",
+        ):
+            T.make_label(tips, line, size=9, fg=T.MUTED, bg="#F8FAFC", wraplength=620, justify="left").pack(anchor="w", padx=12, pady=(0, 4))
+        tk.Frame(tips, bg="#F8FAFC", height=6).pack()
+
+    def _build_clients_card(self, parent: tk.Frame) -> None:
+        card = T.make_card(parent)
+        card.pack(fill="x", pady=(0, 12))
+        body = tk.Frame(card, bg=T.CARD)
+        body.pack(fill="x", padx=18, pady=16)
+        title_row = tk.Frame(body, bg=T.CARD)
+        title_row.pack(fill="x")
+        T.make_label(title_row, "已连接设备", size=13, weight="bold").pack(side="left")
+        self.clients_count_label = T.make_label(title_row, "0 台", size=9, fg=T.MUTED)
+        self.clients_count_label.pack(side="left", padx=(8, 0))
+        self.clients_list = tk.Listbox(
+            body,
+            height=4,
+            bg=T.FIELD,
+            fg=T.TEXT,
+            selectbackground="#DBEAFE",
+            selectforeground=T.ACCENT_DARK,
+            highlightthickness=1,
+            highlightbackground=T.BORDER,
+            highlightcolor=T.ACCENT,
+            relief="flat",
+            bd=0,
+            font=T.font(9),
+            activestyle="none",
+            exportselection=False,
+        )
+        self.clients_list.pack(fill="x", pady=(8, 0))
+        self.clients_empty_label = T.make_label(body, "暂无设备连接", size=9, fg=T.MUTED)
+        self.clients_empty_label.pack(anchor="w", pady=(4, 0))
+        client_btns = tk.Frame(body, bg=T.CARD)
+        client_btns.pack(fill="x", pady=(8, 0))
+        self.kick_btn = T.make_button(client_btns, "断开所选", self._on_disconnect_selected, kind="danger", small=True)
+        self.kick_btn.pack(side="left")
+        self.kick_all_btn = T.make_button(client_btns, "全部断开", self._on_disconnect_all, kind="ghost", small=True)
+        self.kick_all_btn.pack(side="left", padx=(6, 0))
+        T.make_button(client_btns, "聊天", self._open_host_chat, kind="secondary", small=True).pack(side="left", padx=(6, 0))
+        T.make_button(client_btns, "终端记录", self._open_host_terminal, kind="secondary", small=True).pack(side="left", padx=(6, 0))
+        self.open_receive_btn = T.make_button(client_btns, "打开接收文件夹", self._on_open_receive_folder, kind="secondary", small=True)
+        self.open_receive_btn.pack(side="right")
+        self.receive_label = T.make_label(body, f"文件接收目录：{receive_dir()}", size=9, fg=T.MUTED, wraplength=620, justify="left")
+        self.receive_label.pack(anchor="w", pady=(8, 0))
         T.make_label(
             body,
-            "安卓 / iOS 设备安装后，同样输入这里显示的 IP 和端口连接；手机端只能作为控制端，不能被控。",
+            "同一时间仅允许一个控制端，其余自动降为仅观看。剪贴板自动双向同步；文件保存到上面的接收目录。刷新率由控制端选择（默认 120 帧/秒，可选 60–240 帧/秒）；带宽不足时自动降低码率并跳帧，分辨率保持不变。",
             size=9,
             fg=T.MUTED,
-            wraplength=430,
+            wraplength=620,
             justify="left",
-        ).pack(anchor="w", pady=(10, 0))
+        ).pack(anchor="w", pady=(6, 0))
 
     # ------------------------------------------------------------- host actions
     def _update_addr_label(self) -> None:
         ips = get_local_ips()
+        ipv6s = [ip for ip in get_local_ipv6() if self._is_public_ipv6(ip)]
         port_text = self.host_port_var.get().strip()
         try:
             port = int(port_text)
@@ -419,13 +496,139 @@ class LanDeskApp:
             port = DEFAULT_PORT
         display_name = str(self.cfg.get("device_alias") or "").strip() or self.host_name
         self._self_filter = (display_name, port)
+        self._current_ipv6s = ipv6s
         if ips:
-            self.addr_label.configure(text="\n".join(f"{ip}:{port}" for ip in ips))
+            self.addr_label.configure(text="\n".join(format_host_port(ip, port) for ip in ips))
         else:
-            self.addr_label.configure(text="未检测到局域网 IP")
+            self.addr_label.configure(text="未检测到局域网地址")
+        if ipv6s:
+            self.ipv6_label.configure(text="\n".join(format_host_port(ip, port) for ip in ipv6s), fg=T.BLUE)
+        else:
+            self.ipv6_label.configure(text="未检测到公网第六版地址", fg=T.MUTED)
+        password = str(self.cfg.get("password") or "")
+        tls = bool(self.cfg.get("tls", False))
+        if password and tls:
+            access = "需要访问密码 · 已开启加密传输"
+        elif password:
+            access = "需要访问密码 · 未加密"
+        elif tls:
+            access = "无需密码 · 已开启加密传输"
+        else:
+            access = "无需密码，局域网内直接连接"
+        try:
+            self.access_label.configure(text=access)
+        except tk.TclError:
+            pass
         if not self.host_running:
             self.cfg["port"] = port
             save_config(self.cfg)
+
+    @staticmethod
+    def _is_public_ipv6(ip: str) -> bool:
+        value = str(ip or "").strip().split("%")[0].lower()
+        if ":" not in value:
+            return False
+        if value in ("::", "::1") or value.startswith(("fe80:", "fc", "fd", "ff")):
+            return False
+        try:
+            addr = ipaddress.ip_address(value)
+        except ValueError:
+            return False
+        return addr.version == 6 and addr.is_global and not addr.is_loopback and not addr.is_link_local and not addr.is_multicast
+
+    @staticmethod
+    def _parse_address_text(text: str):
+        raw = str(text or "").strip()
+        if not raw:
+            return None
+        line = next((item.strip() for item in raw.splitlines() if item.strip()), "")
+        if not line:
+            return None
+        tls = None
+        password = None
+        if "://" in line:
+            scheme, rest = line.split("://", 1)
+            scheme = scheme.lower()
+            if scheme in ("landesk", "landesk+tls"):
+                tls = scheme == "landesk+tls"
+                if "?" in rest:
+                    rest, query = rest.split("?", 1)
+                    for part in query.split("&"):
+                        if part.startswith("password="):
+                            password = unquote(part[9:])
+                line = rest.rstrip("/")
+        line = line.split("/", 1)[0].strip()
+        if not line:
+            return None
+        host = ""
+        port = None
+        if line.startswith("["):
+            end = line.find("]")
+            if end == -1:
+                return None
+            host = line[1:end].strip()
+            rest = line[end + 1:].strip()
+            if rest.startswith(":"):
+                port = rest[1:].strip()
+        else:
+            try:
+                ipaddress.ip_address(line)
+                host = line
+            except ValueError:
+                if ":" in line:
+                    head, tail = line.rsplit(":", 1)
+                    if tail.isdigit():
+                        host = head.strip().strip("[]")
+                        port = tail
+                    else:
+                        host = line
+                else:
+                    host = line
+        if not host:
+            return None
+        port_value = None
+        if port:
+            try:
+                port_value = int(port)
+            except ValueError:
+                port_value = None
+        return host, port_value, tls, password
+
+    def _on_copy_ipv6(self) -> None:
+        ipv6s = list(getattr(self, "_current_ipv6s", []) or [])
+        if not ipv6s:
+            self._set_host_note("未检测到公网第六版地址，请确认路由器已开启第六版网络。", T.AMBER)
+            return
+        try:
+            port = int(self.host_port_var.get().strip())
+        except ValueError:
+            port = DEFAULT_PORT
+        text = "\n".join(format_host_port(ip, port) for ip in ipv6s)
+        if set_clipboard_text(text):
+            self._set_host_note("已复制公网第六版地址和端口，可直接发给对方粘贴。", T.ACCENT)
+        else:
+            self._set_host_note("复制失败，请手动记录地址。", T.RED)
+
+    def _on_paste_addr(self) -> None:
+        try:
+            text = get_clipboard_text()
+        except Exception:
+            text = ""
+        parsed = self._parse_address_text(text)
+        if parsed is None:
+            self._set_connect_status("剪贴板为空或没有可识别的地址，请先复制对方的地址和端口。", T.RED)
+            return
+        host, port, tls, _password = parsed
+        self.ip_var.set(host)
+        if port and 1 <= port <= 65535:
+            self.port_var.set(str(port))
+        display = format_host_port(host, port or self.port_var.get().strip() or DEFAULT_PORT)
+        if ":" in host and not bool(self.cfg.get("tls", False)):
+            self._set_connect_status(f"已粘贴 {display}；这是公网第六版地址，连接前会提醒是否开启加密传输。", T.AMBER)
+        elif tls:
+            self._set_connect_status(f"已粘贴 {display}；该地址要求加密传输，请确认连接设置已开启加密传输。", T.ACCENT)
+        else:
+            self._set_connect_status(f"已粘贴地址和端口：{display}，点击连接即可。", T.ACCENT)
 
     def _set_host_note(self, text: str, fg: str = T.ACCENT) -> None:
         self.host_note_label.configure(text=text, fg=fg)
@@ -445,7 +648,7 @@ class LanDeskApp:
     def _refresh_host_status(self) -> None:
         if not self.host_running:
             self.host_status_label.configure(text="未开启", fg=T.MUTED)
-            self.header_pill.configure(text="被控未开启", fg=T.MUTED, bg="#1B2B42")
+            self.header_pill.configure(text="被控未开启", fg=T.MUTED, bg="#F1F5F9")
             return
         clients = len(self._clients_snapshot)
         controller = self._host_status.get("controller") or ""
@@ -454,13 +657,13 @@ class LanDeskApp:
         quality_text = f" · 画质 {quality}%" if quality < 100 else ""
         if clients == 0:
             self.host_status_label.configure(text="已开启 · 等待连接", fg=T.ACCENT)
-            self.header_pill.configure(text="被控中 · 等待连接", fg=T.ACCENT, bg="#0E2A3D")
+            self.header_pill.configure(text="被控中 · 等待连接", fg=T.ACCENT_DARK, bg="#DBEAFE")
         elif controller:
-            self.host_status_label.configure(text=f"正在被控 · {clients} 个连接 · {fps:.0f} fps{quality_text}", fg=T.GREEN)
-            self.header_pill.configure(text=f"正在被控 · {clients} 个连接", fg="#052E16", bg=T.GREEN)
+            self.host_status_label.configure(text=f"正在被控 · {clients} 个连接 · {fps:.0f} 帧/秒{quality_text}", fg=T.GREEN)
+            self.header_pill.configure(text=f"正在被控 · {clients} 个连接", fg="#166534", bg="#DCFCE7")
         else:
-            self.host_status_label.configure(text=f"正在观看 · {clients} 个连接 · {fps:.0f} fps{quality_text}", fg=T.BLUE)
-            self.header_pill.configure(text=f"正在观看 · {clients} 个连接", fg="#0B2233", bg=T.BLUE)
+            self.host_status_label.configure(text=f"正在观看 · {clients} 个连接 · {fps:.0f} 帧/秒{quality_text}", fg=T.BLUE)
+            self.header_pill.configure(text=f"正在观看 · {clients} 个连接", fg=T.ACCENT_DARK, bg="#DBEAFE")
 
     def _refresh_clients_ui(self) -> None:
         snapshot = self._clients_snapshot
@@ -481,7 +684,7 @@ class LanDeskApp:
             else:
                 mode_text = "仅观看"
             client_fps = client.get("fps", DEFAULT_FPS)
-            self.clients_list.insert(tk.END, f"{client['name']}  ·  {client['ip']}  ·  {mode_text}  ·  {client_fps} fps")
+            self.clients_list.insert(tk.END, f"{client['name']}  ·  {client['ip']}  ·  {mode_text}  ·  {client_fps} 帧/秒")
         if selected_index is not None and selected_index < len(snapshot):
             self.clients_list.selection_set(selected_index)
         self.clients_count_label.configure(text=f"{len(snapshot)} 台")
@@ -550,7 +753,7 @@ class LanDeskApp:
         self._clients_snapshot = []
         self._host_status = {"fps": 0, "target_fps": DEFAULT_FPS, "quality": 90, "clients": 0, "controller": "", "kbps": 0}
         self._refresh_host_ui()
-        self._set_host_note("被控已开启。若其他设备连不上，请在 Windows 防火墙中允许 LanDesk 访问专用网络。", T.GREEN)
+        self._set_host_note("被控已开启。局域网和公网第六版地址均可连接；若其他设备连不上，请在防火墙中允许蓝桌访问网络。", T.GREEN)
         self._discovery_wake.set()
 
     def _stop_host(self) -> None:
@@ -626,7 +829,7 @@ class LanDeskApp:
     def _on_mode_change(self, save: bool = True) -> None:
         mode = normalize_mode(self.mode_var.get())
         if mode == "control":
-            text = "可操作远端鼠标键盘、拖拽发送文件，剪贴板自动双向同步；若已有其他控制端，会自动降为仅观看。"
+            text = "可操作远端鼠标键盘、拖拽发送文件，剪贴板自动双向同步；若已有其他控制端，会自动降为仅观看。使用公网第六版地址连接时会提醒开启加密传输。"
         else:
             text = "只接收远端画面和剪贴板，不向远端发送任何鼠标、键盘、文件或剪贴板操作。"
         self.mode_desc_label.configure(text=text)
@@ -664,9 +867,11 @@ class LanDeskApp:
         if self._connecting or self.viewer is not None:
             return
         ip = self.ip_var.get().strip()
+        if ip.startswith("[") and ip.endswith("]"):
+            ip = ip[1:-1].strip()
         port_text = self.port_var.get().strip()
         if not ip:
-            self._set_connect_status("请输入电脑的 IP 地址，或从上方列表选择发现的电脑。", T.RED)
+            self._set_connect_status("请输入电脑的网络地址，或从上方列表选择发现的电脑。", T.RED)
             return
         try:
             port = int(port_text)
@@ -676,16 +881,38 @@ class LanDeskApp:
         if not (1 <= port <= 65535):
             self._set_connect_status("端口必须是 1-65535 的数字。", T.RED)
             return
+        is_ipv6 = ":" in ip
+        tls_enabled = bool(self.cfg.get("tls", False))
+        if is_ipv6 and not tls_enabled:
+            confirmed = messagebox.askyesno(
+                "公网连接安全提醒",
+                "你正在通过公网第六版地址连接，但当前没有开启加密传输。\n\n"
+                "画面、键盘输入、剪贴板和文件内容可能被网络中的其他人截获。\n"
+                "建议先到“连接设置”中开启加密传输。\n\n"
+                "仍要继续连接吗？",
+                parent=self.root,
+            )
+            if not confirmed:
+                self._set_connect_status("已取消连接。建议先在“连接设置”中开启加密传输。", T.AMBER)
+                return
         mode = normalize_mode(self.mode_var.get())
         fps = normalize_fps(self.cfg.get("last_fps", DEFAULT_FPS), DEFAULT_FPS)
         self.cfg["last_host"] = ip
         self.cfg["last_port"] = port
         self.cfg["last_mode"] = mode
+        self._last_connect_target = (ip, port)
         self._record_history(ip, port)
         save_config(self.cfg)
         self._connecting = True
         self._set_connect_enabled(False, "正在连接…")
-        self._set_connect_status(f"正在连接 {ip}:{port}…", T.ACCENT)
+        display = format_host_port(ip, port)
+        if is_ipv6:
+            if tls_enabled:
+                self._set_connect_status(f"正在通过公网第六版地址加密连接 {display}…", T.ACCENT)
+            else:
+                self._set_connect_status(f"正在通过公网第六版地址连接 {display}（未加密）…", T.AMBER)
+        else:
+            self._set_connect_status(f"正在连接 {display}…", T.ACCENT)
         client = RemoteClient(
             on_frame=self._on_client_frame,
             on_image=self._on_client_image,
@@ -737,6 +964,7 @@ class LanDeskApp:
                 color_mode=normalize_color_mode(cfg.get("color_mode"), "420"),
                 hardware=bool(cfg.get("hardware", True)),
                 bitrate_kbps=int(cfg.get("bitrate_kbps") or 0),
+                custom_crf=int(cfg.get("custom_crf") or 20),
                 monitor=int(cfg.get("monitor") or 0),
                 audio=bool(cfg.get("audio", False)),
                 mic=bool(cfg.get("mic", False)),
@@ -833,10 +1061,19 @@ class LanDeskApp:
             if client is not self.client:
                 return
             self._connecting = False
+            is_new, device = self._remember_device(info)
+            display_name = str(device.get("alias") or device.get("name") or info.get("host_name") or "远端电脑")
             self.viewer = ViewerWindow(self, client, info)
             self._set_connect_enabled(False, "已连接")
             mode_text = "控制模式" if normalize_mode(info.get("mode")) == "control" else "仅观看模式"
-            self._set_connect_status(f"已连接到 {info.get('host_name', '')}（{mode_text}）。", T.GREEN)
+            device_text = "新设备" if is_new else "已连接过"
+            if info.get("ipv6"):
+                if info.get("encrypted"):
+                    self._set_connect_status(f"已通过公网第六版地址加密连接到 {display_name}（{mode_text}，{device_text}）。", T.GREEN)
+                else:
+                    self._set_connect_status(f"已通过公网第六版地址连接到 {display_name}（{mode_text}，{device_text}，未加密，请注意网络安全）。", T.AMBER)
+            else:
+                self._set_connect_status(f"已连接到 {display_name}（{mode_text}，{device_text}）。", T.GREEN)
             try:
                 self.viewer.win.lift()
                 self.viewer.win.focus_force()
@@ -901,11 +1138,11 @@ class LanDeskApp:
                 screen = ""
                 if host.get("screen_w") and host.get("screen_h"):
                     screen = f"  ·  {host['screen_w']}×{host['screen_h']}"
-                self.hosts_list.insert(tk.END, f"{host['name']}  ·  {host['ip']}:{host['port']}  ·  {control_text}{screen}")
+                self.hosts_list.insert(tk.END, f"{host['name']}  ·  {format_host_port(host['ip'], host['port'])}  ·  {control_text}{screen}")
         if hosts:
             self.discovery_status_label.configure(text=f"发现 {len(hosts)} 台电脑，点击列表项自动填入地址。", fg=T.MUTED)
         else:
-            self.discovery_status_label.configure(text="未发现电脑，可手动输入 IP 或点击刷新。", fg=T.MUTED)
+            self.discovery_status_label.configure(text="未发现电脑，可手动输入网络地址或点击刷新。", fg=T.MUTED)
 
     # ---------------------------------------------------------- recent/favorites
     def _record_history(self, ip: str, port: int) -> None:
@@ -938,14 +1175,14 @@ class LanDeskApp:
             self.recent_var.set("（暂无）")
             return
         for entry in self._recent_entries:
-            label = f"{'★ ' if entry['favorite'] else ''}{entry['host']}:{entry['port']}"
+            label = f"{'★ ' if entry['favorite'] else ''}{format_host_port(entry['host'], entry['port'])}"
             menu.add_command(label=label, command=lambda e=entry: self._select_recent(e))
         self.recent_var.set("选择最近连接…")
 
     def _select_recent(self, entry: dict) -> None:
         self.ip_var.set(str(entry.get("host") or ""))
         self.port_var.set(str(entry.get("port") or DEFAULT_PORT))
-        self.recent_var.set(f"{'★ ' if entry.get('favorite') else ''}{entry.get('host')}:{entry.get('port')}")
+        self.recent_var.set(f"{'★ ' if entry.get('favorite') else ''}{format_host_port(entry.get('host'), entry.get('port'))}")
         self._set_connect_status("已填入最近连接地址，点击连接即可。", T.ACCENT)
 
     def _on_recent_select(self, _value=None) -> None:
@@ -958,19 +1195,128 @@ class LanDeskApp:
         except ValueError:
             port = DEFAULT_PORT
         if not ip:
-            self._set_connect_status("请先填写 IP 地址再收藏。", T.RED)
+            self._set_connect_status("请先填写网络地址再收藏。", T.RED)
             return
         favorites = [e for e in self.cfg.get("favorites", []) if isinstance(e, dict)]
         exists = any(e.get("host") == ip and int(e.get("port") or 0) == port for e in favorites)
         if exists:
             favorites = [e for e in favorites if not (e.get("host") == ip and int(e.get("port") or 0) == port)]
-            self._set_connect_status(f"已取消收藏 {ip}:{port}。", T.MUTED)
+            self._set_connect_status(f"已取消收藏 {format_host_port(ip, port)}。", T.MUTED)
         else:
             favorites.insert(0, {"host": ip, "port": port})
-            self._set_connect_status(f"已收藏 {ip}:{port}。", T.GREEN)
+            self._set_connect_status(f"已收藏 {format_host_port(ip, port)}。", T.GREEN)
         self.cfg["favorites"] = favorites[:50]
         save_config(self.cfg)
         self._refresh_recent_menu()
+
+    def _refresh_devices_list(self) -> None:
+        try:
+            self.devices_list.delete(0, tk.END)
+        except (AttributeError, tk.TclError):
+            return
+        devices = [d for d in self.cfg.get("devices", []) if isinstance(d, dict) and str(d.get("name") or "").strip()]
+        self._device_entries = devices
+        for device in devices:
+            name = str(device.get("name") or "").strip()
+            alias = str(device.get("alias") or "").strip()
+            note = str(device.get("note") or "").strip()
+            title = f"{alias}（{name}）" if alias and alias != name else name
+            host = str(device.get("host") or "").strip()
+            port = int(device.get("port") or DEFAULT_PORT)
+            address = format_host_port(host, port) if host else ""
+            line = title
+            if note:
+                line += f" · {note}"
+            if address:
+                line += f" · {address}"
+            self.devices_list.insert(tk.END, line)
+
+    def _on_device_select(self, _event=None) -> None:
+        selection = self.devices_list.curselection()
+        if not selection:
+            return
+        index = selection[0]
+        if not (0 <= index < len(self._device_entries)):
+            return
+        device = self._device_entries[index]
+        host = str(device.get("host") or "").strip()
+        port = int(device.get("port") or DEFAULT_PORT)
+        if host:
+            self.ip_var.set(host)
+            self.port_var.set(str(port))
+            display = format_host_port(host, port)
+            alias = str(device.get("alias") or "").strip()
+            name = str(device.get("name") or "").strip()
+            label = f"{alias}（{name}）" if alias and alias != name else name
+            self._set_connect_status(f"已填入 {label} 的地址：{display}，点击连接即可。", T.ACCENT)
+
+    def _on_edit_device(self) -> None:
+        selection = self.devices_list.curselection()
+        if not selection:
+            messagebox.showinfo("提示", "请先在“连接过的设备”列表中选择一台设备。", parent=self.root)
+            return
+        index = selection[0]
+        if not (0 <= index < len(self._device_entries)):
+            return
+        device = self._device_entries[index]
+        win = tk.Toplevel(self.root)
+        win.title("编辑设备别名和备注")
+        win.configure(bg=T.BG)
+        win.geometry("480x360")
+        win.minsize(420, 320)
+        body = tk.Frame(win, bg=T.CARD)
+        body.pack(fill="both", expand=True, padx=14, pady=14)
+        T.make_label(body, f"设备名：{device.get('name', '')}", size=11, weight="bold").pack(anchor="w")
+        T.make_label(body, "设备名来自被控电脑的计算机名或设备别名；同一设备名换了网络地址仍算同一台设备。", size=9, fg=T.MUTED, wraplength=420, justify="left").pack(anchor="w", pady=(4, 10))
+        T.make_label(body, "别名", size=10, weight="bold").pack(anchor="w")
+        alias_var = tk.StringVar(value=str(device.get("alias") or ""))
+        T.make_entry(body, alias_var, width=36).pack(fill="x", pady=(4, 2), ipady=4)
+        T.make_label(body, "留空则显示设备名；填写后列表和连接提示会优先显示别名，方便识别。", size=9, fg=T.MUTED, wraplength=420, justify="left").pack(anchor="w", pady=(0, 10))
+        T.make_label(body, "备注", size=10, weight="bold").pack(anchor="w")
+        note_var = tk.StringVar(value=str(device.get("note") or ""))
+        T.make_entry(body, note_var, width=36).pack(fill="x", pady=(4, 2), ipady=4)
+        T.make_label(body, "例如“客厅电脑”“公司测试机”，只保存在本机，不会发送给被控端。", size=9, fg=T.MUTED, wraplength=420, justify="left").pack(anchor="w")
+        footer = tk.Frame(win, bg=T.BG)
+        footer.pack(fill="x", padx=14, pady=(0, 14))
+        def save():
+            device["alias"] = alias_var.get().strip()
+            device["note"] = note_var.get().strip()
+            save_config(self.cfg)
+            self._refresh_devices_list()
+            self._set_connect_status(f"已保存 {device.get('name', '')} 的别名和备注。", T.GREEN)
+            win.destroy()
+        T.make_button(footer, "取消", win.destroy, kind="ghost").pack(side="right")
+        T.make_button(footer, "保存", save, kind="primary").pack(side="right", padx=(0, 8))
+
+    def _remember_device(self, info: dict) -> tuple[bool, dict]:
+        name = str(info.get("host_name") or "").strip() or "未知设备"
+        host, port = getattr(self, "_last_connect_target", ("", DEFAULT_PORT))
+        host = str(host or self.ip_var.get() or "").strip()
+        try:
+            port = int(port or self.port_var.get() or DEFAULT_PORT)
+        except (TypeError, ValueError):
+            port = DEFAULT_PORT
+        devices = [d for d in self.cfg.get("devices", []) if isinstance(d, dict) and str(d.get("name") or "").strip()]
+        found = None
+        for device in devices:
+            if str(device.get("name") or "").strip().casefold() == name.casefold():
+                found = device
+                break
+        is_new = found is None
+        if found is None:
+            found = {"name": name, "host": host, "port": port, "alias": "", "note": "", "last_time": time.time()}
+            devices.insert(0, found)
+        else:
+            if host:
+                found["host"] = host
+            found["port"] = port
+            found["last_time"] = time.time()
+            devices.remove(found)
+            devices.insert(0, found)
+        self.cfg["devices"] = devices[:100]
+        save_config(self.cfg)
+        self._refresh_devices_list()
+        return is_new, found
 
     # ------------------------------------------------------------- host dialogs
     def _handle_host_approval(self, req: dict) -> None:
@@ -1084,98 +1430,123 @@ class LanDeskApp:
         win = tk.Toplevel(self.root)
         win.title("被控端 · 安全与高级设置")
         win.configure(bg=T.BG)
-        win.geometry("640x720")
-        win.minsize(600, 620)
+        win.geometry("760x800")
+        win.minsize(680, 640)
         notebook = ttk.Notebook(win)
         notebook.pack(fill="both", expand=True, padx=12, pady=(12, 8))
         tabs = {}
         for key, title in (("security", "安全"), ("privacy", "隐私与自动化"), ("permissions", "权限"), ("files", "文件与集成")):
-            frame = tk.Frame(notebook, bg=T.CARD)
-            notebook.add(frame, text=title)
-            tabs[key] = frame
+            outer = tk.Frame(notebook, bg=T.CARD)
+            notebook.add(outer, text=title)
+            scroll = T.ScrollableFrame(outer, bg=T.CARD)
+            scroll.pack(fill="both", expand=True)
+            tabs[key] = scroll.body
 
-        def row(parent, label, widget):
-            frame = tk.Frame(parent, bg=T.CARD)
-            frame.pack(fill="x", pady=5)
-            T.make_label(frame, label, size=9, fg=T.MUTED, bg=T.CARD).pack(side="left")
-            widget.pack(side="right")
-            return frame
+        def section(parent, title, desc=""):
+            box = tk.Frame(parent, bg=T.CARD)
+            box.pack(fill="x", padx=18, pady=(14, 0))
+            T.make_label(box, title, size=11, weight="bold").pack(anchor="w")
+            if desc:
+                T.make_label(box, desc, size=9, fg=T.MUTED, wraplength=640, justify="left").pack(anchor="w", pady=(2, 0))
+            return box
 
-        def check(parent, text, value):
+        def toggle(parent, title, desc, value, command=None):
             var = tk.BooleanVar(value=bool(value))
-            tk.Checkbutton(
-                parent, text=text, variable=var, bg=T.CARD, fg=T.TEXT,
-                activebackground=T.CARD, activeforeground=T.TEXT, selectcolor=T.FIELD,
-                highlightthickness=0, bd=0, font=T.font(10), cursor="hand2",
-            ).pack(anchor="w", pady=3)
+            row = tk.Frame(parent, bg=T.CARD)
+            row.pack(fill="x", padx=18, pady=(10, 0))
+            left = tk.Frame(row, bg=T.CARD)
+            left.pack(side="left", fill="x", expand=True)
+            T.make_label(left, title, size=10, weight="bold").pack(anchor="w")
+            T.make_label(left, desc, size=9, fg=T.MUTED, wraplength=600, justify="left").pack(anchor="w", pady=(2, 0))
+            T.ToggleSwitch(row, var, command=command, bg=T.CARD).pack(side="right", anchor="n", padx=(10, 0), pady=(2, 0))
             return var
 
+        def field(parent, title, desc, widget):
+            row = tk.Frame(parent, bg=T.CARD)
+            row.pack(fill="x", padx=18, pady=(10, 0))
+            T.make_label(row, title, size=10, weight="bold").pack(anchor="w")
+            widget.pack(fill="x", pady=(4, 0), ipady=4)
+            T.make_label(row, desc, size=9, fg=T.MUTED, wraplength=640, justify="left").pack(anchor="w", pady=(3, 0))
+            return widget
+
         sec = tabs["security"]
+        section(sec, "访问密码与动态口令", "保护被控端不被陌生人连接；留空表示关闭对应验证。")
         pw_var = tk.StringVar(value=str(self.cfg.get("password") or ""))
-        pw_entry = T.make_entry(sec, pw_var, width=26, show="*")
-        row(sec, "访问密码（留空则无需密码）", pw_entry)
+        field(sec, "访问密码", "留空表示无需密码，局域网内可直接连接。设置密码后，控制端必须输入相同密码才能连接；密码越长越安全，但每次连接需要多输入一次。", T.make_entry(sec, pw_var, width=30, show="*"))
         totp_var = tk.StringVar(value=str(self.cfg.get("totp_secret") or ""))
-        totp_entry = T.make_entry(sec, totp_var, width=26)
-        row(sec, "TOTP 两步验证密钥（留空关闭）", totp_entry)
+        field(sec, "动态口令密钥", "留空关闭。开启后控制端还需输入每 30 秒变化的 6 位动态口令，安全性更高；需要手机或验证器应用配合，忘记密钥将无法连接。", T.make_entry(sec, totp_var, width=30))
         totp_btns = tk.Frame(sec, bg=T.CARD)
-        totp_btns.pack(fill="x", pady=(0, 6))
+        totp_btns.pack(fill="x", padx=18, pady=(8, 0))
         def gen_totp():
             totp_var.set(generate_totp_secret())
-            self._set_host_note("已生成新的 TOTP 密钥，保存后生效。", T.ACCENT)
+            self._set_host_note("已生成新的动态口令密钥，保存后生效。", T.ACCENT)
         def show_totp():
             code = totp_code(totp_var.get().strip())
-            messagebox.showinfo("当前验证码", f"{code}\n30 秒内有效" if code else "未设置 TOTP 密钥", parent=win)
+            messagebox.showinfo("当前动态口令", f"{code}\n30 秒内有效" if code else "未设置动态口令密钥", parent=win)
         T.make_button(totp_btns, "生成新密钥", gen_totp, kind="secondary", small=True).pack(side="left")
-        T.make_button(totp_btns, "显示当前验证码", show_totp, kind="ghost", small=True).pack(side="left", padx=(6, 0))
-        approval_var = check(sec, "新连接需要本机手动批准", self.cfg.get("require_approval", False))
-        tls_var = check(sec, "启用 TLS 加密（自签证书，修改后需重启被控）", self.cfg.get("tls", False))
-        multi_var = check(sec, "允许多个控制端同时控制", self.cfg.get("allow_multi_control", False))
-        autostart_var = check(sec, "开机自动启动 LanDesk", self.cfg.get("autostart", False))
+        T.make_button(totp_btns, "显示当前口令", show_totp, kind="ghost", small=True).pack(side="left", padx=(6, 0))
+        approval_var = toggle(sec, "新连接需要本机手动批准", "开启后，每次有新设备连接都会在本机弹窗询问，防止陌生人偷偷连接；无人值守时可能无法及时批准。", self.cfg.get("require_approval", False))
+        tls_var = toggle(sec, "启用加密传输", "开启后画面、键盘、文件和剪贴板都会加密，使用公网第六版地址时强烈建议开启；首次连接会生成自签证书，速度略降，修改后需重启被控端生效。", self.cfg.get("tls", False))
+        multi_var = toggle(sec, "允许多个控制端同时控制", "关闭时同一时间只允许一个控制端操作，其余自动降为仅观看，避免鼠标互相抢夺；开启后多个控制端可同时操作，但可能互相干扰。", self.cfg.get("allow_multi_control", False))
+        autostart_var = toggle(sec, "开机自动启动蓝桌", "开启后登录系统时自动启动蓝桌，适合长期被控的电脑；会占用少量内存，可在任务管理器关闭。", self.cfg.get("autostart", False))
         fp = ""
         if self.server is not None:
             fp = self.server.cert_fingerprint
         if fp:
-            T.make_label(sec, f"当前证书指纹：{fp}", size=8, fg=T.MUTED, bg=T.CARD, wraplength=560, justify="left").pack(anchor="w", pady=(6, 0))
+            T.make_label(sec, f"当前证书指纹（控制端可核对）：{fp}", size=8, fg=T.MUTED, bg=T.CARD, wraplength=640, justify="left").pack(anchor="w", padx=18, pady=(10, 0))
 
         priv = tabs["privacy"]
-        privacy_var = check(priv, "隐私屏（本机黑屏，远程仍可见）", self.cfg.get("privacy_screen", False))
-        mute_var = check(priv, "被控期间静音本机", self.cfg.get("host_mute", False))
-        autolock_var = check(priv, "最后一个连接断开后自动锁屏", self.cfg.get("auto_lock", False))
-        lock_var = check(priv, "被控期间锁定本机物理键鼠", self.cfg.get("physical_input_lock", False))
-        wallpaper_var = check(priv, "被控期间隐藏本机壁纸", self.cfg.get("hide_wallpaper", False))
-        sleep_var = check(priv, "被控期间阻止本机休眠", self.cfg.get("prevent_sleep", True))
-        rec_var = check(priv, "被控期间自动录制会话到 MP4", self.cfg.get("recording", False))
+        section(priv, "隐私保护", "被控期间保护本机屏幕、声音和现场操作；关闭后更省事，但隐私保护较弱。")
+        privacy_var = toggle(priv, "隐私屏", "开启后本机屏幕变黑并显示提示，远程画面仍正常可见，防止旁边的人看到操作内容；本机使用者会看不到画面。", self.cfg.get("privacy_screen", False))
+        mute_var = toggle(priv, "被控期间静音本机", "开启后被控时本机扬声器静音，避免远程声音和本机声音重叠；本机使用者听不到提示音。", self.cfg.get("host_mute", False))
+        autolock_var = toggle(priv, "最后一个连接断开后自动锁屏", "开启后所有控制端断开时自动锁定电脑，防止忘记锁屏；需要本机账户已设置密码。", self.cfg.get("auto_lock", False))
+        lock_var = toggle(priv, "被控期间锁定本机物理键鼠", "开启后被控时本机键盘鼠标暂时失效，防止现场误操作；本机使用者无法操作，紧急时可在远程端关闭。", self.cfg.get("physical_input_lock", False))
+        wallpaper_var = toggle(priv, "被控期间隐藏本机壁纸", "开启后被控时本机桌面壁纸变黑，减少画面传输量并保护隐私；本机桌面会暂时变黑。", self.cfg.get("hide_wallpaper", False))
+        sleep_var = toggle(priv, "被控期间阻止本机休眠", "开启后被控时电脑不会自动睡眠，保证远程随时在线；会增加少量耗电。", self.cfg.get("prevent_sleep", True))
+        rec_var = toggle(priv, "被控期间自动录制会话", "开启后每次被控自动录制为视频文件，方便事后回看；会占用磁盘空间并增加少量性能开销。", self.cfg.get("recording", False))
         wm_var = tk.StringVar(value=str(self.cfg.get("watermark") or ""))
-        row(priv, "画面水印文字（留空关闭）", T.make_entry(priv, wm_var, width=28))
+        field(priv, "画面水印文字", "留空关闭。填写后远程画面角落会显示水印，便于追溯泄露来源；水印会轻微遮挡画面。", T.make_entry(priv, wm_var, width=30))
 
         perm = tabs["permissions"]
+        section(perm, "允许控制端使用的功能", "关闭某项后，控制端将无法使用对应功能；已连接的控制端会立即受到限制。")
         perm_vars = {}
-        perm_labels = {
-            "input": "鼠标键盘控制", "clipboard": "剪贴板同步", "files": "文件上传与下载",
-            "audio": "远程音频", "mic": "远程麦克风", "terminal": "终端 / CMD",
-            "power": "电源操作（锁屏/重启/关机等）", "recording": "会话录制",
-            "annotation": "屏幕批注", "chat": "聊天", "wol": "WOL 远程开机",
+        perm_info = {
+            "input": ("鼠标键盘控制", "允许控制端移动鼠标、点击和打字。关闭后所有连接强制仅观看，远程无法操作本机。"),
+            "clipboard": ("剪贴板同步", "允许双向同步文字和图片剪贴板。关闭后远程不能读取或写入本机剪贴板，复制粘贴不方便。"),
+            "files": ("文件上传与下载", "允许控制端上传文件到本机或下载本机文件。关闭后无法传输文件，更安全。"),
+            "audio": ("远程音频", "允许控制端接收本机声音。关闭后远程听不到声音，节省带宽。"),
+            "mic": ("远程麦克风", "允许控制端把本机麦克风声音传到被控端。关闭后远程无法说话，保护现场隐私。"),
+            "terminal": ("命令提示符", "允许控制端打开命令提示符并执行命令。关闭后无法远程执行命令，安全性更高。"),
+            "power": ("电源操作", "允许控制端锁定、重启、关机、睡眠或注销本机。关闭后无法远程电源操作，避免误关机。"),
+            "recording": ("会话录制", "允许控制端录制远程画面。关闭后控制端不能录制，减少隐私泄露。"),
+            "annotation": ("屏幕批注", "允许控制端在画面上画线批注。关闭后无法批注，不影响正常控制。"),
+            "chat": ("聊天", "允许控制端与被控端互相发送聊天消息。关闭后无法聊天，减少打扰。"),
+            "wol": ("网络唤醒", "允许控制端发送网络唤醒包。关闭后无法远程开机，更安全。"),
         }
         current_perms = normalize_permissions(self.cfg.get("permissions"))
         for key in DEFAULT_PERMISSIONS:
-            perm_vars[key] = check(perm, perm_labels.get(key, key), current_perms.get(key, True))
+            title, desc = perm_info.get(key, (key, ""))
+            perm_vars[key] = toggle(perm, title, desc, current_perms.get(key, True))
 
         files = tabs["files"]
+        section(files, "文件与设备", "控制文件下载范围和设备显示名称；设置越严格越安全。")
         roots_var = tk.StringVar(value=";".join(str(x) for x in (self.cfg.get("file_roots") or [])))
-        row(files, "允许下载的目录（分号分隔，留空=用户主目录）", T.make_entry(files, roots_var, width=32))
+        field(files, "允许下载的目录", "用分号分隔多个目录，留空表示只允许用户主目录。限制控制端能下载的范围，目录越少越安全；填写错误会导致无法下载。", T.make_entry(files, roots_var, width=34))
         alias_var = tk.StringVar(value=str(self.cfg.get("device_alias") or ""))
-        row(files, "设备别名（留空使用计算机名）", T.make_entry(files, alias_var, width=28))
-        web_var = check(files, "启用浏览器 Web 控制端（局域网内打开 http://本机IP:端口）", self.cfg.get("web_client", False))
+        field(files, "设备别名", "留空使用计算机名。填写后其他设备看到的名称会改变，方便识别；只影响显示，不影响连接。", T.make_entry(files, alias_var, width=30))
+        section(files, "网页控制端", "开启后可直接用浏览器控制本机，无需安装客户端；网页端只支持图片画面，性能和功能比电脑客户端少。")
+        web_var = toggle(files, "启用浏览器网页控制端", "开启后局域网或公网第六版地址可直接用浏览器打开网页控制端；网页端只支持图片画面，性能和功能比电脑客户端少。", self.cfg.get("web_client", False))
         web_port_var = tk.StringVar(value=str(self.cfg.get("web_port") or 8767))
-        row(files, "Web 控制端端口", T.make_entry(files, web_port_var, width=8))
+        field(files, "网页控制端端口", "默认 8767。修改后需重新开启被控端，并在浏览器输入新端口；端口被占用时网页控制端无法启动。", T.make_entry(files, web_port_var, width=10))
+        T.make_label(files, "本机同时监听局域网和公网第六版地址；公网连接未开启加密传输时数据不加密，建议开启加密传输。", size=9, fg=T.AMBER, bg=T.CARD, wraplength=640, justify="left").pack(anchor="w", padx=18, pady=(10, 0))
         info = tk.Label(
             files,
             text=f"审计日志：{logs_dir() / 'audit.jsonl'}\n录制目录：{recordings_dir()}",
-            bg=T.CARD, fg=T.MUTED, font=T.font(9), justify="left", wraplength=560,
+            bg=T.CARD, fg=T.MUTED, font=T.font(9), justify="left", wraplength=640,
         )
-        info.pack(anchor="w", pady=(10, 4))
+        info.pack(anchor="w", padx=18, pady=(10, 4))
         btns = tk.Frame(files, bg=T.CARD)
-        btns.pack(fill="x", pady=(6, 0))
+        btns.pack(fill="x", padx=18, pady=(6, 14))
         def open_audit():
             path = logs_dir() / "audit.jsonl"
             try:
@@ -1254,7 +1625,8 @@ class LanDeskApp:
                 elif not rec_var.get() and server.recording:
                     server.stop_recording()
             self._update_privacy_overlay(bool(self._clients_snapshot))
-            self._set_host_note("设置已保存。" + (" TLS 修改需重启被控后生效。" if bool(tls_var.get()) != old_tls else ""), T.GREEN)
+            self._update_addr_label()
+            self._set_host_note("设置已保存。" + (" 加密传输修改需重启被控端后生效。" if bool(tls_var.get()) != old_tls else ""), T.GREEN)
             win.destroy()
         T.make_button(footer, "取消", win.destroy, kind="ghost").pack(side="right")
         T.make_button(footer, "保存设置", save, kind="primary").pack(side="right", padx=(0, 8))
@@ -1263,46 +1635,81 @@ class LanDeskApp:
         win = tk.Toplevel(self.root)
         win.title("控制端 · 连接设置")
         win.configure(bg=T.BG)
-        win.geometry("600x680")
-        body = tk.Frame(win, bg=T.CARD)
-        body.pack(fill="both", expand=True, padx=14, pady=14)
-        def row(label, widget):
-            frame = tk.Frame(body, bg=T.CARD)
-            frame.pack(fill="x", pady=5)
-            T.make_label(frame, label, size=9, fg=T.MUTED, bg=T.CARD).pack(side="left")
-            widget.pack(side="right")
-        def check(text, value):
+        win.geometry("760x800")
+        win.minsize(680, 640)
+        outer = tk.Frame(win, bg=T.CARD)
+        outer.pack(fill="both", expand=True, padx=14, pady=14)
+        scroll = T.ScrollableFrame(outer, bg=T.CARD)
+        scroll.pack(fill="both", expand=True)
+        body = scroll.body
+
+        def section(title, desc=""):
+            box = tk.Frame(body, bg=T.CARD)
+            box.pack(fill="x", padx=18, pady=(14, 0))
+            T.make_label(box, title, size=11, weight="bold").pack(anchor="w")
+            if desc:
+                T.make_label(box, desc, size=9, fg=T.MUTED, wraplength=640, justify="left").pack(anchor="w", pady=(2, 0))
+            return box
+
+        def toggle(title, desc, value):
             var = tk.BooleanVar(value=bool(value))
-            tk.Checkbutton(
-                body, text=text, variable=var, bg=T.CARD, fg=T.TEXT,
-                activebackground=T.CARD, activeforeground=T.TEXT, selectcolor=T.FIELD,
-                highlightthickness=0, bd=0, font=T.font(10), cursor="hand2",
-            ).pack(anchor="w", pady=3)
+            row = tk.Frame(body, bg=T.CARD)
+            row.pack(fill="x", padx=18, pady=(10, 0))
+            left = tk.Frame(row, bg=T.CARD)
+            left.pack(side="left", fill="x", expand=True)
+            T.make_label(left, title, size=10, weight="bold").pack(anchor="w")
+            T.make_label(left, desc, size=9, fg=T.MUTED, wraplength=600, justify="left").pack(anchor="w", pady=(2, 0))
+            T.ToggleSwitch(row, var, bg=T.CARD).pack(side="right", anchor="n", padx=(10, 0), pady=(2, 0))
             return var
+
+        def field(title, desc, widget):
+            row = tk.Frame(body, bg=T.CARD)
+            row.pack(fill="x", padx=18, pady=(10, 0))
+            T.make_label(row, title, size=10, weight="bold").pack(anchor="w")
+            widget.pack(fill="x", pady=(4, 0), ipady=4)
+            T.make_label(row, desc, size=9, fg=T.MUTED, wraplength=640, justify="left").pack(anchor="w", pady=(3, 0))
+            return widget
+
+        section("安全与加密", "被控端开启对应验证时填写；使用公网第六版地址时强烈建议开启加密传输。")
         pw_var = tk.StringVar(value=str(self.cfg.get("password") or ""))
-        row("访问密码", T.make_entry(body, pw_var, width=26, show="*"))
+        field("访问密码", "被控端设置了访问密码时填写；留空表示被控端无需密码。密码错误会被拒绝连接。", T.make_entry(body, pw_var, width=30, show="*"))
         totp_var = tk.StringVar(value=str(self.cfg.get("totp_code") or ""))
-        row("TOTP 验证码（6 位，可留空）", T.make_entry(body, totp_var, width=16))
-        tls_var = check("使用 TLS 加密连接（wss）", self.cfg.get("tls", False))
+        field("动态口令", "被控端开启动态口令时填写 6 位验证码；留空表示未开启。验证码 30 秒内有效，输错会被拒绝。", T.make_entry(body, totp_var, width=18))
+        tls_var = toggle("启用加密传输", "开启后连接全程加密，使用公网第六版地址时强烈建议开启；被控端也必须开启加密传输，否则连接失败。加密后速度略降，但更安全。", self.cfg.get("tls", False))
         fp_var = tk.StringVar(value=str(self.cfg.get("fingerprint") or ""))
-        row("证书指纹（留空不校验）", T.make_entry(body, fp_var, width=30))
-        codec_var = tk.StringVar(value=normalize_codec(self.cfg.get("codec"), "h264"))
-        row("视频编码", tk.OptionMenu(body, codec_var, *CODECS))
-        quality_var = tk.StringVar(value=normalize_quality(self.cfg.get("quality"), "high"))
-        row("画质预设", tk.OptionMenu(body, quality_var, *QUALITY_PRESETS))
-        resolution_var = tk.StringVar(value=normalize_resolution(self.cfg.get("resolution"), "native"))
-        row("分辨率", tk.OptionMenu(body, resolution_var, *RESOLUTION_PRESETS))
-        color_var = tk.StringVar(value=normalize_color_mode(self.cfg.get("color_mode"), "420"))
-        row("色彩模式", tk.OptionMenu(body, color_var, "420", "444"))
-        hw_var = check("启用硬件编码（NVENC / QSV / AMF 自动回退）", self.cfg.get("hardware", True))
+        field("证书指纹", "留空表示不校验被控端证书；填写被控端显示的指纹可防止中间人攻击。指纹不匹配会拒绝连接。", T.make_entry(body, fp_var, width=34))
+
+        section("画面与流畅度", "参数越高画面越清晰，但越吃网络和性能；网络差时优先降低分辨率和画质。")
+        codec_var = tk.StringVar(value=CODEC_LABELS[normalize_codec(self.cfg.get("codec"), "h264")])
+        codec_labels = [CODEC_LABELS[c] for c in CODECS]
+        codec_rev = {label: key for key, label in CODEC_LABELS.items()}
+        field("视频编码", "标准视频编码兼容性最好、最流畅；高效视频编码更省带宽、画质更好；新一代视频编码压缩率最高但更吃性能；图片编码兼容性兜底，画面较糊但最省资源。", T.make_option(body, codec_var, codec_labels, width=34))
+        quality_var = tk.StringVar(value=QUALITY_LABELS[normalize_quality(self.cfg.get("quality"), "high")])
+        quality_labels = [QUALITY_LABELS[q] for q in QUALITY_PRESETS]
+        quality_rev = {label: key for key, label in QUALITY_LABELS.items()}
+        field("画质预设", "流畅省流量但画面较糊；均衡兼顾清晰与流畅；清晰细节更好、推荐；超清最清晰但流量最大、对网络要求最高；自定义可自己调整精细度、码率、分辨率、编码和色彩。", T.make_option(body, quality_var, quality_labels, width=34))
+        custom_crf_var = tk.StringVar(value=str(self.cfg.get("custom_crf") or 20))
+        field("自定义画质精细度（12–40）", "仅在画质预设选择“自定义”时生效；数值越小画面越清晰、码率越高，数值越大越省流量但画面越糊。推荐 18–24。", T.make_entry(body, custom_crf_var, width=12))
+        resolution_var = tk.StringVar(value=RESOLUTION_LABELS[normalize_resolution(self.cfg.get("resolution"), "native")])
+        resolution_labels = [RESOLUTION_LABELS[r] for r in RESOLUTION_PRESETS]
+        resolution_rev = {label: key for key, label in RESOLUTION_LABELS.items()}
+        field("分辨率", "原始分辨率跟随被控电脑；分辨率越高画面越清晰但越吃带宽和性能；网络差时选 720p 或 540p 更流畅。", T.make_option(body, resolution_var, resolution_labels, width=34))
+        color_var = tk.StringVar(value=COLOR_LABELS[normalize_color_mode(self.cfg.get("color_mode"), "420")])
+        color_labels = [COLOR_LABELS[c] for c in ("420", "444")]
+        color_rev = {label: key for key, label in COLOR_LABELS.items()}
+        field("色彩模式", "标准色彩 4:2:0 省带宽、颜色稍淡；全色彩 4:4:4 颜色更鲜艳、文字边缘更清晰，但带宽更高。", T.make_option(body, color_var, color_labels, width=34))
+        hw_var = toggle("启用硬件编码", "开启后优先使用显卡硬件编码，画面更流畅、处理器占用更低；显卡不支持时自动回退软件编码。关闭后使用处理器编码，兼容性更好但更吃处理器。", self.cfg.get("hardware", True))
         bitrate_var = tk.StringVar(value=str(self.cfg.get("bitrate_kbps") or 0))
-        row("码率上限 kbps（0=自动）", T.make_entry(body, bitrate_var, width=10))
+        field("码率上限（千比特/秒）", "0 表示自动。填写后限制每秒传输的数据量；数值越小越省流量但画面越糊，数值越大越清晰但更吃网络。", T.make_entry(body, bitrate_var, width=12))
         monitor_var = tk.StringVar(value=str(self.cfg.get("monitor") or 0))
-        row("显示器编号（从 0 开始）", T.make_entry(body, monitor_var, width=6))
-        audio_var = check("连接后接收远端音频", self.cfg.get("audio", False))
-        mic_var = check("连接后发送本机麦克风", self.cfg.get("mic", False))
+        field("显示器编号", "从 0 开始，0 表示第一台显示器。多显示器时可切换；编号超出范围会自动回到第一台。", T.make_entry(body, monitor_var, width=8))
+
+        section("音频与输入", "音频和麦克风会占用额外带宽；高延迟屏蔽可防止网络卡顿时误操作。")
+        audio_var = toggle("连接后接收远端音频", "开启后连接时自动接收被控端声音，更沉浸；会占用少量带宽，安静环境可关闭。", self.cfg.get("audio", False))
+        mic_var = toggle("连接后发送本机麦克风", "开启后连接时自动把本机麦克风声音送到被控端；仅控制模式可用，会占用带宽并涉及隐私。", self.cfg.get("mic", False))
         latency_var = tk.StringVar(value=str(self.cfg.get("high_latency_input_block_ms") or 0))
-        row("高延迟屏蔽输入阈值 ms（0=关闭）", T.make_entry(body, latency_var, width=10))
+        field("高延迟屏蔽输入阈值（毫秒）", "0 表示关闭。填写毫秒数后，网络延迟超过该值时暂时屏蔽鼠标键盘输入，防止误操作；延迟恢复后自动解除。", T.make_entry(body, latency_var, width=12))
+
         footer = tk.Frame(win, bg=T.BG)
         footer.pack(fill="x", padx=14, pady=(0, 14))
         def save():
@@ -1316,12 +1723,13 @@ class LanDeskApp:
                 "totp_code": totp_var.get().strip(),
                 "tls": bool(tls_var.get()),
                 "fingerprint": fp_var.get().strip(),
-                "codec": normalize_codec(codec_var.get(), "h264"),
-                "quality": normalize_quality(quality_var.get(), "high"),
-                "resolution": normalize_resolution(resolution_var.get(), "native"),
-                "color_mode": normalize_color_mode(color_var.get(), "420"),
+                "codec": normalize_codec(codec_rev.get(codec_var.get(), "h264"), "h264"),
+                "quality": normalize_quality(quality_rev.get(quality_var.get(), "high"), "high"),
+                "resolution": normalize_resolution(resolution_rev.get(resolution_var.get(), "native"), "native"),
+                "color_mode": normalize_color_mode(color_rev.get(color_var.get(), "420"), "420"),
                 "hardware": bool(hw_var.get()),
                 "bitrate_kbps": as_int(bitrate_var.get()),
+                "custom_crf": max(12, min(40, as_int(custom_crf_var.get(), 20) or 20)),
                 "monitor": as_int(monitor_var.get()),
                 "audio": bool(audio_var.get()),
                 "mic": bool(mic_var.get()),
@@ -1335,7 +1743,8 @@ class LanDeskApp:
 
     def _show_qr_dialog(self) -> None:
         ips = get_local_ips()
-        host = ips[0] if ips else "127.0.0.1"
+        ipv6s = [ip for ip in get_local_ipv6() if self._is_public_ipv6(ip)]
+        host = ips[0] if ips else (ipv6s[0] if ipv6s else "127.0.0.1")
         try:
             port = int(self.host_port_var.get().strip())
         except ValueError:
@@ -1350,7 +1759,7 @@ class LanDeskApp:
         win.configure(bg=T.BG)
         win.geometry("360x440")
         if result is None:
-            T.make_label(win, "二维码生成失败，请检查 qrcode 模块是否安装。", size=10, fg=T.RED, bg=T.BG).pack(padx=16, pady=16)
+            T.make_label(win, "二维码生成失败，请检查二维码组件是否安装。", size=10, fg=T.RED, bg=T.BG).pack(padx=16, pady=16)
             return
         try:
             image = Image.open(result).convert("RGB")
@@ -1360,7 +1769,9 @@ class LanDeskApp:
         except Exception as exc:
             T.make_label(win, f"无法显示二维码：{exc}", size=9, fg=T.RED, bg=T.BG).pack(padx=16, pady=16)
         T.make_label(win, uri, size=9, fg=T.TEXT, bg=T.BG, wraplength=320, justify="center").pack(padx=16, pady=(0, 8))
-        T.make_label(win, "二维码包含访问密码，请勿公开分享。", size=8, fg=T.MUTED, bg=T.BG).pack(padx=16, pady=(0, 12))
+        if ipv6s:
+            T.make_label(win, "公网第六版地址：" + format_host_port(ipv6s[0], port), size=8, fg=T.BLUE, bg=T.BG, wraplength=320, justify="center").pack(padx=16, pady=(0, 4))
+        T.make_label(win, "二维码包含访问密码，请勿公开分享；使用公网第六版地址时建议开启加密传输。", size=8, fg=T.MUTED, bg=T.BG, wraplength=320, justify="center").pack(padx=16, pady=(0, 12))
 
     def _open_releases(self) -> None:
         try:

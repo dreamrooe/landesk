@@ -5,25 +5,25 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import font as tkfont
 
-BG = "#0B1220"
-BG_DEEP = "#070D18"
-CARD = "#111C2E"
-CARD_ALT = "#16243A"
-FIELD = "#0B1626"
-BORDER = "#243449"
-BORDER_LIGHT = "#334A66"
-TEXT = "#E6EEF8"
-MUTED = "#8FA3BF"
-ACCENT = "#38BDF8"
-ACCENT_HOVER = "#7DD3FC"
-ACCENT_DARK = "#0284C7"
-GREEN = "#22C55E"
-GREEN_HOVER = "#4ADE80"
+BG = "#F4F7FB"
+BG_DEEP = "#0B1220"
+CARD = "#FFFFFF"
+CARD_ALT = "#EFF6FF"
+FIELD = "#F8FAFC"
+BORDER = "#E2E8F0"
+BORDER_LIGHT = "#CBD5E1"
+TEXT = "#0F172A"
+MUTED = "#64748B"
+ACCENT = "#2563EB"
+ACCENT_HOVER = "#3B82F6"
+ACCENT_DARK = "#1D4ED8"
+GREEN = "#16A34A"
+GREEN_HOVER = "#22C55E"
 GREEN_DARK = "#15803D"
-RED = "#EF4444"
-RED_HOVER = "#F87171"
-AMBER = "#FBBF24"
-BLUE = "#60A5FA"
+RED = "#DC2626"
+RED_HOVER = "#EF4444"
+AMBER = "#D97706"
+BLUE = "#2563EB"
 WHITE = "#FFFFFF"
 
 FONT_FAMILY = "Microsoft YaHei UI"
@@ -68,7 +68,7 @@ def make_entry(parent: tk.Misc, textvariable: tk.StringVar | None = None, width:
         highlightbackground=BORDER,
         highlightcolor=ACCENT,
         font=font(10),
-        disabledbackground="#0A1320",
+        disabledbackground="#F1F5F9",
         disabledforeground=MUTED,
         **kwargs,
     )
@@ -77,11 +77,11 @@ def make_entry(parent: tk.Misc, textvariable: tk.StringVar | None = None, width:
 
 def make_button(parent: tk.Misc, text: str, command, kind: str = "primary", small: bool = False, **kwargs) -> tk.Button:
     palette = {
-        "primary": (ACCENT, "#06121F", ACCENT_HOVER),
-        "success": (GREEN, "#052E16", GREEN_HOVER),
+        "primary": (ACCENT, WHITE, ACCENT_HOVER),
+        "success": (GREEN, WHITE, GREEN_HOVER),
         "danger": (RED, WHITE, RED_HOVER),
-        "secondary": (CARD_ALT, TEXT, "#223552"),
-        "ghost": (CARD, MUTED, "#1B2B42"),
+        "secondary": ("#EFF6FF", ACCENT_DARK, "#DBEAFE"),
+        "ghost": (CARD, MUTED, "#F1F5F9"),
     }
     bg, fg, hover = palette.get(kind, palette["primary"])
     size = 9 if small else 10
@@ -113,11 +113,11 @@ def make_button(parent: tk.Misc, text: str, command, kind: str = "primary", smal
 
 def set_button_enabled(button: tk.Button, enabled: bool, kind: str = "primary") -> None:
     palette = {
-        "primary": (ACCENT, "#06121F", ACCENT_HOVER),
-        "success": (GREEN, "#052E16", GREEN_HOVER),
+        "primary": (ACCENT, WHITE, ACCENT_HOVER),
+        "success": (GREEN, WHITE, GREEN_HOVER),
         "danger": (RED, WHITE, RED_HOVER),
-        "secondary": (CARD_ALT, TEXT, "#223552"),
-        "ghost": (CARD, MUTED, "#1B2B42"),
+        "secondary": ("#EFF6FF", ACCENT_DARK, "#DBEAFE"),
+        "ghost": (CARD, MUTED, "#F1F5F9"),
     }
     bg, fg, hover = palette.get(kind, palette["primary"])
     if enabled:
@@ -125,12 +125,12 @@ def set_button_enabled(button: tk.Button, enabled: bool, kind: str = "primary") 
         button.bind("<Enter>", lambda _e: button.configure(bg=hover))
         button.bind("<Leave>", lambda _e: button.configure(bg=bg))
     else:
-        button.configure(state="disabled", bg="#1A2638", fg="#64748B", cursor="arrow")
+        button.configure(state="disabled", bg="#E2E8F0", fg="#94A3B8", cursor="arrow")
         button.bind("<Enter>", lambda _e: None)
         button.bind("<Leave>", lambda _e: None)
 
 
-def make_pill(parent: tk.Misc, text: str, fg: str = ACCENT, bg: str = "#0E2A3D", **kwargs) -> tk.Label:
+def make_pill(parent: tk.Misc, text: str, fg: str = ACCENT, bg: str = "#DBEAFE", **kwargs) -> tk.Label:
     return tk.Label(
         parent,
         text=text,
@@ -141,3 +141,119 @@ def make_pill(parent: tk.Misc, text: str, fg: str = ACCENT, bg: str = "#0E2A3D",
         pady=4,
         **kwargs,
     )
+
+
+def make_option(parent: tk.Misc, variable: tk.StringVar, values, command=None, width: int = 18, **kwargs) -> tk.OptionMenu:
+    menu = tk.OptionMenu(parent, variable, *values, command=command)
+    menu.configure(
+        bg=FIELD,
+        fg=TEXT,
+        activebackground=CARD_ALT,
+        activeforeground=TEXT,
+        highlightthickness=1,
+        highlightbackground=BORDER,
+        highlightcolor=ACCENT,
+        relief="flat",
+        bd=0,
+        font=font(9),
+        width=width,
+        cursor="hand2",
+        **kwargs,
+    )
+    menu["menu"].configure(
+        bg=FIELD,
+        fg=TEXT,
+        activebackground=ACCENT_DARK,
+        activeforeground=WHITE,
+        font=font(9),
+    )
+    return menu
+
+
+class ToggleSwitch(tk.Canvas):
+    """A visual on/off switch bound to a BooleanVar."""
+
+    def __init__(self, parent: tk.Misc, variable: tk.BooleanVar, command=None, bg: str = CARD, width: int = 62, height: int = 28, **kwargs):
+        super().__init__(parent, width=width, height=height, bg=bg, highlightthickness=0, bd=0, cursor="hand2", **kwargs)
+        self.variable = variable
+        self.command = command
+        self._width = width
+        self._height = height
+        self._trace_id = variable.trace_add("write", lambda *_: self._redraw())
+        self.bind("<Button-1>", self._toggle)
+        self.bind("<Destroy>", self._on_destroy)
+        self._redraw()
+
+    def _on_destroy(self, _event=None) -> None:
+        try:
+            self.variable.trace_remove("write", self._trace_id)
+        except Exception:
+            pass
+
+    def _toggle(self, _event=None) -> None:
+        self.variable.set(not bool(self.variable.get()))
+        if self.command is not None:
+            try:
+                self.command()
+            except Exception:
+                pass
+
+    def _redraw(self) -> None:
+        try:
+            self.delete("all")
+        except tk.TclError:
+            return
+        on = bool(self.variable.get())
+        w, h = self._width, self._height
+        pad = 2
+        r = (h - pad * 2) // 2
+        track = GREEN if on else "#CBD5E1"
+        self.create_oval(pad, pad, pad + r * 2, h - pad, fill=track, outline=track)
+        self.create_oval(w - pad - r * 2, pad, w - pad, h - pad, fill=track, outline=track)
+        self.create_rectangle(pad + r, pad, w - pad - r, h - pad, fill=track, outline=track)
+        knob = h - pad * 2 - 4
+        kx = (w - pad - 2 - knob) if on else (pad + 2)
+        self.create_oval(kx, pad + 2, kx + knob, pad + 2 + knob, fill=WHITE, outline="#CBD5E1")
+        label = "开" if on else "关"
+        tx = (pad + r + 2) if on else (w - pad - r - 2)
+        self.create_text(tx, h // 2, text=label, fill=WHITE if on else "#334155", font=font(8, "bold"))
+
+
+class ScrollableFrame(tk.Frame):
+    """A vertically scrollable container; put content in .body."""
+
+    def __init__(self, parent: tk.Misc, bg: str = CARD, **kwargs):
+        super().__init__(parent, bg=bg, **kwargs)
+        self.canvas = tk.Canvas(self, bg=bg, highlightthickness=0, bd=0)
+        self.scrollbar = tk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=self.scrollbar.set)
+        self.scrollbar.pack(side="right", fill="y")
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self.body = tk.Frame(self.canvas, bg=bg)
+        self._window = self.canvas.create_window((0, 0), window=self.body, anchor="nw")
+        self.body.bind("<Configure>", self._on_body_configure)
+        self.canvas.bind("<Configure>", self._on_canvas_configure)
+        self.bind_all("<MouseWheel>", self._on_mousewheel, add="+")
+
+    def _on_body_configure(self, _event=None) -> None:
+        try:
+            self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+        except tk.TclError:
+            pass
+
+    def _on_canvas_configure(self, event) -> None:
+        try:
+            self.canvas.itemconfigure(self._window, width=event.width)
+        except tk.TclError:
+            pass
+
+    def _on_mousewheel(self, event) -> None:
+        try:
+            widget = self.winfo_containing(self.winfo_pointerx(), self.winfo_pointery())
+            if widget is None:
+                return
+            if not str(widget).startswith(str(self)):
+                return
+            self.canvas.yview_scroll(int(-event.delta / 120), "units")
+        except Exception:
+            pass

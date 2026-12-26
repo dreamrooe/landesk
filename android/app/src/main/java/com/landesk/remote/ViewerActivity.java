@@ -448,7 +448,7 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
 
     @Override
     public void onStats(float fps, float kbps) {
-        tvViewerStats.setText(String.format(Locale.US, "%.0f fps · %.0f KB/s", fps, kbps));
+        tvViewerStats.setText(String.format(Locale.US, "%.0f 帧/秒 · %.0f 千字节/秒", fps, kbps));
     }
 
     @Override
@@ -466,7 +466,7 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
                     ? clipboardManager
                     : (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm != null) {
-                cm.setPrimaryClip(ClipData.newPlainText("LanDesk", text));
+                cm.setPrimaryClip(ClipData.newPlainText("蓝桌", text));
                 showHint("已同步电脑剪贴板，可在本机粘贴");
             }
         } catch (Exception e) {
@@ -666,17 +666,17 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         btnKbPhone.setOnClickListener(v -> showKeyboardInput());
         btnKbPc.setOnClickListener(v -> showPcKeyboardDialog());
         btnKbClose.setOnClickListener(v -> hideKeyboardInput());
-        addShortcutButton("Esc", () -> sendShortcutKey("esc"));
-        addShortcutButton("Tab", () -> sendShortcutKey("tab"));
-        addShortcutButton("Ctrl+C", () -> sendShortcutCombo("ctrl", "c"));
-        addShortcutButton("Ctrl+V", () -> sendShortcutCombo("ctrl", "v"));
-        addShortcutButton("Ctrl+Z", () -> sendShortcutCombo("ctrl", "z"));
+        addShortcutButton("退出键", () -> sendShortcutKey("esc"));
+        addShortcutButton("制表键", () -> sendShortcutKey("tab"));
+        addShortcutButton("复制", () -> sendShortcutCombo("ctrl", "c"));
+        addShortcutButton("粘贴", () -> sendShortcutCombo("ctrl", "v"));
+        addShortcutButton("撤销", () -> sendShortcutCombo("ctrl", "z"));
         addShortcutButton("←", () -> sendShortcutKey("left"));
         addShortcutButton("↑", () -> sendShortcutKey("up"));
         addShortcutButton("↓", () -> sendShortcutKey("down"));
         addShortcutButton("→", () -> sendShortcutKey("right"));
-        addShortcutButton("Win", () -> sendShortcutKey("win"));
-        addShortcutButton("Alt+Tab", () -> sendShortcutCombo("alt", "tab"));
+        addShortcutButton("开始键", () -> sendShortcutKey("win"));
+        addShortcutButton("切换窗口", () -> sendShortcutCombo("alt", "tab"));
         View content = findViewById(android.R.id.content);
         content.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
             if (!phoneKeyboardActive || pcKeyboardShowing) {
@@ -887,7 +887,7 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         final String[] labels = new String[options.length];
         int checked = 0;
         for (int i = 0; i < options.length; i++) {
-            labels[i] = options[i] + " fps";
+            labels[i] = options[i] + " 帧/秒";
             if (options[i] == currentFps) {
                 checked = i;
             }
@@ -900,7 +900,7 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
                         currentFps = fps;
                         SharedPreferences prefs = getSharedPreferences("landesk", MODE_PRIVATE);
                         prefs.edit().putInt("last_fps", fps).apply();
-                        showHint("已请求 " + fps + " fps");
+                        showHint("已请求 " + fps + " 帧/秒");
                     } else {
                         showHint("无法设置刷新率");
                     }
@@ -945,16 +945,16 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
 
     private static String modifierLabel(String key) {
         if ("ctrl".equals(key)) {
-            return "Ctrl";
+            return "控制键";
         }
         if ("alt".equals(key)) {
-            return "Alt";
+            return "切换键";
         }
         if ("shift".equals(key)) {
-            return "Shift";
+            return "上档键";
         }
         if ("win".equals(key)) {
-            return "Win";
+            return "开始键";
         }
         return key;
     }
@@ -1093,7 +1093,7 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         root.addView(topRow);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("点击按键发送到电脑；先点 Ctrl / Alt / Shift / Win 再点按键可发送组合键。");
+        subtitle.setText("点击按键发送到电脑；先点控制键 / 切换键 / 上档键 / 开始键再点按键可发送组合键。");
         subtitle.setTextColor(getColor(R.color.muted));
         subtitle.setTextSize(12);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1111,7 +1111,7 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
 
         final Set<String> activeModifiers = new LinkedHashSet<>();
         final Map<String, Button> modifierButtons = new HashMap<>();
-        addPcKeyRow(root, new String[]{"Ctrl", "Alt", "Shift", "Win"}, new String[]{"ctrl", "alt", "shift", "win"}, true, activeModifiers, modifierButtons, status);
+        addPcKeyRow(root, new String[]{"控制键", "切换键", "上档键", "开始键"}, new String[]{"ctrl", "alt", "shift", "win"}, true, activeModifiers, modifierButtons, status);
         addPcKeyRow(root, new String[]{"Esc", "F1", "F2", "F3", "F4", "F5", "F6"}, new String[]{"esc", "f1", "f2", "f3", "f4", "f5", "f6"}, false, activeModifiers, modifierButtons, status);
         addPcKeyRow(root, new String[]{"F7", "F8", "F9", "F10", "F11", "F12", "PrtSc"}, new String[]{"f7", "f8", "f9", "f10", "f11", "f12", "printscreen"}, false, activeModifiers, modifierButtons, status);
         addPcKeyRow(root, new String[]{"1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "="}, new String[]{"1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "minus", "equals"}, false, activeModifiers, modifierButtons, status);
@@ -1313,28 +1313,28 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
 
         addToolSection(root, "键盘与快捷键");
         addToolButton(root, "键盘", canControl, this::showKeyboardInput);
-        addToolButton(root, "刷新率（当前 " + currentFps + " fps）", true, this::showFpsDialog);
-        addToolButton(root, "复制 (Ctrl+C)", canControl, () -> session.sendCombo("ctrl", "c"));
-        addToolButton(root, "粘贴 (Ctrl+V)", canControl, () -> session.sendCombo("ctrl", "v"));
-        addToolButton(root, "剪切 (Ctrl+X)", canControl, () -> session.sendCombo("ctrl", "x"));
-        addToolButton(root, "撤销 (Ctrl+Z)", canControl, () -> session.sendCombo("ctrl", "z"));
-        addToolButton(root, "全选 (Ctrl+A)", canControl, () -> session.sendCombo("ctrl", "a"));
-        addToolButton(root, "保存 (Ctrl+S)", canControl, () -> session.sendCombo("ctrl", "s"));
-        addToolButton(root, "显示桌面 (Win+D)", canControl, () -> session.sendCombo("win", "d"));
-        addToolButton(root, "文件资源管理器 (Win+E)", canControl, () -> session.sendCombo("win", "e"));
-        addToolButton(root, "运行 (Win+R)", canControl, () -> session.sendCombo("win", "r"));
-        addToolButton(root, "锁定电脑 (Win+L)", canControl, () -> session.sendCombo("win", "l"));
-        addToolButton(root, "切换输入法 (Win+Space)", canControl, () -> session.sendCombo("win", "space"));
-        addToolButton(root, "关闭窗口 (Alt+F4)", canControl, () -> session.sendCombo("alt", "f4"));
-        addToolButton(root, "截图 (PrintScreen)", canControl, () -> session.sendKeyTap("printscreen"));
-        addToolButton(root, "任务管理器 (Ctrl+Shift+Esc)", canControl, () -> session.sendCombo("ctrl", "shift", "esc"));
-        addToolButton(root, "Alt + Tab 切换窗口", canControl, () -> session.sendCombo("alt", "tab"));
-        addToolButton(root, "发送 Win 键", canControl, () -> {
+        addToolButton(root, "刷新率（当前 " + currentFps + " 帧/秒）", true, this::showFpsDialog);
+        addToolButton(root, "复制", canControl, () -> session.sendCombo("ctrl", "c"));
+        addToolButton(root, "粘贴", canControl, () -> session.sendCombo("ctrl", "v"));
+        addToolButton(root, "剪切", canControl, () -> session.sendCombo("ctrl", "x"));
+        addToolButton(root, "撤销", canControl, () -> session.sendCombo("ctrl", "z"));
+        addToolButton(root, "全选", canControl, () -> session.sendCombo("ctrl", "a"));
+        addToolButton(root, "保存", canControl, () -> session.sendCombo("ctrl", "s"));
+        addToolButton(root, "显示桌面", canControl, () -> session.sendCombo("win", "d"));
+        addToolButton(root, "文件资源管理器", canControl, () -> session.sendCombo("win", "e"));
+        addToolButton(root, "运行", canControl, () -> session.sendCombo("win", "r"));
+        addToolButton(root, "锁定电脑", canControl, () -> session.sendCombo("win", "l"));
+        addToolButton(root, "切换输入法", canControl, () -> session.sendCombo("win", "space"));
+        addToolButton(root, "关闭窗口", canControl, () -> session.sendCombo("alt", "f4"));
+        addToolButton(root, "截图", canControl, () -> session.sendKeyTap("printscreen"));
+        addToolButton(root, "任务管理器", canControl, () -> session.sendCombo("ctrl", "shift", "esc"));
+        addToolButton(root, "切换窗口", canControl, () -> session.sendCombo("alt", "tab"));
+        addToolButton(root, "发送开始键", canControl, () -> {
             session.sendKeyTap("win");
-            showHint("已发送 Win 键");
+            showHint("已发送开始键");
         });
-        addToolButton(root, "Esc", canControl, () -> session.sendKeyTap("esc"));
-        addToolButton(root, "Tab", canControl, () -> session.sendKeyTap("tab"));
+        addToolButton(root, "退出键", canControl, () -> session.sendKeyTap("esc"));
+        addToolButton(root, "制表键", canControl, () -> session.sendKeyTap("tab"));
         addToolButton(root, "回车", canControl, () -> session.sendKeyTap("enter"));
         addToolButton(root, "退格", canControl, () -> session.sendKeyTap("backspace"));
 

@@ -116,6 +116,29 @@ def get_local_ips() -> list[str]:
     return ips
 
 
+def get_local_ipv6() -> list[str]:
+    ips: list[str] = []
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET6):
+            ip = str(info[4][0]).split("%")[0]
+            if not ip or ip in ("::", "::1") or ip.lower().startswith("fe80:"):
+                continue
+            if ip not in ips:
+                ips.append(ip)
+    except OSError:
+        pass
+    return ips
+
+
+def format_host_port(host: str, port: int) -> str:
+    value = str(host or "").strip()
+    if value.startswith("[") and value.endswith("]"):
+        value = value[1:-1]
+    if ":" in value:
+        return f"[{value}]:{port}"
+    return f"{value}:{port}"
+
+
 def get_clipboard_text() -> str:
     for _ in range(5):
         if user32.OpenClipboard(None):

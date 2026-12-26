@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import socket
 import ssl
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,43 +17,44 @@ HTML = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>LanDesk Web 控制端</title>
+<title>蓝桌网页控制端</title>
 <style>
-:root{--bg:#0b1220;--card:#111c2f;--field:#0a1322;--text:#e6eefb;--muted:#8aa0bd;--accent:#38bdf8;--green:#22c55e;--red:#ef4444;--border:#22344f}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI",system-ui,sans-serif}
-header{display:flex;align-items:center;gap:12px;padding:10px 14px;background:#0f1a2b;border-bottom:1px solid var(--border);flex-wrap:wrap}
+:root{--bg:#f4f7fb;--card:#ffffff;--field:#f8fafc;--text:#0f172a;--muted:#64748b;--accent:#2563eb;--green:#16a34a;--red:#dc2626;--border:#e2e8f0}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Microsoft YaHei UI","Segoe UI",system-ui,sans-serif}
+header{display:flex;align-items:center;gap:12px;padding:10px 14px;background:#fff;border-bottom:1px solid var(--border);flex-wrap:wrap}
 header h1{font-size:16px;margin:0;color:var(--accent)}header .spacer{flex:1}
 button,select,input{background:var(--field);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:6px 9px;font:inherit}
-button{cursor:pointer}button.primary{background:var(--accent);color:#06121f;border-color:var(--accent);font-weight:600}
+button{cursor:pointer}button.primary{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:600}
 button.danger{background:var(--red);border-color:var(--red);color:#fff}button:disabled{opacity:.45;cursor:not-allowed}
 main{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:10px;padding:10px;height:calc(100vh - 58px)}
 #stage{position:relative;background:#000;border:1px solid var(--border);border-radius:8px;overflow:hidden;display:flex;align-items:center;justify-content:center;min-height:240px}
-#screen{max-width:100%;max-height:100%;outline:none;cursor:crosshair;background:#000}
-#banner{position:absolute;left:0;right:0;top:0;padding:6px 10px;background:#0b2233;color:#7dd3fc;font-size:12px;display:none}
+#screen{max-width:100%;max-height:100%;outline:none;cursor:none;background:#000}
+#banner{position:absolute;left:0;right:0;top:0;padding:6px 10px;background:#dbeafe;color:#1d4ed8;font-size:12px;display:none}
 #status{position:absolute;left:8px;bottom:8px;background:#000a;padding:3px 8px;border-radius:4px;font-size:12px;color:#cbd5e1}
 aside{display:flex;flex-direction:column;gap:8px;min-height:0}
 .panel{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:6px;min-height:0}
 .panel h2{font-size:13px;margin:0;color:var(--muted);font-weight:600}
 .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.row>*{min-width:0}
 .row input[type=text],.row input[type=password]{flex:1}
-#log{flex:1;min-height:80px;max-height:180px;overflow:auto;background:#020617;border:1px solid var(--border);border-radius:6px;padding:6px;font:12px/1.4 Consolas,monospace;white-space:pre-wrap}
-#files{max-height:150px;overflow:auto;border:1px solid var(--border);border-radius:6px;background:#020617}
-.file{display:flex;justify-content:space-between;gap:8px;padding:4px 6px;border-bottom:1px solid #122033;cursor:pointer;font-size:12px}.file:hover{background:#0f1a2b}
-.file.dir{color:#7dd3fc}.file small{color:var(--muted)}
-#connectPanel{position:fixed;inset:0;background:#000c;display:flex;align-items:center;justify-content:center;z-index:20}
+#log{flex:1;min-height:80px;max-height:180px;overflow:auto;background:#f8fafc;border:1px solid var(--border);border-radius:6px;padding:6px;font:12px/1.4 Consolas,monospace;white-space:pre-wrap}
+#files{max-height:150px;overflow:auto;border:1px solid var(--border);border-radius:6px;background:#f8fafc}
+.file{display:flex;justify-content:space-between;gap:8px;padding:4px 6px;border-bottom:1px solid #e2e8f0;cursor:pointer;font-size:12px}.file:hover{background:#eff6ff}
+.file.dir{color:var(--accent)}.file small{color:var(--muted)}
+#connectPanel{position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:20}
 #connectBox{width:min(420px,92vw);background:var(--card);border:1px solid var(--border);border-radius:12px;padding:18px;display:flex;flex-direction:column;gap:10px}
 #connectBox h2{margin:0;color:var(--accent)}#connectBox label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
+#connectBox input[type=checkbox]{accent-color:var(--green)}
 #connectBox input,#connectBox select{padding:8px}
 @media(max-width:900px){main{grid-template-columns:1fr;height:auto}#stage{height:55vh}aside{max-height:none}}
 </style>
 </head>
 <body>
 <header>
-  <h1>LanDesk Web</h1>
+  <h1>蓝桌网页控制端</h1>
   <span id="hostInfo" style="color:var(--muted)">未连接</span>
   <span class="spacer"></span>
-  <select id="quality" title="画质"><option value="low">低</option><option value="medium">中</option><option value="high" selected>高</option><option value="ultra">超清</option></select>
-  <select id="resolution" title="分辨率"><option value="native">原始</option><option value="1080p">1080p</option><option value="720p">720p</option><option value="540p">540p</option></select>
+  <select id="quality" title="画质：越高越清晰，越吃网络；自定义可输入精细度和码率"><option value="low">流畅（省流量）</option><option value="medium">均衡</option><option value="high" selected>清晰（推荐）</option><option value="ultra">超清（流量最大）</option><option value="custom">自定义</option></select>
+  <select id="resolution" title="分辨率：越高越清晰，越吃性能"><option value="native">原始分辨率</option><option value="1080p">全高清 1920×1080</option><option value="720p">高清 1280×720</option><option value="540p">标清 960×540</option></select>
   <select id="monitor" title="显示器"><option value="0">显示器 1</option></select>
   <button id="fullscreenBtn">全屏</button>
   <button id="disconnectBtn" class="danger" disabled>断开</button>
@@ -67,11 +69,11 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
     <div class="panel">
       <h2>控制</h2>
       <div class="row">
-        <input id="textInput" type="text" placeholder="输入文字发送到远端（支持中文）">
+        <input id="textInput" type="text" placeholder="输入文字发送到远端（支持中文和符号）">
         <button id="sendTextBtn">发送</button>
       </div>
       <div class="row">
-        <button id="winBtn">Win</button><button id="altTabBtn">Alt+Tab</button><button id="taskMgrBtn">任务管理器</button>
+        <button id="winBtn">开始菜单键</button><button id="altTabBtn">切换窗口</button><button id="taskMgrBtn">任务管理器</button>
       </div>
       <div class="row">
         <button id="clipReadBtn">读取本机剪贴板</button><button id="clipSendBtn">发送剪贴板</button>
@@ -83,13 +85,13 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
       <div class="row"><input id="chatInput" type="text" placeholder="输入消息"><button id="chatSendBtn">发送</button></div>
     </div>
     <div class="panel">
-      <h2>终端 / CMD</h2>
-      <div id="termLog" style="max-height:110px;overflow:auto;background:#020617;border:1px solid var(--border);border-radius:6px;padding:6px;font:12px/1.4 Consolas,monospace;white-space:pre-wrap"></div>
-      <div class="row"><input id="termInput" type="text" placeholder="命令，如 ipconfig"><button id="termSendBtn">执行</button></div>
+      <h2>命令提示符</h2>
+      <div id="termLog" style="max-height:110px;overflow:auto;background:#f8fafc;border:1px solid var(--border);border-radius:6px;padding:6px;font:12px/1.4 Consolas,monospace;white-space:pre-wrap"></div>
+      <div class="row"><input id="termInput" type="text" placeholder="输入要执行的命令"><button id="termSendBtn">执行</button></div>
     </div>
     <div class="panel">
       <h2>远端文件</h2>
-      <div class="row"><input id="pathInput" type="text" placeholder="目录路径（留空=用户主目录）"><button id="listBtn">刷新</button></div>
+      <div class="row"><input id="pathInput" type="text" placeholder="目录路径（留空表示用户主目录）"><button id="listBtn">刷新</button></div>
       <div id="files"></div>
       <div class="row"><input id="uploadInput" type="file" multiple><button id="uploadBtn">上传</button></div>
     </div>
@@ -104,16 +106,18 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
 </main>
 <div id="connectPanel">
   <div id="connectBox">
-    <h2>连接 LanDesk 被控端</h2>
-    <label>主机 IP<input id="hostInput" type="text" placeholder="例如 192.168.1.100"></label>
+    <h2>连接蓝桌被控端</h2>
+    <label>网络地址（局域网或公网第六版）<div class="row"><input id="hostInput" type="text" placeholder="例如 192.168.1.100 或 2408:..."><button id="pasteAddrBtn" type="button">粘贴地址</button></div></label>
     <label>端口<input id="portInput" type="number" value="8765"></label>
-    <label>模式<select id="modeInput"><option value="control">控制模式</option><option value="view">仅观看</option></select></label>
+    <label>模式<select id="modeInput"><option value="control">控制模式</option><option value="view">仅观看模式</option></select></label>
     <label>访问密码（可选）<input id="passwordInput" type="password" autocomplete="off"></label>
-    <label>TOTP 验证码（可选）<input id="totpInput" type="text" inputmode="numeric" maxlength="8"></label>
-    <label style="flex-direction:row;align-items:center;gap:6px"><input id="tlsInput" type="checkbox" style="width:auto"> 使用 TLS（wss）</label>
+    <label>动态口令（可选）<input id="totpInput" type="text" inputmode="numeric" maxlength="8" placeholder="6 位数字"></label>
+    <label>自定义画质精细度（12–40，越小越清晰）<input id="customCrfInput" type="number" min="12" max="40" value="20"></label>
+    <label>码率上限（千比特/秒，0=自动）<input id="bitrateInput" type="number" min="0" value="0"></label>
+    <label style="flex-direction:row;align-items:center;gap:6px"><input id="tlsInput" type="checkbox" style="width:24px;height:24px;accent-color:var(--green)"> 启用加密传输（使用公网第六版地址时强烈建议开启）</label>
     <div class="row"><button id="connectBtn" class="primary" style="flex:1">连接</button></div>
-    <div id="connectError" style="color:#fca5a5;font-size:12px;min-height:18px"></div>
-    <div style="color:var(--muted);font-size:11px">浏览器控制端使用 JPEG 画面；音频/麦克风/批注请使用 Windows 客户端。</div>
+    <div id="connectError" style="color:#dc2626;font-size:12px;min-height:18px"></div>
+    <div style="color:var(--muted);font-size:11px;line-height:1.5">浏览器控制端使用图片画面；音频、麦克风和批注请使用电脑客户端。<br>使用公网第六版地址连接时，如果未开启加密传输，会先提醒你确认。</div>
   </div>
 </div>
 <script>
@@ -123,6 +127,52 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
   let ws = null, info = null, mode = "view", display = null, seq = 0;
   let transferId = 1, downloads = new Map(), uploads = new Map(), pendingUpload = null;
   let termReq = 1, lastFrameAt = 0, frameCount = 0, statsTimer = null;
+  let currentHost = "", currentTls = false, composing = false;
+  const qualityNames = { low: "流畅", medium: "均衡", high: "清晰", ultra: "超清", custom: "自定义" };
+  const resolutionNames = { native: "原始分辨率", "4k": "超高清", "1440p": "2K", "1080p": "全高清", "720p": "高清", "540p": "标清" };
+  const powerNames = { lock: "锁定", sleep: "睡眠", logoff: "注销", reboot: "重启", shutdown: "关机" };
+  const normalizeHost = (host) => String(host || "").trim().replace(/^\[|\]$/g, "");
+  const isIPv6 = (host) => normalizeHost(host).includes(":");
+  const formatHostPort = (host, port) => isIPv6(host) ? "[" + normalizeHost(host) + "]:" + port : normalizeHost(host) + ":" + port;
+  const parseAddressText = (text) => {
+    let line = String(text || "").trim().split(/\r?\n/).map((s) => s.trim()).find((s) => s);
+    if (!line) return null;
+    let tls = null, password = null;
+    const m = line.match(/^(landesk(?:\+tls)?):\/\/(.+)$/i);
+    if (m) {
+      tls = m[1].toLowerCase() === "landesk+tls";
+      line = m[2];
+      const q = line.indexOf("?");
+      if (q >= 0) {
+        const query = line.slice(q + 1);
+        line = line.slice(0, q);
+        query.split("&").forEach((part) => { if (part.startsWith("password=")) password = decodeURIComponent(part.slice(9)); });
+      }
+    }
+    line = line.split("/")[0].trim();
+    if (!line) return null;
+    let host = "", port = null;
+    if (line.startsWith("[")) {
+      const end = line.indexOf("]");
+      if (end < 0) return null;
+      host = line.slice(1, end).trim();
+      const rest = line.slice(end + 1).trim();
+      if (rest.startsWith(":")) port = rest.slice(1).trim();
+    } else if (line.includes(":")) {
+      const parts = line.split(":");
+      if (parts.length === 2) { host = parts[0].trim(); port = parts[1].trim(); }
+      else {
+        const idx = line.lastIndexOf(":");
+        const tail = line.slice(idx + 1);
+        const head = line.slice(0, idx);
+        if (/^\d+$/.test(tail) && head.includes(":")) { host = head; port = tail; }
+        else host = line;
+      }
+    } else host = line;
+    if (!host) return null;
+    const portNum = port && /^\d+$/.test(port) ? Number(port) : null;
+    return { host, port: portNum, tls, password };
+  };
   const status = (text) => { $("status").textContent = text; };
   const banner = (text) => { const b = $("banner"); b.textContent = text; b.style.display = text ? "block" : "none"; };
   const log = (el, text) => { el.textContent += text + "\n"; el.scrollTop = el.scrollHeight; };
@@ -135,17 +185,27 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
     }
   };
   const connect = () => {
-    const host = $("hostInput").value.trim();
+    const host = normalizeHost($("hostInput").value);
     const port = $("portInput").value.trim() || "8765";
-    if (!host) { $("connectError").textContent = "请输入主机 IP"; return; }
+    if (!host) { $("connectError").textContent = "请输入网络地址"; return; }
     const tls = $("tlsInput").checked;
+    if (isIPv6(host) && !tls) {
+      if (!confirm("你正在使用公网第六版地址连接，但当前未开启加密传输。\n\n画面、键盘输入、剪贴板和文件内容可能被网络中的其他人截获。\n建议勾选“启用加密传输”。\n\n仍要继续连接吗？")) return;
+    }
+    currentHost = host; currentTls = tls;
     const scheme = tls ? "wss" : "ws";
+    const hostPart = isIPv6(host) ? "[" + host + "]" : host;
     $("connectError").textContent = "正在连接…";
-    try { ws = new WebSocket(scheme + "://" + host + ":" + port + "/"); ws.binaryType = "arraybuffer"; }
-    catch (e) { $("connectError").textContent = String(e); return; }
-    ws.onopen = () => { $("connectError").textContent = "等待认证…"; };
-    ws.onerror = () => { $("connectError").textContent = "连接失败，请检查 IP、端口、TLS 设置"; };
-    ws.onclose = (ev) => { status("连接已断开"); banner(""); setConnectedUi(false); $("connectPanel").style.display = "flex"; $("connectError").textContent = ev.reason || "连接已断开"; };
+    try { ws = new WebSocket(scheme + "://" + hostPart + ":" + port + "/"); ws.binaryType = "arraybuffer"; }
+    catch (e) { $("connectError").textContent = "连接地址格式不正确，请检查网络地址和端口"; return; }
+    ws.onopen = () => { $("connectError").textContent = "等待验证…"; };
+    ws.onerror = () => { $("connectError").textContent = "连接失败，请检查网络地址、端口和加密传输设置"; };
+    ws.onclose = (ev) => {
+      status("连接已断开"); banner(""); setConnectedUi(false); $("connectPanel").style.display = "flex";
+      const reason = String(ev.reason || "");
+      const reasonMap = { "host stopped": "被控端已停止", "host closed": "被控端已关闭", "kicked": "已被被控端断开", "replaced": "已被其他控制端替换" };
+      $("connectError").textContent = reasonMap[reason] || reason || "连接已断开";
+    };
     ws.onmessage = (ev) => {
       if (typeof ev.data === "string") { handleText(JSON.parse(ev.data)); return; }
       handleBinary(ev.data);
@@ -155,10 +215,10 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
     switch (msg.type) {
       case "challenge": {
         const auth = {
-          type: "auth", role: "controller", mode: $("modeInput").value, name: "Web-" + (navigator.platform || "Browser"),
+          type: "auth", role: "controller", mode: $("modeInput").value, name: "网页控制端",
           fps: 60, codec: "jpeg", quality: $("quality").value, resolution: $("resolution").value,
-          color_mode: "420", hardware: false, bitrate_kbps: 0, monitor: 0, audio: false, mic: false,
-          app: "LanDesk", version: "2.0.0"
+          color_mode: "420", hardware: false, bitrate_kbps: Number($("bitrateInput").value || 0), custom_crf: Number($("customCrfInput").value || 20), monitor: 0, audio: false, mic: false,
+          app: "LanDesk", version: "2.1.0"
         };
         const pw = $("passwordInput").value;
         if (pw) auth.password = pw;
@@ -181,15 +241,25 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
         }
         if (msg.quality_preset) $("quality").value = msg.quality_preset;
         if (msg.resolution) $("resolution").value = msg.resolution;
-        banner(mode === "control" ? "" : (msg.mode_reason ? "已降为仅观看：" + msg.mode_reason : "仅观看模式：不会向远端发送鼠标或键盘操作"));
-        setConnectedUi(true); status("已连接"); canvas.focus();
+        if (msg.custom_crf) $("customCrfInput").value = msg.custom_crf;
+        if (msg.bitrate_kbps !== undefined) $("bitrateInput").value = msg.bitrate_kbps;
+        if (mode === "control") {
+          if (isIPv6(currentHost) && !currentTls) banner("公网第六版地址连接未加密：画面、键盘和文件可能被截获，建议断开后勾选“启用加密传输”。");
+          else banner("");
+        } else {
+          banner(msg.mode_reason ? "已降为仅观看：" + msg.mode_reason : "仅观看模式：不会向远端发送鼠标或键盘操作");
+        }
+        setConnectedUi(true);
+        if (isIPv6(currentHost)) status(currentTls ? "已连接（公网第六版地址，已加密）" : "已连接（公网第六版地址，未加密）");
+        else status(currentTls ? "已连接（已加密）" : "已连接");
+        canvas.focus();
         break;
       case "error":
         $("connectError").textContent = msg.message || "连接被拒绝";
         if (ws) ws.close();
         break;
       case "stats":
-        status((msg.fps || 0).toFixed(0) + " fps · " + (msg.kbps || 0).toFixed(0) + " KB/s · " + (msg.clients || 0) + " 连接");
+        status((msg.fps || 0).toFixed(0) + " 帧/秒 · " + (msg.kbps || 0).toFixed(0) + " 千字节/秒 · " + (msg.clients || 0) + " 个连接");
         break;
       case "toast": status(msg.text || ""); break;
       case "clipboard": $("textInput").value = msg.text || ""; break;
@@ -197,12 +267,14 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
       case "terminal_result":
         log($("termLog"), "> " + (msg.command || "") + "\n" + (msg.output || msg.error || ""));
         break;
-      case "power_result": status("电源操作 " + (msg.action || "") + (msg.ok ? " 成功" : " 失败")); break;
-      case "wol_result": status("WOL " + (msg.ok ? "已发送" : "失败")); break;
+      case "power_result": status("电源操作（" + (powerNames[msg.action] || msg.action || "") + "）" + (msg.ok ? "成功" : "失败")); break;
+      case "wol_result": status("网络唤醒包：" + (msg.ok ? "已发送" : "发送失败")); break;
       case "video_changed":
         if (msg.quality) $("quality").value = msg.quality;
         if (msg.resolution) $("resolution").value = msg.resolution;
-        status("画质已切换：" + (msg.codec || "") + " / " + (msg.quality || "") + " / " + (msg.resolution || ""));
+        if (msg.custom_crf) $("customCrfInput").value = msg.custom_crf;
+        if (msg.bitrate_kbps !== undefined) $("bitrateInput").value = msg.bitrate_kbps;
+        status("画质已切换：" + (qualityNames[msg.quality] || msg.quality || "") + " / " + (resolutionNames[msg.resolution] || msg.resolution || ""));
         break;
       case "monitor_changed": $("monitor").value = String(msg.monitor || 0); break;
       case "file_list_result": renderFiles(msg); break;
@@ -234,7 +306,12 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
       }
       case "mode_changed":
         mode = msg.mode || "view";
-        banner(mode === "control" ? "" : (msg.reason ? "已降为仅观看：" + msg.reason : "仅观看模式"));
+        if (mode === "control") {
+          if (isIPv6(currentHost) && !currentTls) banner("公网第六版地址连接未加密：画面、键盘和文件可能被截获，建议断开后勾选“启用加密传输”。");
+          else banner("");
+        } else {
+          banner(msg.reason ? "已降为仅观看：" + msg.reason : "仅观看模式");
+        }
         setConnectedUi(true);
         break;
     }
@@ -273,10 +350,10 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
       box.appendChild(d);
     });
   };
-  const formatSize = (n) => { const u = ["B","KB","MB","GB"]; let v = n, i = 0; while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; } return i ? v.toFixed(1) + " " + u[i] : v + " B"; };
+  const formatSize = (n) => { const u = ["字节","千字节","兆字节","吉字节"]; let v = n, i = 0; while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; } return i ? v.toFixed(1) + " " + u[i] : v + " 字节"; };
   const downloadFile = (path) => { send({ type: "file_download_request", transfer_id: transferId++, path: path, offset: 0 }); status("正在请求下载…"); };
   const acceptDownload = (msg) => {
-    downloads.set(msg.transfer_id, { name: msg.name || "download.bin", chunks: [] });
+    downloads.set(msg.transfer_id, { name: msg.name || "下载文件", chunks: [] });
     send({ type: "file_accept", transfer_id: msg.transfer_id, offset: 0 });
   };
   const uploadFiles = async () => {
@@ -324,8 +401,14 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
   canvas.addEventListener("contextmenu", (ev) => ev.preventDefault());
   canvas.addEventListener("wheel", (ev) => { if (!canControl()) return; send({ type: "wheel", delta: ev.deltaY < 0 ? 120 : -120 }); ev.preventDefault(); }, { passive: false });
   const keyMap = { Enter: "enter", Backspace: "backspace", Tab: "tab", Escape: "esc", Delete: "delete", ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Home: "home", End: "end", PageUp: "pageup", PageDown: "pagedown", " ": "space", Control: "lctrl", Shift: "lshift", Alt: "lalt", Meta: "lwin" };
+  canvas.addEventListener("compositionstart", () => { composing = true; });
+  canvas.addEventListener("compositionend", (ev) => {
+    composing = false;
+    if (canControl() && ev.data) send({ type: "text", text: ev.data });
+  });
   canvas.addEventListener("keydown", (ev) => {
     if (!canControl()) return;
+    if (composing || ev.isComposing || ev.key === "Process") return;
     if (ev.ctrlKey || ev.altKey || ev.metaKey) {
       const mods = [];
       if (ev.ctrlKey) mods.push("lctrl"); if (ev.altKey) mods.push("lalt"); if (ev.metaKey) mods.push("lwin"); if (ev.shiftKey) mods.push("lshift");
@@ -343,9 +426,37 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
     if (key && !ev.ctrlKey && !ev.altKey && !ev.metaKey) send({ type: "key", action: "up", key });
   });
   $("connectBtn").onclick = connect;
+  $("pasteAddrBtn").onclick = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      const parsed = parseAddressText(text);
+      if (!parsed) { $("connectError").textContent = "剪贴板为空或没有可识别的地址"; return; }
+      $("hostInput").value = parsed.host;
+      if (parsed.port) $("portInput").value = String(parsed.port);
+      if (parsed.tls !== null) $("tlsInput").checked = parsed.tls;
+      if (parsed.password) $("passwordInput").value = parsed.password;
+      $("connectError").textContent = "已粘贴地址和端口：" + formatHostPort(parsed.host, parsed.port || $("portInput").value);
+    } catch (e) {
+      $("connectError").textContent = "浏览器不允许读取剪贴板，请手动粘贴";
+    }
+  };
   $("disconnectBtn").onclick = () => { if (ws) ws.close(); };
   $("fullscreenBtn").onclick = () => { const el = $("stage"); if (document.fullscreenElement) document.exitFullscreen(); else el.requestFullscreen && el.requestFullscreen(); };
-  $("quality").onchange = () => send({ type: "set_video", quality: $("quality").value });
+  document.addEventListener("fullscreenchange", () => { $("fullscreenBtn").textContent = document.fullscreenElement ? "退出全屏" : "全屏"; });
+  $("quality").onchange = () => {
+    const q = $("quality").value;
+    if (q === "custom") {
+      const crf = prompt("自定义画质精细度（12–40，越小越清晰）", $("customCrfInput").value || "20");
+      if (crf === null) { $("quality").value = (info && info.quality_preset) || "high"; return; }
+      const br = prompt("码率上限（千比特/秒，0=自动）", $("bitrateInput").value || "0");
+      if (br === null) { $("quality").value = (info && info.quality_preset) || "high"; return; }
+      $("customCrfInput").value = crf;
+      $("bitrateInput").value = br;
+      send({ type: "set_video", quality: "custom", custom_crf: Number(crf) || 20, bitrate_kbps: Number(br) || 0 });
+      return;
+    }
+    send({ type: "set_video", quality: q });
+  };
   $("resolution").onchange = () => send({ type: "set_video", resolution: $("resolution").value });
   $("monitor").onchange = () => send({ type: "set_monitor", monitor: Number($("monitor").value) });
   $("sendTextBtn").onclick = () => { const v = $("textInput").value; if (v) { send({ type: "text", text: v }); $("textInput").value = ""; } };
@@ -364,7 +475,7 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
   const power = (action) => { if ((action === "shutdown" || action === "reboot") && !confirm("确定要" + (action === "shutdown" ? "关闭" : "重启") + "远端电脑吗？")) return; send({ type: "power", action }); };
   $("lockBtn").onclick = () => power("lock"); $("sleepBtn").onclick = () => power("sleep"); $("logoffBtn").onclick = () => power("logoff");
   $("rebootBtn").onclick = () => power("reboot"); $("shutdownBtn").onclick = () => power("shutdown");
-  $("hostInput").value = location.hostname || "";
+  $("hostInput").value = normalizeHost(location.hostname || "");
   $("tlsInput").checked = location.protocol === "https:";
   $("connectPanel").style.display = "flex";
   setConnectedUi(false);
@@ -408,33 +519,55 @@ class _Handler(BaseHTTPRequestHandler):
         return
 
 
+class _HTTPServerV6(ThreadingHTTPServer):
+    address_family = socket.AF_INET6
+
+
 class WebClientServer:
     def __init__(self, port: int = WEB_PORT, bind_host: str = "0.0.0.0", ssl_context: Optional[ssl.SSLContext] = None):
         self.port = int(port)
         self.bind_host = bind_host or "0.0.0.0"
         self.ssl_context = ssl_context
-        self._httpd: Optional[ThreadingHTTPServer] = None
-        self._thread: Optional[threading.Thread] = None
+        self._httpds: list[ThreadingHTTPServer] = []
+        self._threads: list[threading.Thread] = []
 
     @property
     def running(self) -> bool:
-        return self._httpd is not None
+        return bool(self._httpds)
 
     def start(self) -> None:
-        if self._httpd is not None:
+        if self._httpds:
             return
-        httpd = ThreadingHTTPServer((self.bind_host, self.port), _Handler)
-        httpd.daemon_threads = True
-        if self.ssl_context is not None:
-            httpd.socket = self.ssl_context.wrap_socket(httpd.socket, server_side=True)
-        self._httpd = httpd
-        self._thread = threading.Thread(target=httpd.serve_forever, name="LanDeskWeb", daemon=True)
-        self._thread.start()
+        bind_host = str(self.bind_host or "0.0.0.0")
+        if bind_host in ("0.0.0.0", "::", "", "dual"):
+            targets = [("0.0.0.0", ThreadingHTTPServer), ("::", _HTTPServerV6)]
+        elif ":" in bind_host:
+            targets = [(bind_host, _HTTPServerV6)]
+        else:
+            targets = [(bind_host, ThreadingHTTPServer)]
+        last_error: Optional[Exception] = None
+        for host, server_cls in targets:
+            try:
+                httpd = server_cls((host, self.port), _Handler)
+                httpd.daemon_threads = True
+                if self.ssl_context is not None:
+                    httpd.socket = self.ssl_context.wrap_socket(httpd.socket, server_side=True)
+                thread = threading.Thread(target=httpd.serve_forever, name="LanDeskWeb", daemon=True)
+                thread.start()
+                self._httpds.append(httpd)
+                self._threads.append(thread)
+            except Exception as exc:
+                last_error = exc
+                if host == "::":
+                    continue
+                raise
+        if not self._httpds:
+            raise last_error or OSError("无法启动网页控制端")
 
     def stop(self) -> None:
-        httpd = self._httpd
-        self._httpd = None
-        if httpd is not None:
+        httpds = list(self._httpds)
+        self._httpds.clear()
+        for httpd in httpds:
             try:
                 httpd.shutdown()
             except Exception:
@@ -443,22 +576,23 @@ class WebClientServer:
                 httpd.server_close()
             except Exception:
                 pass
-        thread = self._thread
-        self._thread = None
-        if thread and thread.is_alive() and thread is not threading.current_thread():
-            thread.join(timeout=2.0)
+        threads = list(self._threads)
+        self._threads.clear()
+        for thread in threads:
+            if thread.is_alive() and thread is not threading.current_thread():
+                thread.join(timeout=2.0)
 
 
 if __name__ == "__main__":
     import argparse
 
-    parser = argparse.ArgumentParser(description="LanDesk Web 控制端静态服务")
+    parser = argparse.ArgumentParser(description="蓝桌网页控制端静态服务")
     parser.add_argument("--port", type=int, default=WEB_PORT)
     parser.add_argument("--bind", default="0.0.0.0")
     args = parser.parse_args()
     server = WebClientServer(port=args.port, bind_host=args.bind)
     server.start()
-    print(f"LanDesk Web 控制端: http://127.0.0.1:{args.port}/")
+    print(f"蓝桌网页控制端: http://127.0.0.1:{args.port}/")
     try:
         while True:
             import time

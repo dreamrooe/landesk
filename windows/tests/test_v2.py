@@ -157,6 +157,15 @@ class ProtocolV2Tests(unittest.TestCase):
         kind, seq, rate, channels, payload = unpack_audio_frame(mic)
         self.assertEqual((kind, seq, rate, channels, payload), ("mic", 8, 48000, 1, b"mic"))
 
+    def test_custom_quality_and_ipv6_uri(self):
+        from landesk_core.protocol import quality_bitrate_kbps, quality_crf
+        self.assertEqual(normalize_quality("custom"), "custom")
+        self.assertEqual(quality_crf("custom", 18), 18)
+        self.assertEqual(quality_crf("custom", 99), 40)
+        self.assertEqual(quality_bitrate_kbps("custom"), 0)
+        uri = make_connection_uri("2408:8207:1234::1", 8765, "pw", tls=True)
+        self.assertEqual(uri, "landesk+tls://[2408:8207:1234::1]:8765?password=pw")
+
     def test_normalizers(self):
         self.assertEqual(normalize_codec("HEVC"), "hevc")
         self.assertEqual(normalize_codec("bad"), "h264")
@@ -270,6 +279,7 @@ class HostV2Tests(unittest.IsolatedAsyncioTestCase):
             "file_roots": [str(self.file_root)],
             "permissions": dict(DEFAULT_PERMISSIONS),
         }
+        bind_host = overrides.pop("bind_host", "127.0.0.1")
         config.update(overrides)
         self.server = HostServer(
             config,
@@ -281,7 +291,7 @@ class HostV2Tests(unittest.IsolatedAsyncioTestCase):
             injector=self.injector,
             capturer=self.capturer,
             enable_discovery=False,
-            bind_host="127.0.0.1",
+            bind_host=bind_host,
             receive_root=self.receive_root,
         )
         self.server.start()
@@ -478,6 +488,39 @@ class HostV2Tests(unittest.IsolatedAsyncioTestCase):
         monitor = await self.recv_type(ws, "monitor_changed")
         self.assertEqual(monitor["monitor"], 0)
 
+    async def test_custom_quality_video_settings(self):
+        self.start_server()
+        ws, response = await self.connect_raw(mode="control", extra={"codec": "h264", "quality": "custom", "custom_crf": 18, "bitrate_kbps": 0, "resolution": "720p", "color_mode": "444", "hardware": False})
+        self.assertEqual(response["type"], "hello_ok")
+        self.assertEqual(response["quality_preset"], "custom")
+        self.assertEqual(response["custom_crf"], 18)
+        await ws.send(json.dumps({"type": "set_video", "quality": "custom", "custom_crf": 22, "bitrate_kbps": 2500}))
+        changed = await self.recv_type(ws, "video_changed")
+        self.assertEqual(changed["quality"], "custom")
+        self.assertEqual(changed["custom_crf"], 22)
+        self.assertEqual(changed["bitrate_kbps"], 2500)
+
+    async def test_ipv6_dual_stack_connection(self):
+        probe = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+        try:
+            probe.bind(("::1", 0))
+        except OSError:
+            probe.close()
+            self.skipTest("IPv6 loopback unavailable")
+        probe.close()
+        self.start_server(bind_host="0.0.0.0")
+        self.assertEqual(len(self.server._servers), 2)
+        frames = []
+        client = RemoteClient(on_frame=lambda *args: frames.append(args))
+        info = client.connect("::1", self.port, "view", "IPv6Test", timeout=15)
+        self.assertTrue(info.get("ipv6"))
+        self.assertFalse(info.get("encrypted"))
+        deadline = time.monotonic() + 3
+        while not frames and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(frames)
+        client.disconnect()
+
     async def test_upload_resume(self):
         import hashlib
         self.start_server()
@@ -612,8 +655,10 @@ class HostV2Tests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.server.web_client_running)
         with urllib.request.urlopen(f"http://127.0.0.1:{web_port}/", timeout=3) as response:
             body = response.read().decode("utf-8")
-            self.assertIn("LanDesk Web", body)
+            self.assertIn("蓝桌网页控制端", body)
             self.assertIn("WebSocket", body)
+            self.assertIn("cursor:none", body)
+            self.assertIn("粘贴地址", body)
         with urllib.request.urlopen(f"http://127.0.0.1:{web_port}/health", timeout=3) as response:
             health = json.loads(response.read().decode("utf-8"))
             self.assertTrue(health["web"])

@@ -241,11 +241,20 @@ class InputInjector:
             if ch == "\t":
                 items.extend([self._key_event("tab", False), self._key_event("tab", True)])
                 continue
+            if ord(ch) < 32 or ord(ch) == 127:
+                continue
             encoded = ch.encode("utf-16-le", errors="ignore")
-            for offset in range(0, len(encoded), 2):
-                unit = int.from_bytes(encoded[offset:offset + 2], "little")
-                items.append(_key_input(0, unit, KEYEVENTF_UNICODE))
-                items.append(_key_input(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
+            units = [int.from_bytes(encoded[offset:offset + 2], "little") for offset in range(0, len(encoded), 2)]
+            if len(units) == 2:
+                high, low = units
+                items.append(_key_input(0, high, KEYEVENTF_UNICODE))
+                items.append(_key_input(0, low, KEYEVENTF_UNICODE))
+                items.append(_key_input(0, low, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
+                items.append(_key_input(0, high, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
+            else:
+                for unit in units:
+                    items.append(_key_input(0, unit, KEYEVENTF_UNICODE))
+                    items.append(_key_input(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
             if len(items) >= 200:
                 with self._lock:
                     self._send(items)

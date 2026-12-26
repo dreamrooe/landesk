@@ -233,7 +233,6 @@ static const CGFloat kLDZoomStep = 1.25;
         if (CGRectIsEmpty(self.baseRect)) {
             [self recomputeLayout];
         }
-        [self drawCursorInContext:context];
         return;
     }
     CGContextSetFillColorWithColor(context, [UIColor blackColor].CGColor);
@@ -250,7 +249,6 @@ static const CGFloat kLDZoomStep = 1.25;
     if (!CGRectIsEmpty(self.displayRect)) {
         [image drawInRect:self.displayRect];
     }
-    [self drawCursorInContext:context];
 }
 
 - (void)drawCursorInContext:(CGContextRef)context {

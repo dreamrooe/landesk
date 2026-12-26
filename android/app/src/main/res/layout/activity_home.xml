@@ -38,7 +38,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:fontFamily="sans-serif-medium"
-                    android:text="LanDesk"
+                    android:text="蓝桌"
                     android:textColor="@color/white"
                     android:textSize="28sp"
                     android:textStyle="bold" />
@@ -55,7 +55,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="1dp"
-                    android:text="Windows 被控 · 手机 / 电视控制端"
+                    android:text="电脑被控 · 手机 / 电视控制端"
                     android:textColor="@color/muted"
                     android:textSize="12sp" />
             </LinearLayout>
@@ -102,7 +102,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="请确保手机 / 电视与 Windows 电脑连接在同一局域网。"
+                    android:text="请确保手机 / 电视与电脑连接在同一局域网，或输入公网第六版地址。"
                     android:textColor="@color/muted"
                     android:textSize="12sp" />
             </LinearLayout>
@@ -187,7 +187,7 @@
                 <TextView
                     android:layout_width="76dp"
                     android:layout_height="wrap_content"
-                    android:text="IP 地址"
+                    android:text="网络地址"
                     android:textColor="@color/muted"
                     android:textSize="13sp" />
 
@@ -271,7 +271,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:text="刷新率由控制端选择，默认 120 fps，最高 240 fps；优先使用 H.264 低延迟硬件解码，不支持时自动回退 JPEG。"
+                android:text="刷新率由控制端选择，默认 120 帧/秒，最高 240 帧/秒；优先使用硬件低延迟解码，不支持时自动回退图片画面。"
                 android:textColor="@color/muted"
                 android:textSize="12sp" />
 
@@ -279,7 +279,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:text="无需密码：局域网内输入 IP 和端口即可直接连接。"
+                android:text="无需密码：输入网络地址和端口即可直接连接；使用公网第六版地址时会提醒加密风险。"
                 android:textColor="@color/muted"
                 android:textSize="12sp" />
 
@@ -361,7 +361,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="14dp"
             android:lineSpacingExtra="3dp"
-            android:text="提示：若无法发现电脑，请确认路由器未开启 AP 隔离，或直接输入电脑上显示的 IP 地址。安卓端不包含被控服务，不能被其他设备控制。"
+            android:text="提示：若无法发现电脑，请确认路由器未开启隔离，或直接输入电脑上显示的网络地址。手机端不包含被控服务，不能被其他设备控制。"
             android:textColor="@color/muted"
             android:textSize="12sp" />
     </LinearLayout>
