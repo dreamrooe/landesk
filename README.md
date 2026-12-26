@@ -1,4 +1,4 @@
-# 蓝桌（LanDesk）公网版 v2.1
+# 蓝桌（LanDesk）公网版 v2.1.1
 
 > 公网版包含局域网版的全部功能，并额外支持公网 IPv6 直连、IPv6 地址复制/粘贴和加密提醒。局域网专用版在 `lan` 分支。
 
@@ -52,14 +52,14 @@
 
 ## 成品下载（GitHub Releases）
 
-成品不提交到源码仓库，统一放在 [Releases v2.1.0](https://github.com/dreamrooe/landesk/releases/tag/v2.1.0)：
+成品不提交到源码仓库，统一放在 [Releases v2.1.1](https://github.com/dreamrooe/landesk/releases/tag/v2.1.1)：
 
-- [LanDesk-Windows.exe](https://github.com/dreamrooe/landesk/releases/download/v2.1.0/LanDesk-Windows.exe)：Windows 单文件程序（被控端 + 控制端 + 网页服务），Windows 10/11 x64。
-- [LanDesk-Android.apk](https://github.com/dreamrooe/landesk/releases/download/v2.1.0/LanDesk-Android.apk)：安卓安装包（手机 + 电视通用）。
-- [LanDesk-iOS.ipa](https://github.com/dreamrooe/landesk/releases/download/v2.1.0/LanDesk-iOS.ipa)：苹果控制端（TrollStore / 巨魔，iOS 14.0+，arm64）。
-- [allow_firewall.bat](https://github.com/dreamrooe/landesk/releases/download/v2.1.0/allow_firewall.bat)：Windows 防火墙放行脚本（TCP 8765、UDP 8766、TCP 8767，专用网络和公用网络）。
-- [USAGE-zh.txt](https://github.com/dreamrooe/landesk/releases/download/v2.1.0/USAGE-zh.txt)：简明使用说明。
-- [LanDesk-2.1.0.zip](https://github.com/dreamrooe/landesk/releases/download/v2.1.0/LanDesk-2.1.0.zip)：以上文件打包合集。
+- [LanDesk-Windows.exe](https://github.com/dreamrooe/landesk/releases/download/v2.1.1/LanDesk-Windows.exe)：Windows 单文件程序（被控端 + 控制端 + 网页服务），Windows 10/11 x64。
+- [LanDesk-Android.apk](https://github.com/dreamrooe/landesk/releases/download/v2.1.1/LanDesk-Android.apk)：安卓安装包（手机 + 电视通用）。
+- [LanDesk-iOS.ipa](https://github.com/dreamrooe/landesk/releases/download/v2.1.1/LanDesk-iOS.ipa)：苹果控制端（TrollStore / 巨魔，iOS 14.0+，arm64）。
+- [allow_firewall.bat](https://github.com/dreamrooe/landesk/releases/download/v2.1.1/allow_firewall.bat)：Windows 防火墙放行脚本（TCP 8765、UDP 8766、TCP 8767，专用网络和公用网络）。
+- [USAGE-zh.txt](https://github.com/dreamrooe/landesk/releases/download/v2.1.1/USAGE-zh.txt)：简明使用说明。
+- [LanDesk-2.1.1.zip](https://github.com/dreamrooe/landesk/releases/download/v2.1.1/LanDesk-2.1.1.zip)：以上文件打包合集。
 
 源码在 `windows/`、`android/`、`ios/`；本地构建输出目录 `dist/` 已加入 `.gitignore`。
 
@@ -150,7 +150,7 @@
 - **公网 IPv6 连不上**：确认路由器/光猫已开启 IPv6、电脑获取到公网 IPv6 地址、防火墙放行公用网络 TCP 8765；部分运营商只分配内网 IPv6（`fc/fd` 开头）或屏蔽入站，需要公网 IPv6 或端口映射。
 - **连接被拒绝/超时**：确认被控已开启、网络地址/端口正确、防火墙放行；若被控开启密码/动态口令/审批/TLS 加密，请在控制端“连接设置”填写对应信息；旧移动端不支持这些安全选项，请关闭或使用 Windows/网页控制端。
 - **远控打字错字**：Windows 控制端已改为 Unicode 文字直送；如果仍遇到输入法组合异常，请用“发送文字”批量发送。网页控制端已处理输入法组合输入。
-- **两个鼠标箭头**：被控端画面已包含远程光标，控制端不再显示本地箭头；如果仍看到两个箭头，请确认控制端和被控端都是 v2.1.0。
+- **两个鼠标箭头**：被控端画面已包含远程光标，控制端不再显示本地箭头；如果仍看到两个箭头，请确认控制端和被控端都是 v2.1.1。
 - **Ctrl+Alt+Del**：Windows 安全限制不允许普通应用模拟；请用“任务管理器”（Ctrl+Shift+Esc）。
 - **开始菜单键/切换窗口**：本地系统会拦截，请用工具栏/“更多”菜单/快捷键栏按钮。
 - **多显示器**：被控端枚举所有显示器；控制端工具栏或“更多”菜单选择显示器，鼠标坐标映射到所选显示器；网页端顶部下拉选择。默认显示器 1。
