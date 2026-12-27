@@ -206,15 +206,16 @@ def main():
     assert not viewer.toolbar.winfo_ismapped()
     assert not viewer.status.winfo_ismapped()
     assert viewer.fs_btn.winfo_ismapped()
-    assert viewer.fs_exit_btn.winfo_ismapped()
+    assert viewer.fs_btn.winfo_width() >= 30
+    assert not viewer.fs_exit_btn.winfo_ismapped()
     viewer._collapse_fs_controls()
     pump(root, 0.05)
-    assert viewer.fs_btn.winfo_width() <= 10
-    assert not viewer.fs_exit_btn.winfo_ismapped()
+    assert viewer.fs_btn.winfo_ismapped()
+    assert viewer.fs_btn.winfo_width() >= 30
     viewer._expand_fs_controls()
     pump(root, 0.05)
     assert viewer.fs_btn.winfo_width() >= 30
-    assert viewer.fs_exit_btn.winfo_ismapped()
+    assert not viewer.fs_exit_btn.winfo_ismapped()
     assert viewer._shortcuts_enabled is False
     assert ViewerWindow._match_shortcut(SimpleNamespace(state=0, keysym="F10", char=""), "F10")
     assert ViewerWindow._match_shortcut(SimpleNamespace(state=4, keysym="m", char="\x0d"), "Ctrl+M")

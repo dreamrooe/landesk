@@ -620,7 +620,12 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         if (raw instanceof FrameLayout.LayoutParams) {
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) raw;
             boolean portrait = getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT;
-            int extra = (topBar != null && topBar.getVisibility() == View.VISIBLE) ? (portrait ? dp(108) : dp(56)) : dp(8);
+            int extra;
+            if (topBar != null && topBar.getVisibility() == View.VISIBLE) {
+                extra = portrait ? dp(108) : dp(56);
+            } else {
+                extra = dp(56);
+            }
             lp.topMargin = netTopInset + extra;
             netPanel.setLayoutParams(lp);
         }
@@ -1108,7 +1113,6 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         btnExpandBar.setVisibility(View.VISIBLE);
         btnExpandBar.bringToFront();
         btnDisconnect.bringToFront();
-        remoteView.setFullscreen(true);
         updateNetPanelMargins();
         if (netPanel != null && netPanel.getVisibility() == View.VISIBLE) {
             netPanel.bringToFront();
@@ -1121,7 +1125,6 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         btnExpandBar.setVisibility(View.GONE);
         topBar.bringToFront();
         btnDisconnect.bringToFront();
-        remoteView.setFullscreen(false);
         updateNetPanelMargins();
         if (netPanel != null && netPanel.getVisibility() == View.VISIBLE) {
             netPanel.bringToFront();
@@ -1767,7 +1770,7 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundResource(R.drawable.bg_dialog);
+        scroll.setBackgroundResource(R.drawable.bg_bottom_panel);
         scroll.setFillViewport(false);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -1857,8 +1860,9 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         Window window = dialog.getWindow();
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            int width = Math.min((int) (getResources().getDisplayMetrics().widthPixels * 0.92f), dp(560));
-            int height = (int) (getResources().getDisplayMetrics().heightPixels * 0.86f);
+            window.setGravity(Gravity.BOTTOM);
+            int width = getResources().getDisplayMetrics().widthPixels;
+            int height = (int) (getResources().getDisplayMetrics().heightPixels * 0.62f);
             window.setLayout(width, height);
         }
         for (int i = 0; i < root.getChildCount(); i++) {

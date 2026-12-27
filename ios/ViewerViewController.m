@@ -536,7 +536,7 @@ static NSString *ldFormatSize(int64_t size) {
     [super viewDidLayoutSubviews];
     self.videoLayer.frame = self.view.bounds;
     if (self.netPanelTopConstraint != nil) {
-        CGFloat top = self.topBar.hidden ? self.view.safeAreaInsets.top + 8.0 : self.topBar.frame.size.height + 8.0;
+        CGFloat top = self.topBar.hidden ? self.view.safeAreaInsets.top + 52.0 : self.topBar.frame.size.height + 8.0;
         self.netPanelTopConstraint.constant = top;
     }
     BOOL compact = self.view.bounds.size.width < 500.0;
@@ -635,7 +635,7 @@ static NSString *ldFormatSize(int64_t size) {
     self.videoLayer.videoGravity = AVLayerVideoGravityResizeAspect;
     self.videoLayer.frame = self.view.bounds;
     self.videoLayer.backgroundColor = [UIColor blackColor].CGColor;
-    [self.view.layer addSublayer:self.videoLayer];
+    self.videoLayer.hidden = YES;
 
     self.remoteView = [[RemoteView alloc] initWithFrame:CGRectZero];
     self.remoteView.translatesAutoresizingMaskIntoConstraints = NO;
@@ -646,6 +646,7 @@ static NSString *ldFormatSize(int64_t size) {
         [self.remoteView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
         [self.remoteView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
     ]];
+    [self.view.layer insertSublayer:self.videoLayer above:self.remoteView.layer];
 
     self.topBar = [[UIView alloc] init];
     self.topBar.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.96];
@@ -1094,8 +1095,10 @@ static NSString *ldFormatSize(int64_t size) {
     self.hostTitleLabel.text = info.hostName.length > 0 ? info.hostName : @"电脑";
     self.remoteView.controlEnabled = [self.mode isEqualToString:@"control"];
     if ([info.codec isEqualToString:@"h264"] && info.frameW > 0 && info.frameH > 0) {
+        self.videoLayer.hidden = NO;
         [self.remoteView setVideoActive:YES size:CGSizeMake(info.frameW, info.frameH)];
     } else if (![info.codec isEqualToString:@"h264"]) {
+        self.videoLayer.hidden = YES;
         [self.remoteView setVideoActive:NO size:CGSizeZero];
     }
     self.remoteView.cursorX = info.cursorX;
@@ -1314,11 +1317,10 @@ static NSString *ldFormatSize(int64_t size) {
     [self.view bringSubviewToFront:self.expandButton];
     [self.view bringSubviewToFront:self.disconnectButton];
     [self.view setNeedsLayout];
+    [self.view layoutIfNeeded];
     if (!self.netPanel.hidden) {
         [self.view bringSubviewToFront:self.netPanel];
     }
-    [self.remoteView setFullscreen:YES];
-    self.videoLayer.videoGravity = AVLayerVideoGravityResizeAspectFill;
     [self setNeedsStatusBarAppearanceUpdate];
     [self setNeedsUpdateOfHomeIndicatorAutoHidden];
 }
@@ -1329,11 +1331,10 @@ static NSString *ldFormatSize(int64_t size) {
     [self.view bringSubviewToFront:self.topBar];
     [self.view bringSubviewToFront:self.disconnectButton];
     [self.view setNeedsLayout];
+    [self.view layoutIfNeeded];
     if (!self.netPanel.hidden) {
         [self.view bringSubviewToFront:self.netPanel];
     }
-    [self.remoteView setFullscreen:NO];
-    self.videoLayer.videoGravity = AVLayerVideoGravityResizeAspect;
     [self setNeedsStatusBarAppearanceUpdate];
     [self setNeedsUpdateOfHomeIndicatorAutoHidden];
 }
@@ -1759,10 +1760,12 @@ static NSString *ldFormatSize(int64_t size) {
 }
 
 - (void)session:(LanDeskSession *)session didReceiveFrame:(UIImage *)image seq:(uint32_t)seq {
+    self.videoLayer.hidden = YES;
     [self.remoteView setFrameImage:image];
 }
 
 - (void)session:(LanDeskSession *)session didReceiveVideoSampleBuffer:(CMSampleBufferRef)sampleBuffer {
+    self.videoLayer.hidden = NO;
     if (self.videoLayer.status == AVQueuedSampleBufferRenderingStatusFailed || self.videoLayer.requiresFlushToResumeDecoding) {
         [self.videoLayer flush];
     }
@@ -1771,8 +1774,10 @@ static NSString *ldFormatSize(int64_t size) {
 
 - (void)session:(LanDeskSession *)session didChangeVideoSize:(CGSize)size {
     if (size.width > 0 && size.height > 0) {
+        self.videoLayer.hidden = NO;
         [self.remoteView setVideoActive:YES size:size];
     } else {
+        self.videoLayer.hidden = YES;
         [self.videoLayer flush];
         [self.remoteView setVideoActive:NO size:CGSizeZero];
     }

@@ -1562,6 +1562,7 @@ class HostServer:
                 pass
             return
         if kind == "set_video":
+            old_resolution = client.resolution
             if "codec" in message:
                 requested = normalize_codec(message.get("codec"), client.codec)
                 if requested != "jpeg" and not self._video_available:
@@ -1595,10 +1596,8 @@ class HostServer:
                     client.custom_crf = max(12, min(40, int(message.get("custom_crf") or 20)))
                 except (TypeError, ValueError):
                     pass
-            self._apply_capture_settings()
-            with self._h264_lock:
-                for encoder in self._encoders.values():
-                    encoder.force_keyframe()
+            if client.resolution != old_resolution:
+                self._apply_capture_settings()
             self._publish_clients()
             try:
                 await self._send_json(client, {

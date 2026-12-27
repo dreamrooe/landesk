@@ -201,6 +201,10 @@ class LanDeskApp:
         self._resize_start = None
         self._restore_borderless = False
         self._golden_after = None
+        self._main_geom_after = None
+        self._main_geom_pending = None
+        self._last_root_size = None
+        self._last_golden_width = None
         try:
             self.root.overrideredirect(True)
         except tk.TclError:
@@ -302,43 +306,42 @@ class LanDeskApp:
             pass
 
     def _build_topbar(self) -> None:
-        self.topbar = tk.Frame(self.root, bg="#FFFFFF", height=64)
+        self.topbar = tk.Frame(self.root, bg="#FFFFFF", height=48)
         self.topbar.pack(fill="x", side="top")
         self.topbar.pack_propagate(False)
         logo_path = resource_path(os.path.join("assets", "landesk.png"))
         logo_widget = None
         if os.path.exists(logo_path):
             try:
-                logo = Image.open(logo_path).convert("RGBA").resize((34, 34), Image.Resampling.LANCZOS)
+                logo = Image.open(logo_path).convert("RGBA").resize((28, 28), Image.Resampling.LANCZOS)
                 self._header_logo = ImageTk.PhotoImage(logo)
                 logo_widget = tk.Label(self.topbar, image=self._header_logo, bg="#FFFFFF")
-                logo_widget.pack(side="left", padx=(16, 8))
+                logo_widget.pack(side="left", padx=(14, 8))
             except Exception:
                 logo_widget = None
         title_col = tk.Frame(self.topbar, bg="#FFFFFF")
-        title_col.pack(side="left", pady=8)
-        title_label = T.make_label(title_col, f"{E.APP_NAME}  {E.APP_SUBTITLE}", size=15, weight="bold", fg=T.TEXT, bg="#FFFFFF")
+        title_col.pack(side="left", pady=4)
+        title_label = T.make_label(title_col, f"{E.APP_NAME}  {E.APP_SUBTITLE}", size=13, weight="bold", fg=T.TEXT, bg="#FFFFFF")
         title_label.pack(anchor="w")
         tagline_label = T.make_label(title_col, E.APP_TAGLINE, size=8, fg=T.MUTED, bg="#FFFFFF")
-        tagline_label.pack(anchor="w", pady=(1, 0))
+        tagline_label.pack(anchor="w", pady=(0, 0))
 
         right = tk.Frame(self.topbar, bg="#FFFFFF")
         right.pack(side="right", fill="y")
         self._topbar_right = right
-        self.main_close_btn = self._main_window_button("×", self._on_close)
-        self.main_close_btn.bind("<Enter>", lambda _e: self.main_close_btn.configure(bg="#FF3B30", fg="#FFFFFF"))
-        self.main_close_btn.bind("<Leave>", lambda _e: self.main_close_btn.configure(bg="#FFFFFF", fg=T.TEXT))
-        self.main_max_btn = self._main_window_button("□", self._toggle_maximize_main)
-        self.main_min_btn = self._main_window_button("—", self._minimize_main)
+        self.main_close_btn = self._main_window_button("×", self._on_close, "关闭", hover_bg="#E81123", hover_fg="#FFFFFF")
+        self.main_max_btn = self._main_window_button("□", self._toggle_maximize_main, "最大化")
+        self.main_min_btn = self._main_window_button("—", self._minimize_main, "最小化")
         self.main_settings_btn = tk.Button(
             right, text="⚙", command=lambda: self._show_page("settings"),
-            bg="#FFFFFF", fg=T.MUTED, activebackground="#F2F2F7", activeforeground=T.TEXT,
+            bg="#FFFFFF", fg=T.MUTED, activebackground="#E5E7EB", activeforeground=T.TEXT,
             relief="flat", bd=0, highlightthickness=0, font=T.font(12), cursor="hand2",
             padx=8, pady=0, takefocus=0,
         )
-        self.main_settings_btn.pack(side="right", fill="y", padx=(0, 2))
-        self.main_settings_btn.bind("<Enter>", lambda _e: self.main_settings_btn.configure(bg="#F2F2F7"))
+        self.main_settings_btn.pack(side="right", padx=(0, 2), pady=8)
+        self.main_settings_btn.bind("<Enter>", lambda _e: self.main_settings_btn.configure(bg="#E5E7EB"))
         self.main_settings_btn.bind("<Leave>", lambda _e: self.main_settings_btn.configure(bg="#FFFFFF"))
+        self._attach_tooltip(self.main_settings_btn, "设置")
         T.make_label(right, f"v{VERSION} · {E.EDITION_LABEL}", size=8, fg=T.MUTED, bg="#FFFFFF").pack(side="right", padx=(0, 10))
         self.header_pill = tk.Label(right, text="被控未开启", font=T.font(8, "bold"), fg=T.MUTED, bg="#F2F2F7", padx=12, pady=5)
         self.header_pill.pack(side="right", padx=(0, 10))
@@ -349,17 +352,67 @@ class LanDeskApp:
             self._bind_main_drag(logo_widget)
         tk.Frame(self.root, bg=T.BORDER, height=1).pack(fill="x", side="top")
 
-    def _main_window_button(self, text: str, command) -> tk.Button:
+    def _main_window_button(self, text: str, command, tooltip: str = "", hover_bg: str = "#E5E7EB", hover_fg: str = T.TEXT) -> tk.Button:
+        holder = tk.Frame(getattr(self, "_topbar_right", self.topbar), bg="#FFFFFF", width=36, height=32)
+        holder.pack(side="right", padx=(0, 4), pady=8)
+        holder.pack_propagate(False)
         button = tk.Button(
-            getattr(self, "_topbar_right", self.topbar), text=text, command=command,
-            bg="#FFFFFF", fg=T.TEXT, activebackground="#F2F2F7", activeforeground=T.TEXT,
+            holder, text=text, command=command,
+            bg="#FFFFFF", fg=T.TEXT, activebackground=hover_bg, activeforeground=hover_fg,
             relief="flat", bd=0, highlightthickness=0, font=T.font(11), cursor="hand2",
-            width=4, pady=0, takefocus=0,
+            padx=0, pady=0, takefocus=0,
         )
-        button.pack(side="right", fill="y")
-        button.bind("<Enter>", lambda _e: button.configure(bg="#F2F2F7"))
-        button.bind("<Leave>", lambda _e: button.configure(bg="#FFFFFF"))
+        button.pack(fill="both", expand=True)
+        button.bind("<Enter>", lambda _e: button.configure(bg=hover_bg, fg=hover_fg))
+        button.bind("<Leave>", lambda _e: button.configure(bg="#FFFFFF", fg=T.TEXT))
+        if tooltip:
+            self._attach_tooltip(button, tooltip)
         return button
+
+    def _attach_tooltip(self, widget, text: str) -> None:
+        state = {"after": None, "tip": None}
+
+        def show() -> None:
+            state["after"] = None
+            try:
+                if state["tip"] is not None or not widget.winfo_exists():
+                    return
+                tip = tk.Toplevel(widget)
+                tip.wm_overrideredirect(True)
+                tip.configure(bg="#2B2F36")
+                tk.Label(tip, text=text, bg="#2B2F36", fg="#FFFFFF", font=T.font(8), padx=8, pady=3).pack()
+                x = widget.winfo_rootx() + widget.winfo_width() // 2
+                y = widget.winfo_rooty() + widget.winfo_height() + 6
+                tip.wm_geometry(f"+{max(0, x - 24)}+{y}")
+                state["tip"] = tip
+            except tk.TclError:
+                state["tip"] = None
+
+        def enter(_event=None) -> None:
+            if state["after"] is None and state["tip"] is None:
+                try:
+                    state["after"] = widget.after(350, show)
+                except tk.TclError:
+                    state["after"] = None
+
+        def leave(_event=None) -> None:
+            if state["after"] is not None:
+                try:
+                    widget.after_cancel(state["after"])
+                except tk.TclError:
+                    pass
+                state["after"] = None
+            tip = state["tip"]
+            state["tip"] = None
+            if tip is not None:
+                try:
+                    tip.destroy()
+                except tk.TclError:
+                    pass
+
+        widget.bind("<Enter>", enter, add="+")
+        widget.bind("<Leave>", leave, add="+")
+        widget.bind("<ButtonPress>", leave, add="+")
 
     def _bind_main_drag(self, widget) -> None:
         widget.bind("<ButtonPress-1>", self._start_main_move, add="+")
@@ -372,18 +425,48 @@ class LanDeskApp:
             return
         self._move_offset = (event.x_root - self.root.winfo_x(), event.y_root - self.root.winfo_y())
 
+    def _queue_main_geometry(self, w, h, x, y) -> None:
+        self._main_geom_pending = (w, h, x, y)
+        if self._main_geom_after is None:
+            try:
+                self._main_geom_after = self.root.after(16, self._apply_main_geometry)
+            except tk.TclError:
+                self._main_geom_after = None
+
+    def _apply_main_geometry(self) -> None:
+        self._main_geom_after = None
+        pending = self._main_geom_pending
+        self._main_geom_pending = None
+        if pending is None:
+            return
+        w, h, x, y = pending
+        try:
+            if w is None:
+                self.root.geometry(f"+{x}+{y}")
+            else:
+                self.root.geometry(f"{w}x{h}+{x}+{y}")
+        except tk.TclError:
+            pass
+
+    def _flush_main_geometry(self) -> None:
+        if self._main_geom_after is not None:
+            try:
+                self.root.after_cancel(self._main_geom_after)
+            except tk.TclError:
+                pass
+            self._main_geom_after = None
+        self._apply_main_geometry()
+
     def _on_main_move(self, event) -> None:
         if self._move_offset is None or self._maximized:
             return
         x = event.x_root - self._move_offset[0]
         y = event.y_root - self._move_offset[1]
-        try:
-            self.root.geometry(f"+{x}+{y}")
-        except tk.TclError:
-            pass
+        self._queue_main_geometry(None, None, x, y)
 
     def _end_main_move(self, _event=None) -> None:
         self._move_offset = None
+        self._flush_main_geometry()
 
     def _minimize_main(self) -> None:
         try:
@@ -441,13 +524,17 @@ class LanDeskApp:
         ]
         for edge, rx, ry, anchor, w, h, cursor in specs:
             grip = tk.Frame(self.root, bg="#F5F6F8", cursor=cursor)
-            if w and h:
-                grip.configure(width=w, height=h)
-            elif w:
-                grip.configure(width=w)
+            if edge == "left":
+                grip.place(relx=0.0, rely=0.0, anchor="nw", width=6, relheight=1.0)
+            elif edge == "right":
+                grip.place(relx=1.0, rely=0.0, anchor="ne", width=6, relheight=1.0)
+            elif edge == "top":
+                grip.place(relx=0.0, rely=0.0, anchor="nw", relwidth=1.0, height=4)
+            elif edge == "bottom":
+                grip.place(relx=0.0, rely=1.0, anchor="sw", relwidth=1.0, height=6)
             else:
-                grip.configure(height=h)
-            grip.place(relx=rx, rely=ry, anchor=anchor)
+                grip.configure(width=w, height=h)
+                grip.place(relx=rx, rely=ry, anchor=anchor, width=w, height=h)
             grip.bind("<ButtonPress-1>", lambda e, ed=edge: self._start_main_resize(e, ed))
             grip.bind("<B1-Motion>", self._on_main_resize)
             grip.bind("<ButtonRelease-1>", self._end_main_resize)
@@ -476,17 +563,19 @@ class LanDeskApp:
         if "n" in edge:
             h = max(min_h, sh - dy)
             y = wy + (sh - h)
-        try:
-            self.root.geometry(f"{w}x{h}+{x}+{y}")
-        except tk.TclError:
-            pass
+        self._queue_main_geometry(w, h, x, y)
 
     def _end_main_resize(self, _event=None) -> None:
         self._resize_start = None
+        self._flush_main_geometry()
 
     def _on_root_configure(self, event) -> None:
         if event.widget is not self.root:
             return
+        size = (event.width, event.height)
+        if size == self._last_root_size:
+            return
+        self._last_root_size = size
         if self._golden_after is not None:
             try:
                 self.root.after_cancel(self._golden_after)
@@ -504,6 +593,9 @@ class LanDeskApp:
         except (AttributeError, tk.TclError):
             return
         if width > 200:
+            if width == self._last_golden_width:
+                return
+            self._last_golden_width = width
             side = max(300, int(width * 0.382))
             try:
                 self._body.grid_columnconfigure(0, minsize=side)
