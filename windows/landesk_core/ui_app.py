@@ -248,6 +248,7 @@ class LanDeskApp:
         self.sidebar = tk.Frame(body, bg="#FFFFFF", width=380)
         self.sidebar.grid(row=0, column=0, sticky="nsew")
         self.sidebar.grid_propagate(False)
+        self.sidebar.pack_propagate(False)
         self.content = tk.Frame(body, bg="#F5F6F8")
         self.content.grid(row=0, column=1, sticky="nsew")
         self.content.grid_propagate(False)
