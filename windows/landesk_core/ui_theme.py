@@ -56,7 +56,7 @@ def font(size: int = 10, weight: str = "normal") -> tuple:
 class RoundedCard(tk.Frame):
     """iOS-style rounded card with a soft shadow and inset content body."""
 
-    def __init__(self, parent: tk.Misc, accent: str = ACCENT, radius: int = 18, bg: str = CARD, **kwargs):
+    def __init__(self, parent: tk.Misc, accent: str = "", radius: int = 18, bg: str = CARD, **kwargs):
         try:
             parent_bg = parent.cget("bg")
         except Exception:
@@ -109,7 +109,7 @@ class RoundedCard(tk.Frame):
         self.canvas.tag_lower("bg")
 
 
-def make_card(parent: tk.Misc, accent: str = ACCENT, **kwargs) -> RoundedCard:
+def make_card(parent: tk.Misc, accent: str = "", **kwargs) -> RoundedCard:
     return RoundedCard(parent, accent=accent, **kwargs)
 
 
