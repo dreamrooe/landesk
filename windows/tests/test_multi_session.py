@@ -114,7 +114,7 @@ def main():
         assert pump(lambda: app.viewer is not None, 8), "first viewer did not open"
         viewer = app.viewer
         assert pump(lambda: bool(viewer.canvas.find_withtag("frame")), 5), "first frame missing"
-        assert viewer.toolbar.cget("bg") == "#FFFFFF", "viewer chrome is not iOS light style"
+        assert viewer.toolbar.cget("bg") == "#F2F3F5", "viewer chrome is not UU light strip style"
         assert viewer.control_btn.cget("bg") == "#EAF3FF", "control center button is not iOS light style"
 
         app.connect_to("127.0.0.1", ports[1], "control")

@@ -432,7 +432,7 @@ static UIColor *ldColor(uint32_t hex) {
         [stack.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-18.0],
     ]];
     [stack addArrangedSubview:[self labelWithText:@"蓝桌 LanDesk" size:20 weight:UIFontWeightBold color:ldColor(0x1C1C1E)]];
-    [stack addArrangedSubview:[self labelWithText:@"v2.2.0 · 苹果手机控制端" size:13 weight:UIFontWeightRegular color:ldColor(0x8E8E93)]];
+    [stack addArrangedSubview:[self labelWithText:@"v2.3.0 · 苹果手机控制端" size:13 weight:UIFontWeightRegular color:ldColor(0x8E8E93)]];
     [stack addArrangedSubview:[self labelWithText:@"仅作为控制端，不能被其他设备控制；支持控制 / 仅观看。" size:13 weight:UIFontWeightRegular color:ldColor(0x8E8E93)]];
     self.meFpsLabel = [self labelWithText:@"" size:13 weight:UIFontWeightMedium color:ldColor(0x1C1C1E)];
     [stack addArrangedSubview:self.meFpsLabel];
