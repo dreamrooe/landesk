@@ -8,7 +8,7 @@ import struct
 from typing import Optional
 
 APP_NAME = "LanDesk"
-VERSION = "2.1.3"
+VERSION = "2.2.0"
 
 DEFAULT_PORT = 8765
 DISCOVERY_PORT = 8766
@@ -29,7 +29,7 @@ MAX_CHAT_LENGTH = 4000
 MAX_TERMINAL_OUTPUT = 200000
 
 CODECS = ("jpeg", "h264", "hevc", "av1")
-QUALITY_PRESETS = ("low", "medium", "high", "ultra", "custom")
+QUALITY_PRESETS = ("low", "medium", "high", "ultra", "original", "custom")
 RESOLUTION_PRESETS = ("native", "4k", "1440p", "1080p", "720p", "540p")
 COLOR_MODES = ("420", "444")
 
@@ -44,6 +44,7 @@ QUALITY_LABELS = {
     "medium": "均衡（清晰与流畅兼顾）",
     "high": "清晰（推荐，细节更好）",
     "ultra": "超清（最清晰，流量最大）",
+    "original": "原画（原始画质，几乎无损）",
     "custom": "自定义（自己调整参数）",
 }
 RESOLUTION_LABELS = {
@@ -129,14 +130,20 @@ def quality_crf(value: object, custom: int = 20) -> int:
             return max(12, min(40, int(custom)))
         except (TypeError, ValueError):
             return 20
-    return {"low": 30, "medium": 25, "high": 20, "ultra": 16}.get(preset, 20)
+    return {"low": 30, "medium": 25, "high": 20, "ultra": 16, "original": 12}.get(preset, 20)
 
 
 def quality_bitrate_kbps(value: object) -> int:
     preset = normalize_quality(value)
     if preset == "custom":
         return 0
-    return {"low": 1500, "medium": 4000, "high": 8000, "ultra": 16000}.get(preset, 8000)
+    return {"low": 1500, "medium": 4000, "high": 8000, "ultra": 16000, "original": 30000}.get(preset, 8000)
+
+def quality_jpeg(value: object, adaptive: int = 90) -> int:
+    preset = normalize_quality(value)
+    if preset == "custom":
+        return max(60, min(100, int(adaptive)))
+    return {"low": 70, "medium": 80, "high": 90, "ultra": 95, "original": 100}.get(preset, 90)
 
 
 def pack_frame(seq: int, width: int, height: int, jpeg: bytes) -> bytes:

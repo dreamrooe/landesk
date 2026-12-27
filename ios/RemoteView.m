@@ -56,6 +56,7 @@ static const CGFloat kLDZoomStep = 1.25;
     self = [super initWithFrame:frame];
     if (self) {
         self.backgroundColor = [UIColor clearColor];
+        self.layer.backgroundColor = [UIColor clearColor].CGColor;
         self.multipleTouchEnabled = YES;
         self.opaque = NO;
         _cursorX = 0.5;
@@ -232,6 +233,7 @@ static const CGFloat kLDZoomStep = 1.25;
 - (void)drawRect:(CGRect)rect {
     CGContextRef context = UIGraphicsGetCurrentContext();
     if (self.videoActive) {
+        CGContextClearRect(context, rect);
         if (CGRectIsEmpty(self.baseRect)) {
             [self recomputeLayout];
         }

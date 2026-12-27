@@ -58,6 +58,7 @@ from .protocol import (
     pack_video_frame,
     quality_bitrate_kbps,
     quality_crf,
+    quality_jpeg,
     resolution_width,
     unpack_audio_frame,
     unpack_file_chunk,
@@ -1329,6 +1330,7 @@ class HostServer:
                 effective_color = "420" if codec == "av1" else settings["color_mode"]
                 with self._h264_lock:
                     encoder = self._encoders.get(codec)
+                    desired_crf = quality_crf(settings["quality"], settings.get("custom_crf", 20))
                     if (
                         encoder is None
                         or encoder.width != width
@@ -1337,13 +1339,14 @@ class HostServer:
                         or encoder.color_mode != effective_color
                         or encoder.hardware != settings["hardware"]
                         or encoder.bitrate_kbps != settings["bitrate_kbps"]
+                        or encoder.crf != desired_crf
                         or encoder.low_latency != low_latency
                     ):
                         encoder = VideoEncoder(
                             width,
                             height,
                             fps=self.target_fps,
-                            crf=quality_crf(settings["quality"], settings.get("custom_crf", 20)),
+                            crf=desired_crf,
                             codec=codec,
                             hardware=settings["hardware"],
                             bitrate_kbps=settings["bitrate_kbps"],
@@ -1365,7 +1368,7 @@ class HostServer:
                 want_jpeg = True
         if want_jpeg:
             try:
-                jpeg = encode_jpeg_rgb(frame, quality=self.quality, subsampling=2)
+                jpeg = encode_jpeg_rgb(frame, quality=quality_jpeg(settings["quality"], self.quality), subsampling=2)
                 outputs.append(("jpeg", jpeg, width, height, seq, False))
             except Exception:
                 pass
@@ -1574,6 +1577,8 @@ class HostServer:
                 client.latest_frame = None
             if "quality" in message:
                 client.quality = normalize_quality(message.get("quality"), client.quality)
+                if client.quality != "custom" and "bitrate_kbps" not in message:
+                    client.bitrate_kbps = 0
             if "resolution" in message:
                 client.resolution = normalize_resolution(message.get("resolution"), client.resolution)
             if "color_mode" in message:
