@@ -6,7 +6,7 @@ import io
 import queue
 import time
 import tkinter as tk
-from tkinter import filedialog, messagebox, simpledialog
+from tkinter import filedialog, font as tkfont, messagebox, simpledialog
 from typing import Optional
 
 from PIL import Image, ImageTk
@@ -52,6 +52,15 @@ _CODEC_SHORT_REV = {v: k for k, v in _CODEC_SHORT.items()}
 _COLOR_SHORT = {"420": "标准色彩", "444": "全色彩"}
 _COLOR_SHORT_REV = {v: k for k, v in _COLOR_SHORT.items()}
 
+TOP_BG = "#FFFFFF"
+TOP_ACTIVE = "#EAF3FF"
+TOP_HOVER = "#F2F2F7"
+TOP_TEXT = "#1C1C1E"
+TOP_MUTED = "#8E8E93"
+TOP_BORDER = "#E5E5EA"
+TOP_GREEN = "#34C759"
+TOP_BLUE = "#007AFF"
+
 
 def _format_size(size: int) -> str:
     value = float(max(0, size))
@@ -64,11 +73,13 @@ def _format_size(size: int) -> str:
     return f"{value:.1f} 吉字节"
 
 
-class ViewerWindow:
-    def __init__(self, app, client, info: dict):
-        self.app = app
+class SessionPane:
+    def __init__(self, shell, client, info: dict):
+        self.shell = shell
+        self.app = shell.app
         self.client = client
         self.info = info
+        self._connected_at = time.monotonic()
         self.mode = normalize_mode(info.get("mode"))
         self.requested_mode = normalize_mode(info.get("requested_mode"))
         self.reason = str(info.get("mode_reason") or "")
@@ -81,8 +92,8 @@ class ViewerWindow:
         self.resolution = str(info.get("resolution") or "native")
         self.color_mode = str(info.get("color_mode") or "420")
         self.hardware = bool(info.get("hardware", True))
-        self.bitrate_kbps = int(info.get("bitrate_kbps") or getattr(app, "cfg", {}).get("bitrate_kbps", 0) or 0)
-        self.custom_crf = int(info.get("custom_crf") or getattr(app, "cfg", {}).get("custom_crf", 20) or 20)
+        self.bitrate_kbps = int(info.get("bitrate_kbps") or getattr(self.app, "cfg", {}).get("bitrate_kbps", 0) or 0)
+        self.custom_crf = int(info.get("custom_crf") or getattr(self.app, "cfg", {}).get("custom_crf", 20) or 20)
         self.audio_enabled = bool(info.get("audio", False))
         self.mic_enabled = bool(info.get("mic", False))
         self.ipv6 = bool(info.get("ipv6", False))
@@ -105,7 +116,7 @@ class ViewerWindow:
         self._file_list_box = None
         self._file_list_path = ""
         self._file_list_entries: list[dict] = []
-        self._high_latency_threshold = int(getattr(app, "cfg", {}).get("high_latency_input_block_ms", 0) or 0)
+        self._high_latency_threshold = int(getattr(self.app, "cfg", {}).get("high_latency_input_block_ms", 0) or 0)
 
         self._frame_queue: queue.Queue = queue.Queue(maxsize=2)
         self._event_queue: queue.Queue = queue.Queue()
@@ -149,9 +160,9 @@ class ViewerWindow:
         self._fs_dragging = False
         self._fs_collapse_after = None
         self._fs_menu_open = False
-        self._shortcuts_enabled = bool(getattr(app, "cfg", {}).get("viewer_shortcuts_enabled", False))
-        self._shortcut_menu = str(getattr(app, "cfg", {}).get("viewer_shortcut_menu", "F10") or "F10")
-        self._shortcut_disconnect = str(getattr(app, "cfg", {}).get("viewer_shortcut_disconnect", "Ctrl+Shift+Q") or "Ctrl+Shift+Q")
+        self._shortcuts_enabled = bool(getattr(self.app, "cfg", {}).get("viewer_shortcuts_enabled", False))
+        self._shortcut_menu = str(getattr(self.app, "cfg", {}).get("viewer_shortcut_menu", "F10") or "F10")
+        self._shortcut_disconnect = str(getattr(self.app, "cfg", {}).get("viewer_shortcut_disconnect", "Ctrl+Shift+Q") or "Ctrl+Shift+Q")
         self._poll_after = None
         self._toast_after = None
         self._resize_after = None
@@ -166,23 +177,14 @@ class ViewerWindow:
         except Exception:
             self._last_clipboard = ""
 
-        self.win = tk.Toplevel(app.root)
-        self.win.title(f"{E.APP_NAME} · {'控制' if self.mode == 'control' else '仅观看'} · {self.host_name}")
-        self.win.configure(bg=T.BG_DEEP)
-        self.win.minsize(900, 560)
-        self.win.protocol("WM_DELETE_WINDOW", self.close)
-        if app.icon_path:
-            try:
-                self.win.iconbitmap(app.icon_path)
-            except tk.TclError:
-                pass
-        app.center_window(self.win, 1280, 800)
+        self.top = shell.win
+        self.win = tk.Frame(shell.content, bg=T.BG)
 
-        self._build_toolbar()
+        self._build_control_center()
         self.banner = tk.Label(self.win, text="", font=T.font(9, "bold"), anchor="w", padx=12, pady=6)
         self.canvas = tk.Canvas(self.win, bg="#000000", highlightthickness=0, bd=0, takefocus=1, cursor="none")
         self.canvas.pack(fill="both", expand=True)
-        self.status = tk.Label(self.win, text="", font=T.font(9), fg=T.MUTED, bg=T.CARD, anchor="w", padx=12, pady=5, highlightbackground=T.BORDER, highlightthickness=1)
+        self.status = tk.Label(self.win, text="", font=T.font(9), fg=T.MUTED, bg=T.CARD, anchor="w", padx=12, pady=4, highlightbackground=T.BORDER, highlightthickness=1)
         self.status.pack(fill="x", side="bottom")
         self._create_fs_controls()
         self._build_net_panel()
@@ -191,8 +193,6 @@ class ViewerWindow:
         self.win.after(250, lambda: self._show_net_panel(5000))
 
         self.win.bind("<Configure>", self._on_win_configure, add="+")
-        self.win.bind("<KeyPress>", self._on_key_press)
-        self.win.bind("<KeyRelease>", self._on_key_release)
         self.canvas.bind("<Configure>", self._on_canvas_configure)
         self.canvas.bind("<Motion>", self._on_mouse_move)
         self.canvas.bind("<ButtonPress-1>", lambda e: self._on_mouse_down(e, "left"))
@@ -209,62 +209,120 @@ class ViewerWindow:
         self.win.after(500, self._poll_clipboard)
 
     # ------------------------------------------------------------------- UI
-    def _build_toolbar(self) -> None:
-        self.toolbar = tk.Frame(self.win, bg=T.CARD, height=48, highlightbackground=T.BORDER, highlightthickness=1)
-        self.toolbar.pack(fill="x", side="top")
-        self.toolbar.pack_propagate(False)
+    def _build_control_center(self) -> None:
+        self.control_panel = tk.Frame(self.top, bg=T.CARD, highlightbackground=T.BORDER, highlightthickness=1)
+        self._control_open = False
+        body = tk.Frame(self.control_panel, bg=T.CARD)
+        body.pack(fill="both", expand=True, padx=14, pady=12)
 
-        left = tk.Frame(self.toolbar, bg=T.CARD)
-        left.pack(side="left", fill="y", padx=(12, 0))
-        self.mode_badge = tk.Label(left, text="", font=T.font(9, "bold"), padx=10, pady=4)
-        self.mode_badge.pack(side="left", pady=9)
-        self.host_label = tk.Label(left, text=self.host_name, font=T.font(10, "bold"), fg=T.TEXT, bg=T.CARD)
-        self.host_label.pack(side="left", padx=(10, 0))
-        self.stats_label = tk.Label(left, text="已连接", font=T.font(9), fg=T.MUTED, bg=T.CARD)
-        self.stats_label.pack(side="left", padx=(12, 0))
-        self.cursor_label = tk.Label(left, text="", font=T.font(9), fg=T.MUTED, bg=T.CARD)
-        self.cursor_label.pack(side="left", padx=(12, 0))
+        head = tk.Frame(body, bg=T.CARD)
+        head.pack(fill="x")
+        self.host_label = tk.Label(head, text=self.host_name, font=T.font(12, "bold"), fg=T.TEXT, bg=T.CARD)
+        self.host_label.pack(side="left")
+        self.mode_badge = tk.Label(head, text="", font=T.font(8, "bold"), padx=8, pady=2)
+        self.mode_badge.pack(side="left", padx=(8, 0))
+        self.stats_label = tk.Label(head, text="已连接", font=T.font(9), fg=T.MUTED, bg=T.CARD)
+        self.stats_label.pack(side="right")
+        self.cursor_label = tk.Label(body, text="", font=T.font(9), fg=T.MUTED, bg=T.CARD)
+        self.cursor_label.pack(anchor="w", pady=(4, 0))
 
-        right = tk.Frame(self.toolbar, bg=T.CARD)
-        right.pack(side="right", fill="y", padx=(0, 10))
+        def section(title: str) -> tk.Frame:
+            tk.Label(body, text=title, font=T.font(9, "bold"), fg=T.MUTED, bg=T.CARD).pack(anchor="w", pady=(10, 4))
+            row = tk.Frame(body, bg=T.CARD)
+            row.pack(fill="x")
+            return row
+
+        video = section("画面")
+        T.make_label(video, "FPS", size=9, fg=T.MUTED, bg=T.CARD).pack(side="left", padx=(0, 4))
         self.fps_var = tk.StringVar(value=str(self.fps))
-        self.fps_menu = tk.OptionMenu(right, self.fps_var, *[str(v) for v in FPS_OPTIONS], command=self._on_fps_change)
+        self.fps_menu = tk.OptionMenu(video, self.fps_var, *[str(v) for v in FPS_OPTIONS], command=self._on_fps_change)
         self._style_menu(self.fps_menu, width=4)
-        self.fps_menu.pack(side="left", padx=3, pady=8)
-        T.make_label(right, "FPS", size=9, fg=T.MUTED, bg=T.CARD).pack(side="left", padx=(0, 4))
-        T.make_label(right, "显示器", size=9, fg=T.MUTED, bg=T.CARD).pack(side="left", padx=(4, 2))
+        self.fps_menu.pack(side="left", padx=(0, 10))
+        T.make_label(video, "显示器", size=9, fg=T.MUTED, bg=T.CARD).pack(side="left", padx=(0, 4))
         self.monitor_var = tk.StringVar(value=str(self.monitor + 1))
         monitor_values = [str(i + 1) for i in range(max(1, len(self.monitors)))]
-        self.monitor_menu = tk.OptionMenu(right, self.monitor_var, *monitor_values, command=self._on_monitor_change)
+        self.monitor_menu = tk.OptionMenu(video, self.monitor_var, *monitor_values, command=self._on_monitor_change)
         self._style_menu(self.monitor_menu, width=3)
-        self.monitor_menu.pack(side="left", padx=3, pady=8)
-        T.make_label(right, "画质", size=9, fg=T.MUTED, bg=T.CARD).pack(side="left", padx=(4, 2))
+        self.monitor_menu.pack(side="left", padx=(0, 10))
+        T.make_label(video, "画质", size=9, fg=T.MUTED, bg=T.CARD).pack(side="left", padx=(0, 4))
         self.quality_var = tk.StringVar(value=_QUALITY_SHORT.get(self.quality, _QUALITY_SHORT["high"]))
-        self.quality_menu = tk.OptionMenu(right, self.quality_var, *[_QUALITY_SHORT[q] for q in QUALITY_PRESETS], command=self._on_quality_change)
+        self.quality_menu = tk.OptionMenu(video, self.quality_var, *[_QUALITY_SHORT[q] for q in QUALITY_PRESETS], command=self._on_quality_change)
         self._style_menu(self.quality_menu, width=5)
-        self.quality_menu.pack(side="left", padx=3, pady=8)
-        self.audio_btn = T.make_button(right, "音频：关", self._toggle_audio, kind="secondary", small=True, takefocus=0)
-        self.audio_btn.pack(side="left", padx=3, pady=8)
-        self.mic_btn = T.make_button(right, "麦克风：关", self._toggle_mic, kind="secondary", small=True, takefocus=0)
-        self.mic_btn.pack(side="left", padx=3, pady=8)
-        self.game_btn = T.make_button(right, "游戏模式：关", self._toggle_game_mode, kind="secondary", small=True, takefocus=0)
-        self.game_btn.pack(side="left", padx=3, pady=8)
-        self.more_btn = tk.Menubutton(right, text="更多 ▾", bg=T.FIELD, fg=T.TEXT, activebackground=T.CARD_ALT, activeforeground=T.TEXT, relief="flat", bd=0, font=T.font(9), cursor="hand2", padx=8, pady=4)
-        self.more_menu = self._build_more_menu(self.more_btn)
-        self.more_btn.configure(menu=self.more_menu)
-        self.more_btn.pack(side="left", padx=3, pady=8)
-        self.fullscreen_btn = T.make_button(right, "全屏", self._toggle_fullscreen, kind="secondary", small=True, takefocus=0)
-        self.fullscreen_btn.pack(side="left", padx=3, pady=8)
+        self.quality_menu.pack(side="left")
+
+        sound = section("声音与输入")
+        self.audio_btn = T.make_button(sound, "音频：关", self._toggle_audio, kind="secondary", small=True, takefocus=0)
+        self.audio_btn.pack(side="left", padx=(0, 6))
+        self.mic_btn = T.make_button(sound, "麦克风：关", self._toggle_mic, kind="secondary", small=True, takefocus=0)
+        self.mic_btn.pack(side="left", padx=(0, 6))
+        self.game_btn = T.make_button(sound, "游戏模式：关", self._toggle_game_mode, kind="secondary", small=True, takefocus=0)
+        self.game_btn.pack(side="left")
+
+        window_row = section("窗口与文件")
+        self.fullscreen_btn = T.make_button(window_row, "全屏", self._toggle_fullscreen, kind="secondary", small=True, takefocus=0)
+        self.fullscreen_btn.pack(side="left", padx=(0, 6))
         self.input_buttons: list[tuple[tk.Button, str]] = []
         for text, command in (
             ("发送文字", self._send_text),
             ("发送文件", self._send_files),
         ):
-            button = T.make_button(right, text, command, kind="secondary", small=True, takefocus=0)
-            button.pack(side="left", padx=2, pady=8)
+            button = T.make_button(window_row, text, command, kind="secondary", small=True, takefocus=0)
+            button.pack(side="left", padx=(0, 6))
             self.input_buttons.append((button, "secondary"))
-        self.disconnect_btn = T.make_button(right, "断开", self.close, kind="danger", small=True, takefocus=0)
-        self.disconnect_btn.pack(side="left", padx=(6, 0), pady=8)
+
+        more_row = section("更多")
+        self.more_btn = tk.Menubutton(more_row, text="更多操作 ▾", bg=T.FIELD, fg=T.TEXT, activebackground=T.CARD_ALT, activeforeground=T.TEXT, relief="flat", bd=0, font=T.font(9), cursor="hand2", padx=10, pady=5)
+        self.more_menu = self._build_more_menu(self.more_btn)
+        self.more_btn.configure(menu=self.more_menu)
+        self.more_btn.pack(side="left")
+        T.make_label(more_row, "聊天、终端、文件列表、批注、录制、电源等", size=9, fg=T.MUTED, bg=T.CARD).pack(side="left", padx=(8, 0))
+
+        footer = tk.Frame(body, bg=T.CARD)
+        footer.pack(fill="x", pady=(12, 0))
+        T.make_label(footer, "支持同时连接多台电脑，点击顶部标签切换", size=9, fg=T.MUTED, bg=T.CARD).pack(side="left")
+        self.disconnect_btn = T.make_button(footer, "断开连接", self.close, kind="danger", small=True, takefocus=0)
+        self.disconnect_btn.pack(side="right")
+
+    def _toggle_control_center(self) -> None:
+        if self._control_open:
+            self._close_control_center()
+        else:
+            self._open_control_center()
+
+    def _open_control_center(self) -> None:
+        if self._closed or self._fullscreen:
+            return
+        try:
+            self.control_panel.update_idletasks()
+            pw = max(380, self.control_panel.winfo_reqwidth())
+            ph = max(120, self.control_panel.winfo_reqheight())
+            btn = self.shell.control_btn
+            x = btn.winfo_rootx() - self.top.winfo_rootx() + btn.winfo_width() - pw
+            y = self.shell.toolbar.winfo_height() + 4
+            w = max(1, self.top.winfo_width())
+            h = max(1, self.top.winfo_height())
+            x = max(8, min(max(8, w - pw - 8), x))
+            y = max(8, min(max(8, h - ph - 8), y))
+            self.control_panel.place(x=x, y=y, width=pw)
+            self.control_panel.lift()
+            self._control_open = True
+        except tk.TclError:
+            pass
+
+    def _close_control_center(self) -> None:
+        self._control_open = False
+        try:
+            self.control_panel.place_forget()
+        except tk.TclError:
+            pass
+
+    def _is_control_widget(self, widget) -> bool:
+        current = widget
+        while current is not None:
+            if current is self.control_panel or current is getattr(self.shell, "control_btn", None):
+                return True
+            current = getattr(current, "master", None)
+        return False
 
     def _build_more_menu(self, parent, include_fullscreen: bool = False) -> tk.Menu:
         menu = tk.Menu(parent, tearoff=0, bg=T.FIELD, fg=T.TEXT, activebackground=T.ACCENT_DARK, activeforeground=T.WHITE, font=T.font(9))
@@ -358,8 +416,8 @@ class ViewerWindow:
 
     def _default_hint(self) -> str:
         if self.mode == "control":
-            return "拖拽文件或文件夹到窗口即可发送到远端 · 剪贴板自动同步 · 点击“全屏”切换 · 直接打字已改为文字直送，中文和符号不再错位"
-        return "仅观看模式 · 剪贴板自动接收 · 不会向远端发送任何鼠标、键盘或文件操作 · 点击“全屏”切换"
+            return "拖拽文件或文件夹到窗口即可发送到远端 · 剪贴板自动同步 · 在“控制中心”切换全屏 · 直接打字已改为文字直送，中文和符号不再错位"
+        return "仅观看模式 · 剪贴板自动接收 · 不会向远端发送任何鼠标、键盘或文件操作 · 在“控制中心”切换全屏"
 
     def _set_status(self, text: str, fg: str = T.MUTED) -> None:
         self.status.configure(text=text, fg=fg)
@@ -385,15 +443,17 @@ class ViewerWindow:
             mic_ok = self.mode == "control"
             T.set_button_enabled(self.mic_btn, mic_ok, "success" if (self.mic_enabled and mic_ok) else "secondary")
             self.mic_btn.configure(text="麦克风：开" if (self.mic_enabled and mic_ok) else "麦克风：关")
+            if hasattr(self.shell, "refresh_top_controls"):
+                self.shell.refresh_top_controls()
         except Exception:
             pass
 
     def _build_net_panel(self) -> None:
-        self.net_panel = tk.Frame(self.win, bg="#0F172A", highlightbackground=T.ACCENT, highlightthickness=1)
-        self.net_label = tk.Label(self.net_panel, text="", font=T.font(9), fg=T.TEXT, bg="#0F172A", justify="left")
-        self.net_label.pack(padx=10, pady=(8, 4))
-        self.net_warning = tk.Label(self.net_panel, text="", font=T.font(9, "bold"), fg="#F59E0B", bg="#0F172A")
-        self.net_warning.pack(padx=10, pady=(0, 4))
+        self.net_panel = tk.Frame(self.win, bg="#FFFFFF", highlightbackground=T.BORDER, highlightthickness=1)
+        self.net_label = tk.Label(self.net_panel, text="", font=T.font(9), fg="#1C1C1E", bg="#FFFFFF", justify="left")
+        self.net_label.pack(padx=12, pady=(8, 4), anchor="w")
+        self.net_warning = tk.Label(self.net_panel, text="", font=T.font(9, "bold"), fg="#FF3B30", bg="#FFFFFF")
+        self.net_warning.pack(padx=12, pady=(0, 4))
         self.net_lower_btn = T.make_button(self.net_panel, "降低画质", self._lower_quality_from_panel, kind="primary", small=True, takefocus=0)
         self.net_lower_btn.pack(padx=10, pady=(0, 8))
         self.net_warning.pack_forget()
@@ -411,7 +471,7 @@ class ViewerWindow:
     def _net_panel_text(self) -> str:
         mbps = self._net_kbps * 8.0 / 1024.0
         quality = _QUALITY_SHORT.get(self._net_quality, self._net_quality)
-        return f"延迟 {self._latency_ms:.0f} ms · {self._net_fps:.0f} FPS · {self._net_kbps:.0f} KB/s · {mbps:.1f} Mbps · 丢帧 {self._net_dropped} · 画质 {quality}"
+        return f"{self._net_fps:.0f} fps\n{mbps:.1f} Mbps\n{self._latency_ms:.0f} ms\n丢帧 {self._net_dropped}\n画质 {quality}"
 
     def _show_net_panel(self, duration_ms: Optional[int] = None) -> None:
         if self._closed:
@@ -618,10 +678,12 @@ class ViewerWindow:
     def _update_mode_ui(self) -> None:
         if self.mode == "control":
             self.mode_badge.configure(text="控制模式", fg=T.WHITE, bg=T.GREEN)
-            self.win.title(f"{E.APP_NAME} · 控制 · {self.host_name}")
         else:
             self.mode_badge.configure(text="仅观看模式", fg=T.WHITE, bg=T.BLUE)
-            self.win.title(f"{E.APP_NAME} · 仅观看 · {self.host_name}")
+        if hasattr(self.shell, "refresh_tabs"):
+            self.shell.refresh_tabs()
+        if hasattr(self.shell, "update_title"):
+            self.shell.update_title()
         enabled = self.mode == "control"
         for button, kind in self.input_buttons:
             T.set_button_enabled(button, enabled, kind)
@@ -663,8 +725,20 @@ class ViewerWindow:
             except tk.TclError:
                 pass
 
+    def on_activate(self) -> None:
+        if self._closed:
+            return
+        self._fullscreen = bool(getattr(self.shell, "_fullscreen", False))
+        if self._last_jpeg is not None:
+            try:
+                self.win.after(20, self._rerender_last)
+            except tk.TclError:
+                pass
+        self._focus_canvas()
+
     def center_on_parent(self) -> None:
-        self.app.center_window(self.win, 1280, 800)
+        if hasattr(self.shell, "center_on_parent"):
+            self.shell.center_on_parent()
 
     # -------------------------------------------------------------- callbacks
     def push_frame(self, jpeg: bytes, width: int, height: int, seq: int) -> None:
@@ -721,6 +795,8 @@ class ViewerWindow:
             self._net_kbps = float(kbps)
             self.stats_label.configure(text=f"{fps:.0f} FPS · {kbps:.0f} KB/s")
             self._update_net_status()
+            if hasattr(self.shell, "update_signal_bars"):
+                self.shell.update_signal_bars()
         elif kind == "host_stats":
             payload = args[0] if args else {}
             if isinstance(payload, dict):
@@ -735,6 +811,8 @@ class ViewerWindow:
                 if payload.get("quality"):
                     self._net_quality = normalize_quality(payload.get("quality"), self._net_quality)
                 self._update_net_status()
+                if hasattr(self.shell, "update_signal_bars"):
+                    self.shell.update_signal_bars()
         elif kind == "toast":
             self._show_toast(str(args[0]))
         elif kind == "clipboard":
@@ -766,6 +844,8 @@ class ViewerWindow:
             self._latency_ms = float(args[0])
             self._update_latency_state()
             self._update_net_status()
+            if hasattr(self.shell, "update_signal_bars"):
+                self.shell.update_signal_bars()
         elif kind == "cursor_state":
             visible = bool(args[0]) if args else True
             relative = bool(args[1]) if len(args) > 1 else (not visible)
@@ -833,7 +913,7 @@ class ViewerWindow:
             if not self._closing:
                 self._closing = True
                 try:
-                    messagebox.showinfo("连接已断开", message, parent=self.win)
+                    messagebox.showinfo("连接已断开", message, parent=self.top)
                 except tk.TclError:
                     pass
                 self._destroy()
@@ -1163,7 +1243,7 @@ class ViewerWindow:
     def _send_text(self) -> None:
         if not self._input_allowed():
             return
-        text = simpledialog.askstring("发送文字", "输入要发送到远端的文字（支持中文、英文和符号）：", parent=self.win)
+        text = simpledialog.askstring("发送文字", "输入要发送到远端的文字（支持中文、英文和符号）：", parent=self.top)
         if text:
             self.client.send_text(text)
             self._show_toast("已发送文字到远端")
@@ -1172,7 +1252,7 @@ class ViewerWindow:
     def _send_files(self) -> None:
         if not self._input_allowed():
             return
-        paths = filedialog.askopenfilenames(title="选择要发送到远端的文件", parent=self.win)
+        paths = filedialog.askopenfilenames(title="选择要发送到远端的文件", parent=self.top)
         if paths:
             if self.client.send_files(list(paths)):
                 self._set_status(f"正在发送 {len(paths)} 个文件到远端…", T.ACCENT)
@@ -1224,7 +1304,7 @@ class ViewerWindow:
         self._focus_canvas()
 
     def _open_custom_quality_dialog(self) -> None:
-        win = tk.Toplevel(self.win)
+        win = tk.Toplevel(self.top)
         win.title("自定义画质") 
         win.configure(bg=T.BG)
         win.geometry("620x680")
@@ -1359,7 +1439,7 @@ class ViewerWindow:
             except tk.TclError:
                 pass
             return
-        win = tk.Toplevel(self.win)
+        win = tk.Toplevel(self.top)
         win.title(f"聊天 · {self.host_name}")
         win.configure(bg=T.BG)
         win.geometry("420x360")
@@ -1411,7 +1491,7 @@ class ViewerWindow:
             except tk.TclError:
                 pass
             return
-        win = tk.Toplevel(self.win)
+        win = tk.Toplevel(self.top)
         win.title(f"命令提示符 · {self.host_name}")
         win.configure(bg=T.BG)
         win.geometry("620x420")
@@ -1466,7 +1546,7 @@ class ViewerWindow:
             except tk.TclError:
                 pass
             return
-        win = tk.Toplevel(self.win)
+        win = tk.Toplevel(self.top)
         win.title(f"远端文件 · {self.host_name}")
         win.configure(bg=T.BG)
         win.geometry("620x460")
@@ -1613,7 +1693,7 @@ class ViewerWindow:
             self._show_toast("仅观看模式无法执行电源操作")
             return
         if action in ("shutdown", "reboot"):
-            if not messagebox.askyesno("确认", f"确定要{('关闭' if action == 'shutdown' else '重启')}远端电脑吗？", parent=self.win):
+            if not messagebox.askyesno("确认", f"确定要{('关闭' if action == 'shutdown' else '重启')}远端电脑吗？", parent=self.top):
                 return
         if hasattr(self.client, "send_power"):
             self.client.send_power(action)
@@ -1624,7 +1704,7 @@ class ViewerWindow:
     def _send_wol(self) -> None:
         mac = str(self.info.get("mac") or "")
         if not mac:
-            mac = simpledialog.askstring("网络唤醒", "输入远端电脑的物理地址（例如 00:11:22:33:44:55）：", parent=self.win) or ""
+            mac = simpledialog.askstring("网络唤醒", "输入远端电脑的物理地址（例如 00:11:22:33:44:55）：", parent=self.top) or ""
         if not mac:
             return
         if hasattr(self.client, "send_wol"):
@@ -1633,7 +1713,7 @@ class ViewerWindow:
         self._focus_canvas()
 
     def _show_parameter_help(self) -> None:
-        win = tk.Toplevel(self.win)
+        win = tk.Toplevel(self.top)
         win.title("画面与输入参数说明")
         win.configure(bg=T.BG)
         win.geometry("680x700")
@@ -1901,6 +1981,8 @@ class ViewerWindow:
         if self._fullscreen:
             self._open_fs_menu()
             return
+        if not self._control_open:
+            self._open_control_center()
         try:
             x = self.more_btn.winfo_rootx()
             y = self.more_btn.winfo_rooty() + self.more_btn.winfo_height()
@@ -1909,28 +1991,30 @@ class ViewerWindow:
             pass
 
     def _toggle_fullscreen(self, _event=None) -> str:
-        self._fullscreen = not self._fullscreen
-        try:
-            self.win.attributes("-fullscreen", self._fullscreen)
-        except tk.TclError:
-            pass
+        if hasattr(self.shell, "toggle_fullscreen"):
+            return self.shell.toggle_fullscreen()
+        return "break"
+
+    def _set_fullscreen_ui(self, fullscreen: bool) -> None:
+        self._fullscreen = bool(fullscreen)
         if self._fullscreen:
-            self.toolbar.pack_forget()
+            self._close_control_center()
             self.status.pack_forget()
             self.banner.pack_forget()
             self._show_fs_controls()
         else:
             self._hide_fs_controls()
-            self.toolbar.pack(fill="x", side="top", before=self.canvas)
             self.status.pack(fill="x", side="bottom")
             if self.mode == "view":
                 self.banner.pack(fill="x", before=self.canvas)
-        self.fullscreen_btn.configure(text="退出全屏" if self._fullscreen else "全屏")
+        try:
+            self.fullscreen_btn.configure(text="退出全屏" if self._fullscreen else "全屏")
+        except tk.TclError:
+            pass
         self._place_net_panel()
         self._focus_canvas()
         if self._last_jpeg is not None:
             self.win.after(50, self._rerender_last)
-        return "break"
 
     # ----------------------------------------------------------------- close
     def close(self) -> None:
@@ -1974,4 +2058,741 @@ class ViewerWindow:
             self.win.destroy()
         except tk.TclError:
             pass
-        self.app.on_viewer_closed(self)
+        self.shell.on_pane_destroyed(self)
+
+class _TabWidget(tk.Canvas):
+    def __init__(self, parent, shell, pane):
+        self.shell = shell
+        self.pane = pane
+        self._active = False
+        self._hover = False
+        self._width = 150
+        super().__init__(parent, width=self._width, height=46, bg=TOP_BG, highlightthickness=0, bd=0, cursor="hand2")
+        self.bind("<Button-1>", self._on_click)
+        self.bind("<Enter>", self._on_enter)
+        self.bind("<Leave>", self._on_leave)
+        self.refresh()
+
+    def _title(self) -> str:
+        name = str(getattr(self.pane, "host_name", "") or "远端电脑")
+        if len(name) > 18:
+            name = name[:17] + "…"
+        return name
+
+    def set_active(self, active: bool) -> None:
+        if self._active != active:
+            self._active = active
+            self.refresh()
+
+    def refresh(self) -> None:
+        try:
+            self.delete("all")
+        except tk.TclError:
+            return
+        title = self._title()
+        font = T.font(9, "bold" if self._active else "normal")
+        try:
+            text_w = tkfont.Font(font=font).measure(title)
+        except tk.TclError:
+            text_w = len(title) * 8
+        width = max(120, min(210, 30 + text_w + 18 + 20))
+        self._width = width
+        try:
+            self.configure(width=width)
+        except tk.TclError:
+            pass
+        fill = TOP_ACTIVE if self._active else (TOP_HOVER if self._hover else TOP_BG)
+        h = 46
+        top = 6 if self._active else 8
+        self.create_rectangle(0, top + 8, width, h, fill=fill, outline="")
+        self.create_oval(0, top, 16, top + 16, fill=fill, outline="")
+        self.create_oval(width - 16, top, width, top + 16, fill=fill, outline="")
+        if self._active:
+            self.create_rectangle(8, h - 2, width - 8, h, fill=TOP_BLUE, outline="")
+        icon = TOP_BLUE if self._active else TOP_MUTED
+        self.create_rectangle(11, 17, 23, 26, outline=icon, width=1)
+        self.create_line(17, 26, 17, 29, fill=icon)
+        self.create_line(13, 29, 21, 29, fill=icon)
+        self.create_text(30, 23, text=title, anchor="w", fill=TOP_BLUE if self._active else TOP_MUTED, font=font)
+        dot_x = 30 + text_w + 7
+        mode = str(getattr(self.pane, "mode", "control"))
+        dot = TOP_GREEN if mode == "control" else TOP_BLUE
+        self.create_oval(dot_x, 20, dot_x + 6, 26, fill=dot, outline="")
+        self.create_text(width - 13, 23, text="×", anchor="e", fill=TOP_BLUE if self._active else TOP_MUTED, font=T.font(11))
+
+    def _on_click(self, event) -> None:
+        if event.x >= self._width - 26:
+            self.shell._close_pane(self.pane)
+        else:
+            self.shell._activate(self.pane)
+
+    def _on_enter(self, _event=None) -> None:
+        self._hover = True
+        if not self._active:
+            self.refresh()
+
+    def _on_leave(self, _event=None) -> None:
+        self._hover = False
+        if not self._active:
+            self.refresh()
+
+
+class AddSessionDialog:
+    def __init__(self, shell):
+        self.shell = shell
+        self.app = shell.app
+        self.win = tk.Toplevel(shell.win)
+        self.win.title("添加远程电脑")
+        self.win.configure(bg=T.BG)
+        self.win.resizable(False, False)
+        self.win.transient(shell.win)
+        try:
+            self.win.grab_set()
+        except tk.TclError:
+            pass
+        body = tk.Frame(self.win, bg=T.CARD, highlightbackground=T.BORDER, highlightthickness=1)
+        body.pack(fill="both", expand=True, padx=14, pady=14)
+        T.make_label(body, "添加远程电脑", size=13, weight="bold").pack(anchor="w", padx=16, pady=(14, 2))
+        T.make_label(body, "支持同时连接多台电脑，连接成功后会在顶部新增标签页，可随时切换。", size=9, fg=T.MUTED, wraplength=360, justify="left").pack(anchor="w", padx=16)
+        form = tk.Frame(body, bg=T.CARD)
+        form.pack(fill="x", padx=16, pady=(12, 0))
+        T.make_label(form, "电脑地址（IPv4 / IPv6）", size=9, fg=T.MUTED).pack(anchor="w")
+        default_ip = ""
+        try:
+            default_ip = str(self.app.ip_var.get() or self.app.cfg.get("last_host") or "")
+        except Exception:
+            default_ip = ""
+        self.ip_var = tk.StringVar(value=default_ip)
+        ip_entry = T.make_entry(form, self.ip_var, width=34)
+        ip_entry.pack(fill="x", pady=(4, 8), ipady=4)
+        row = tk.Frame(form, bg=T.CARD)
+        row.pack(fill="x")
+        port_col = tk.Frame(row, bg=T.CARD)
+        port_col.pack(side="left", fill="x", expand=True)
+        T.make_label(port_col, "端口", size=9, fg=T.MUTED).pack(anchor="w")
+        default_port = "8765"
+        try:
+            default_port = str(self.app.port_var.get() or self.app.cfg.get("last_port") or 8765)
+        except Exception:
+            default_port = "8765"
+        self.port_var = tk.StringVar(value=default_port)
+        T.make_entry(port_col, self.port_var, width=10).pack(anchor="w", pady=(4, 0), ipady=4)
+        mode_col = tk.Frame(row, bg=T.CARD)
+        mode_col.pack(side="left", padx=(12, 0))
+        T.make_label(mode_col, "连接模式", size=9, fg=T.MUTED).pack(anchor="w")
+        self.mode_var = tk.StringVar(value="control")
+        mode_row = tk.Frame(mode_col, bg=T.CARD)
+        mode_row.pack(anchor="w", pady=(4, 0))
+        tk.Radiobutton(mode_row, text="控制", variable=self.mode_var, value="control", bg=T.CARD, fg=T.TEXT, activebackground=T.CARD, selectcolor=T.CARD, font=T.font(9)).pack(side="left")
+        tk.Radiobutton(mode_row, text="仅观看", variable=self.mode_var, value="view", bg=T.CARD, fg=T.TEXT, activebackground=T.CARD, selectcolor=T.CARD, font=T.font(9)).pack(side="left", padx=(8, 0))
+        self.error_label = tk.Label(body, text="", font=T.font(9), fg=T.RED, bg=T.CARD, anchor="w")
+        self.error_label.pack(fill="x", padx=16, pady=(8, 0))
+        footer = tk.Frame(body, bg=T.CARD)
+        footer.pack(fill="x", padx=16, pady=(10, 14))
+        T.make_button(footer, "取消", self.win.destroy, kind="ghost").pack(side="right")
+        T.make_button(footer, "连接", self._connect, kind="primary").pack(side="right", padx=(0, 8))
+        self.win.bind("<Return>", lambda _e: self._connect())
+        self.win.bind("<Escape>", lambda _e: self.win.destroy())
+        self.win.update_idletasks()
+        try:
+            x = shell.win.winfo_rootx() + max(0, (shell.win.winfo_width() - self.win.winfo_reqwidth()) // 2)
+            y = shell.win.winfo_rooty() + max(0, (shell.win.winfo_height() - self.win.winfo_reqheight()) // 2)
+            self.win.geometry(f"+{x}+{y}")
+        except tk.TclError:
+            pass
+        ip_entry.focus_set()
+
+    def _connect(self) -> None:
+        ip = self.ip_var.get().strip()
+        if ip.startswith("[") and ip.endswith("]"):
+            ip = ip[1:-1].strip()
+        if not ip:
+            self.error_label.configure(text="请输入电脑的网络地址。")
+            return
+        try:
+            port = int(self.port_var.get().strip())
+        except ValueError:
+            self.error_label.configure(text="端口必须是 1-65535 的数字。")
+            return
+        if not (1 <= port <= 65535):
+            self.error_label.configure(text="端口必须是 1-65535 的数字。")
+            return
+        mode = normalize_mode(self.mode_var.get())
+        try:
+            if hasattr(self.app, "connect_to"):
+                self.app.connect_to(ip, port, mode)
+            else:
+                self.app.ip_var.set(ip)
+                self.app.port_var.set(str(port))
+                self.app.mode_var.set(mode)
+                self.app._on_connect()
+        except Exception as exc:
+            self.error_label.configure(text=f"无法发起连接：{exc}")
+            return
+        self.win.destroy()
+
+
+class ViewerWindow:
+    def __init__(self, app, client, info: dict):
+        self.app = app
+        self._panes: list[SessionPane] = []
+        self._tabs: dict[SessionPane, _TabWidget] = {}
+        self._active: Optional[SessionPane] = None
+        self._fullscreen = False
+        self._closed = False
+        self._closing = False
+        self._timer_after = None
+        self._maximized = False
+        self._normal_geometry = None
+        self._move_offset = None
+        self._resize_start = None
+        self._restore_borderless = False
+
+        self.win = tk.Toplevel(app.root)
+        self.win.title(f"{E.APP_NAME} · 多会话远控")
+        self.win.configure(bg=T.BG)
+        self.win.minsize(900, 560)
+        self.win.protocol("WM_DELETE_WINDOW", self.close)
+        if getattr(app, "icon_path", None):
+            try:
+                self.win.iconbitmap(app.icon_path)
+            except tk.TclError:
+                pass
+        app.center_window(self.win, 1280, 800)
+        try:
+            self.win.overrideredirect(True)
+        except tk.TclError:
+            pass
+
+        self._build_topbar()
+        self.content = tk.Frame(self.win, bg="#000000")
+        self.content.pack(fill="both", expand=True)
+        self._build_resize_grip()
+
+        self.win.bind("<KeyPress>", self._dispatch_key_press)
+        self.win.bind("<KeyRelease>", self._dispatch_key_release)
+        self.win.bind("<Configure>", self._on_window_configure, add="+")
+        self.win.bind("<Button-1>", self._on_window_click, add="+")
+        self.win.bind("<Map>", self._on_window_map, add="+")
+
+        self.add_session(client, info)
+        self._tick_timer()
+
+    # --------------------------------------------------------------- top bar
+    def _build_topbar(self) -> None:
+        self.toolbar = tk.Frame(self.win, bg=TOP_BG, height=46)
+        self.toolbar.pack(fill="x", side="top")
+        self.toolbar.pack_propagate(False)
+        self.top_border = tk.Frame(self.win, bg=TOP_BORDER, height=1)
+        self.top_border.pack(fill="x", side="top")
+
+        self.tabs_host = tk.Frame(self.toolbar, bg=TOP_BG)
+        self.tabs_host.pack(side="left", fill="y", padx=(6, 0))
+        self.add_btn = tk.Button(
+            self.toolbar,
+            text="+",
+            command=self._on_add_session,
+            bg=TOP_BG,
+            fg=TOP_BLUE,
+            activebackground=TOP_HOVER,
+            activeforeground=TOP_BLUE,
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            font=T.font(16),
+            cursor="hand2",
+            padx=10,
+            pady=0,
+            takefocus=0,
+        )
+        self.add_btn.pack(side="left", fill="y", padx=(2, 0))
+        self.add_btn.bind("<Enter>", lambda _e: self.add_btn.configure(bg=TOP_HOVER))
+        self.add_btn.bind("<Leave>", lambda _e: self.add_btn.configure(bg=TOP_BG))
+
+        right = tk.Frame(self.toolbar, bg=TOP_BG)
+        right.pack(side="right", fill="y")
+        self.signal_canvas = tk.Canvas(right, width=22, height=16, bg=TOP_BG, highlightthickness=0, bd=0)
+        self.signal_canvas.pack(side="left", padx=(8, 4))
+        self.timer_label = tk.Label(right, text="00:00:00", font=T.font(9), fg=TOP_MUTED, bg=TOP_BG)
+        self.timer_label.pack(side="left", padx=(4, 10))
+        self.top_mic_btn = tk.Button(
+            right,
+            text="🎤",
+            command=self._on_top_mic,
+            bg=TOP_BG,
+            fg=TOP_TEXT,
+            activebackground=TOP_HOVER,
+            activeforeground=TOP_TEXT,
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            font=T.font(11),
+            cursor="hand2",
+            padx=8,
+            pady=0,
+            takefocus=0,
+        )
+        self.top_mic_btn.pack(side="left", padx=(2, 6))
+        self.top_mic_btn.bind("<Enter>", lambda _e: self.top_mic_btn.configure(bg=TOP_HOVER))
+        self.top_mic_btn.bind("<Leave>", lambda _e: self.top_mic_btn.configure(bg=TOP_BG))
+        self.control_btn = tk.Button(
+            right,
+            text="控制中心",
+            command=self._toggle_control_center,
+            bg=TOP_ACTIVE,
+            fg=TOP_BLUE,
+            activebackground="#DBEAFE",
+            activeforeground=TOP_BLUE,
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            highlightbackground=TOP_ACTIVE,
+            font=T.font(9),
+            cursor="hand2",
+            padx=12,
+            pady=6,
+            takefocus=0,
+        )
+        self.control_btn.pack(side="left", padx=(4, 8), pady=8)
+        sep = tk.Frame(right, bg=TOP_BORDER, width=1)
+        sep.pack(side="left", fill="y", pady=10)
+        self.min_btn = self._window_button("—", self._minimize)
+        self.max_btn = self._window_button("□", self._toggle_maximize)
+        self.close_btn = self._window_button("×", self.close)
+        self.close_btn.bind("<Enter>", lambda _e: self.close_btn.configure(bg="#FF3B30", fg="#FFFFFF"))
+        self.close_btn.bind("<Leave>", lambda _e: self.close_btn.configure(bg=TOP_BG, fg=TOP_TEXT))
+
+        for widget in (self.toolbar, self.tabs_host, self.timer_label, self.signal_canvas):
+            widget.bind("<ButtonPress-1>", self._start_move)
+            widget.bind("<B1-Motion>", self._on_move)
+            widget.bind("<ButtonRelease-1>", self._end_move)
+            widget.bind("<Double-Button-1>", lambda _e: self._toggle_maximize())
+
+    def _window_button(self, text: str, command) -> tk.Button:
+        button = tk.Button(
+            self.toolbar,
+            text=text,
+            command=command,
+            bg=TOP_BG,
+            fg=TOP_TEXT,
+            activebackground=TOP_HOVER,
+            activeforeground=TOP_TEXT,
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            font=T.font(11),
+            cursor="hand2",
+            width=4,
+            pady=0,
+            takefocus=0,
+        )
+        button.pack(side="left", fill="y")
+        button.bind("<Enter>", lambda _e: button.configure(bg=TOP_HOVER))
+        button.bind("<Leave>", lambda _e: button.configure(bg=TOP_BG))
+        return button
+
+    def _build_resize_grip(self) -> None:
+        self.grip = tk.Canvas(self.win, width=16, height=16, bg=T.BG, highlightthickness=0, bd=0, cursor="size_nw_se")
+        self.grip.create_line(4, 15, 15, 4, fill="#C7C7CC")
+        self.grip.create_line(9, 15, 15, 9, fill="#C7C7CC")
+        self.grip.place(relx=1.0, rely=1.0, anchor="se")
+        self.grip.bind("<ButtonPress-1>", self._start_resize)
+        self.grip.bind("<B1-Motion>", self._on_resize)
+
+    def _start_resize(self, event) -> None:
+        self._resize_start = (event.x_root, event.y_root, self.win.winfo_width(), self.win.winfo_height(), self.win.winfo_x(), self.win.winfo_y())
+
+    def _on_resize(self, event) -> None:
+        if not self._resize_start or self._fullscreen:
+            return
+        sx, sy, sw, sh, wx, wy = self._resize_start
+        w = max(900, sw + (event.x_root - sx))
+        h = max(560, sh + (event.y_root - sy))
+        try:
+            self.win.geometry(f"{w}x{h}+{wx}+{wy}")
+        except tk.TclError:
+            pass
+
+    def _start_move(self, event) -> None:
+        if self._fullscreen:
+            return
+        self._move_offset = (event.x_root - self.win.winfo_x(), event.y_root - self.win.winfo_y())
+
+    def _on_move(self, event) -> None:
+        if self._move_offset is None or self._fullscreen:
+            return
+        x = event.x_root - self._move_offset[0]
+        y = event.y_root - self._move_offset[1]
+        try:
+            self.win.geometry(f"+{x}+{y}")
+        except tk.TclError:
+            pass
+
+    def _end_move(self, _event=None) -> None:
+        self._move_offset = None
+
+    def _minimize(self) -> None:
+        if self._fullscreen:
+            return
+        try:
+            self._restore_borderless = True
+            self.win.overrideredirect(False)
+            self.win.iconify()
+        except tk.TclError:
+            pass
+
+    def _on_window_map(self, _event=None) -> None:
+        if self._restore_borderless and not self._fullscreen:
+            self._restore_borderless = False
+            try:
+                self.win.overrideredirect(True)
+            except tk.TclError:
+                pass
+
+    def _toggle_maximize(self) -> None:
+        if self._fullscreen:
+            return
+        try:
+            if not self._maximized:
+                self._normal_geometry = self.win.geometry()
+                sw = self.win.winfo_screenwidth()
+                sh = self.win.winfo_screenheight()
+                self.win.geometry(f"{sw}x{sh}+0+0")
+                self._maximized = True
+                self.max_btn.configure(text="❐")
+            else:
+                if self._normal_geometry:
+                    self.win.geometry(self._normal_geometry)
+                self._maximized = False
+                self.max_btn.configure(text="□")
+        except tk.TclError:
+            pass
+
+    # ------------------------------------------------------------- sessions
+    def add_session(self, client, info: dict) -> SessionPane:
+        pane = SessionPane(self, client, info)
+        self._panes.append(pane)
+        tab = _TabWidget(self.tabs_host, self, pane)
+        tab.pack(side="left", fill="y", padx=(0, 2))
+        self._tabs[pane] = tab
+        self._activate(pane)
+        return pane
+
+    def pane_for_client(self, client):
+        for pane in self._panes:
+            if pane.client is client:
+                return pane
+        return None
+
+    def _activate(self, pane: SessionPane) -> None:
+        if pane not in self._panes or pane._closed:
+            return
+        if self._active is pane:
+            self.refresh_top_controls()
+            return
+        if self._active is not None:
+            try:
+                self._active._close_control_center()
+                self._active.win.pack_forget()
+            except tk.TclError:
+                pass
+        self._active = pane
+        pane._fullscreen = self._fullscreen
+        try:
+            pane.win.pack(fill="both", expand=True)
+        except tk.TclError:
+            pass
+        pane.on_activate()
+        if hasattr(self.app, "on_active_session_changed"):
+            try:
+                self.app.on_active_session_changed(pane)
+            except Exception:
+                pass
+        self.refresh_tabs()
+        self.refresh_top_controls()
+        self.update_title()
+
+    def _close_pane(self, pane: SessionPane) -> None:
+        try:
+            pane.close()
+        except Exception:
+            pass
+
+    def on_pane_destroyed(self, pane: SessionPane) -> None:
+        if pane in self._panes:
+            self._panes.remove(pane)
+        tab = self._tabs.pop(pane, None)
+        if tab is not None:
+            try:
+                tab.destroy()
+            except tk.TclError:
+                pass
+        if self._active is pane:
+            self._active = None
+            if self._panes and not self._closing:
+                self._activate(self._panes[-1])
+        if hasattr(self.app, "on_session_closed"):
+            try:
+                self.app.on_session_closed(pane)
+            except Exception:
+                pass
+        if not self._panes:
+            self._finalize_close()
+        else:
+            self.refresh_tabs()
+            self.refresh_top_controls()
+            self.update_title()
+
+    def refresh_tabs(self) -> None:
+        for pane, tab in list(self._tabs.items()):
+            try:
+                tab.set_active(pane is self._active)
+                tab.refresh()
+            except tk.TclError:
+                pass
+
+    def update_title(self) -> None:
+        try:
+            if self._active is not None:
+                self.win.title(f"{E.APP_NAME} · {self._active.host_name} · 多会话远控")
+            else:
+                self.win.title(f"{E.APP_NAME} · 多会话远控")
+        except tk.TclError:
+            pass
+
+    def refresh_top_controls(self) -> None:
+        active = self._active
+        if active is None:
+            return
+        try:
+            mic_on = active.mode == "control" and active.mic_enabled
+            self.top_mic_btn.configure(text="🎤 开" if mic_on else "🎤", fg=TOP_BLUE if mic_on else TOP_TEXT)
+        except tk.TclError:
+            pass
+        self.update_signal_bars()
+        self._update_timer()
+
+    def update_signal_bars(self) -> None:
+        active = self._active
+        try:
+            self.signal_canvas.delete("all")
+        except tk.TclError:
+            return
+        if active is None:
+            color = "#C7C7CC"
+            level = 0
+        else:
+            latency = float(getattr(active, "_latency_ms", 0.0) or 0.0)
+            fps = float(getattr(active, "_net_fps", 0.0) or 0.0)
+            target = float(getattr(active, "_net_target_fps", 0.0) or 0.0)
+            unstable = int(getattr(active, "_net_unstable_count", 0) or 0)
+            if unstable >= 3 or latency > 180 or (target > 0 and fps > 0 and fps < target * 0.35):
+                color, level = "#FF453A", 1
+            elif unstable > 0 or latency > 90 or (target > 0 and fps > 0 and fps < target * 0.65):
+                color, level = "#FF9F0A", 2
+            else:
+                color, level = TOP_GREEN, 4
+        heights = (4, 7, 10, 13)
+        for i, h in enumerate(heights):
+            x = 2 + i * 5
+            fill = color if i < level else "#E5E5EA"
+            self.signal_canvas.create_rectangle(x, 15 - h, x + 3, 15, fill=fill, outline="")
+
+    def _update_timer(self) -> None:
+        active = self._active
+        if active is None:
+            return
+        elapsed = max(0, int(time.monotonic() - getattr(active, "_connected_at", time.monotonic())))
+        h = elapsed // 3600
+        m = (elapsed % 3600) // 60
+        s = elapsed % 60
+        try:
+            self.timer_label.configure(text=f"{h:02d}:{m:02d}:{s:02d}")
+        except tk.TclError:
+            pass
+
+    def _tick_timer(self) -> None:
+        self._timer_after = None
+        if self._closed:
+            return
+        self._update_timer()
+        self.update_signal_bars()
+        try:
+            self._timer_after = self.win.after(1000, self._tick_timer)
+        except tk.TclError:
+            self._timer_after = None
+
+    def _on_add_session(self) -> None:
+        try:
+            AddSessionDialog(self)
+        except Exception:
+            pass
+
+    def _on_top_mic(self) -> None:
+        if self._active is not None:
+            self._active._toggle_mic()
+            self.refresh_top_controls()
+
+    def _toggle_control_center(self) -> None:
+        if self._active is not None:
+            self._active._toggle_control_center()
+
+    def _open_control_center(self) -> None:
+        if self._active is not None:
+            self._active._open_control_center()
+
+    def _close_control_center(self) -> None:
+        if self._active is not None:
+            self._active._close_control_center()
+
+    def _on_window_click(self, event) -> None:
+        active = self._active
+        if active is not None and active._control_open and not active._is_control_widget(event.widget):
+            active._close_control_center()
+
+    def _on_window_configure(self, event) -> None:
+        if event.widget is not self.win:
+            return
+        active = self._active
+        if active is None:
+            return
+        if self._fullscreen:
+            active._place_fs_controls()
+        if active._control_open:
+            active._open_control_center()
+        active._place_net_panel()
+
+    def _dispatch_key_press(self, event):
+        active = self._active
+        if active is None or active._closed:
+            return None
+        if active._is_control_widget(event.widget):
+            return None
+        if isinstance(event.widget, (tk.Entry, tk.Text, tk.Spinbox, tk.OptionMenu, tk.Menu)):
+            return None
+        return active._on_key_press(event)
+
+    def _dispatch_key_release(self, event):
+        active = self._active
+        if active is None or active._closed:
+            return None
+        if active._is_control_widget(event.widget):
+            return None
+        if isinstance(event.widget, (tk.Entry, tk.Text, tk.Spinbox, tk.OptionMenu, tk.Menu)):
+            return None
+        return active._on_key_release(event)
+
+    def toggle_fullscreen(self) -> str:
+        if self._closed:
+            return "break"
+        self._fullscreen = not self._fullscreen
+        try:
+            self.win.attributes("-fullscreen", self._fullscreen)
+        except tk.TclError:
+            pass
+        if self._fullscreen:
+            try:
+                self.toolbar.pack_forget()
+                self.top_border.pack_forget()
+                self.grip.place_forget()
+            except tk.TclError:
+                pass
+            for pane in self._panes:
+                pane._set_fullscreen_ui(True)
+            if self._active is not None:
+                self._active._show_fs_controls()
+                self._active._place_fs_controls()
+        else:
+            try:
+                self.toolbar.pack(fill="x", side="top", before=self.content)
+                self.top_border.pack(fill="x", side="top", before=self.content)
+                self.grip.place(relx=1.0, rely=1.0, anchor="se")
+            except tk.TclError:
+                pass
+            for pane in self._panes:
+                pane._set_fullscreen_ui(False)
+            if self._active is not None:
+                self._active._hide_fs_controls()
+                self._active._place_net_panel()
+        self.refresh_top_controls()
+        return "break"
+
+    def _toggle_fullscreen(self, _event=None) -> str:
+        return self.toggle_fullscreen()
+
+    @staticmethod
+    def _match_shortcut(event, spec: str) -> bool:
+        raw = str(spec or "").strip().replace(" ", "")
+        if not raw:
+            return False
+        parts = [part.lower() for part in raw.split("+") if part]
+        if not parts:
+            return False
+        key = parts[-1]
+        mods = set(parts[:-1])
+        state = int(getattr(event, "state", 0) or 0)
+        ctrl = bool(state & 0x4)
+        shift = bool(state & 0x1)
+        alt = bool(state & 0x20000) or bool(state & 0x8)
+        if (("ctrl" in mods) or ("control" in mods)) != ctrl:
+            return False
+        if ("shift" in mods) != shift:
+            return False
+        if (("alt" in mods) or ("option" in mods)) != alt:
+            return False
+        keysym = str(event.keysym or "").lower()
+        if keysym == key:
+            return True
+        if len(key) == 1 and event.char and str(event.char).lower() == key:
+            return True
+        return False
+
+    def push_event(self, kind: str, *args) -> None:
+        if self._active is not None:
+            self._active.push_event(kind, *args)
+
+    def center_on_parent(self) -> None:
+        try:
+            self.app.center_window(self.win, 1280, 800)
+        except Exception:
+            pass
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        if self._closing:
+            self._finalize_close()
+            return
+        self._closing = True
+        for pane in list(self._panes):
+            try:
+                pane.close()
+            except Exception:
+                pass
+        if not self._panes:
+            self._finalize_close()
+
+    def _finalize_close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        if self._timer_after is not None:
+            try:
+                self.win.after_cancel(self._timer_after)
+            except tk.TclError:
+                pass
+            self._timer_after = None
+        try:
+            self.win.destroy()
+        except tk.TclError:
+            pass
+        try:
+            self.app.on_viewer_closed(self)
+        except Exception:
+            pass
+
+    def __getattr__(self, name):
+        active = self.__dict__.get("_active")
+        if active is not None:
+            return getattr(active, name)
+        raise AttributeError(name)
