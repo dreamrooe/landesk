@@ -578,11 +578,6 @@ static UIColor *ldColor(uint32_t hex) {
         return;
     }
     [self startConnectWithIP:ip port:port];
-        }]];
-        [self presentViewController:alert animated:YES completion:nil];
-        return;
-    }
-    [self startConnectWithIP:ip port:port];
 }
 
 - (void)startConnectWithIP:(NSString *)ip port:(NSInteger)port {
