@@ -716,17 +716,6 @@ class LanDeskApp:
             self._nav_buttons[key] = pill
             self._nav_rows[key] = (row, None, pill)
 
-        bottom = tk.Frame(parent, bg=T.CARD, highlightbackground=T.BORDER, highlightthickness=1)
-        bottom.pack(side="bottom", fill="x", padx=14, pady=14)
-        head2 = tk.Frame(bottom, bg=T.CARD)
-        head2.pack(fill="x", padx=12, pady=(10, 0))
-        self.host_status_dot = tk.Label(head2, text="●", font=T.font(9), fg=T.MUTED, bg=T.CARD)
-        self.host_status_dot.pack(side="left")
-        T.make_label(head2, "本机被控", size=9, weight="bold", fg=T.MUTED, bg=T.CARD).pack(side="left", padx=(4, 0))
-        self.host_status_label = T.make_label(bottom, "未开启", size=10, weight="bold", fg=T.MUTED, bg=T.CARD, wraplength=300, justify="left")
-        self.host_status_label.pack(anchor="w", padx=12, pady=(4, 8))
-        self.host_toggle_btn = T.make_button(bottom, "开启远控", self._on_host_toggle, kind="primary", small=True)
-        self.host_toggle_btn.pack(fill="x", padx=12, pady=(0, 12))
 
     def _show_page(self, key: str) -> None:
         page = self._pages.get(key)
@@ -1105,6 +1094,7 @@ class LanDeskApp:
         T.make_label(info, "当前状态", size=9, fg=T.MUTED).grid(row=5, column=0, sticky="w", pady=4)
         self.host_detail_status_label = T.make_label(info, "未开启", size=10, weight="bold", fg=T.MUTED)
         self.host_detail_status_label.grid(row=5, column=1, sticky="w", padx=(12, 0), pady=4)
+        self.host_status_label = self.host_detail_status_label
         T.make_label(body, "自定义名称留空时，控制端显示本机电脑名称；填写后控制端优先显示自定义名称。", size=9, fg=T.MUTED, wraplength=560, justify="left").pack(anchor="w", pady=(6, 0))
 
         self.allow_control_var = tk.BooleanVar(value=bool(self.cfg.get("allow_control", True)))
@@ -1359,8 +1349,8 @@ class LanDeskApp:
         self.host_note_label.configure(text=text, fg=fg)
 
     def _refresh_host_ui(self) -> None:
-        buttons = [self.host_toggle_btn]
-        for name in ("public_host_toggle_btn", "lan_host_toggle_btn"):
+        buttons = []
+        for name in ("host_toggle_btn", "public_host_toggle_btn", "lan_host_toggle_btn"):
             button = getattr(self, name, None)
             if button is not None:
                 buttons.append(button)
@@ -1379,7 +1369,12 @@ class LanDeskApp:
 
     def _refresh_host_status(self) -> None:
         def set_status(text: str, fg: str) -> None:
-            self.host_status_label.configure(text=text, fg=fg)
+            label = getattr(self, "host_status_label", None)
+            if label is not None:
+                try:
+                    label.configure(text=text, fg=fg)
+                except tk.TclError:
+                    pass
             dot = getattr(self, "host_status_dot", None)
             if dot is not None:
                 try:
