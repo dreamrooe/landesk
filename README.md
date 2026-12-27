@@ -1,10 +1,10 @@
 # 蓝桌 LanDesk
 
-> 跨平台远程桌面：Windows 电脑作为被控端 / 控制端 / 网页控制端，Android 手机与电视、iPhone / iPad 作为控制端。提供**公网版**与**局域网版**两个独立版本，当前版本 **v2.1.3**。
+> 跨平台远程桌面：Windows 电脑作为被控端 / 控制端 / 网页控制端，Android 手机与电视、iPhone / iPad 作为控制端。提供**公网版**与**局域网版**两个独立版本，当前版本 **v2.2.0**。
 
 **分支导航**：[主线总览（本页）](https://github.com/dreamrooe/landesk/tree/main) · [公网版 public](https://github.com/dreamrooe/landesk/tree/public) · [局域网版 lan](https://github.com/dreamrooe/landesk/tree/lan)
 
-**直接下载**：[公网版 v2.1.3](https://github.com/dreamrooe/landesk/releases/tag/v2.1.3) · [局域网版 v2.1.3-lan](https://github.com/dreamrooe/landesk/releases/tag/v2.1.3-lan)
+**直接下载**：[公网版 v2.2.0](https://github.com/dreamrooe/landesk/releases/tag/v2.2.0) · [局域网版 v2.2.0-lan](https://github.com/dreamrooe/landesk/releases/tag/v2.2.0-lan)
 
 ---
 
@@ -20,7 +20,7 @@
   - **局域网版（lan）**：只监听和显示局域网 IPv4 地址，不开放公网 IPv6，适合只在同一局域网内使用。
 - **默认免密码 / 明文 WebSocket**，兼容旧客户端；需要时可在设置中开启访问密码、动态口令（TOTP）、新连接审批、TLS 加密、证书指纹校验、细粒度权限、审计日志和多控制端。
 
-v2.1.3 在 v2.1.2 基础上把 PC 主界面改为白色 / 浅灰 / 蓝色胶囊风格，并将 PC 连接信息改为透明背景纯文字、不遮挡画面。v2.1.2 在 v2.0 基础上完成了全端 iOS 风格界面、PC 端一控多（单窗口多标签，同时远控多台电脑）、左侧导航、中文界面与习惯英文术语、本机自定义名称、全屏悬浮菜单、可自定义快捷键、移动端退出远控、屏幕旋转、全模式鼠标状态识别、游戏模式与手柄输入、网络信息面板、公网 IPv6 直连与加密提醒、设备别名/备注、画质预设与自定义档位、Unicode 文字直送、双鼠标箭头修复等改进。
+v2.2.0 按最新界面参考重做了 Windows 主界面与远控窗口：无边框自由缩放窗口、白色顶栏、黄金比例左右布局、UU 远程风格标签栏与浅蓝控制中心、鼠标无感出入、新增“原画”画质并修复“超清”不生效；公网版把“局域网远控 / 公网远控”合并为一个“远程控制”入口。手机端同步重做主界面（可控设备、在线/离线设备卡片、底部“我的设备 / 远程协助 / 我的”）与远控底部工具栏（展开所有窗口 / 显示桌面 / 键盘 / 操作），修复 iOS 远控黑屏，网络信息改为透明背景纯文字并在 5 秒后隐藏。v2.1.3 在 v2.1.2 基础上把 PC 主界面改为白色 / 浅灰 / 蓝色胶囊风格，并将 PC 连接信息改为透明背景纯文字、不遮挡画面。v2.1.2 在 v2.0 基础上完成了全端 iOS 风格界面、PC 端一控多（单窗口多标签，同时远控多台电脑）、左侧导航、中文界面与习惯英文术语、本机自定义名称、全屏悬浮菜单、可自定义快捷键、移动端退出远控、屏幕旋转、全模式鼠标状态识别、游戏模式与手柄输入、网络信息面板、公网 IPv6 直连与加密提醒、设备别名/备注、画质预设与自定义档位、Unicode 文字直送、双鼠标箭头修复等改进。
 
 ---
 
@@ -28,9 +28,9 @@ v2.1.3 在 v2.1.2 基础上把 PC 主界面改为白色 / 浅灰 / 蓝色胶囊�
 
 | 分支 | 定位 | 源码入口 | 说明文档 | 发布包 |
 | --- | --- | --- | --- | --- |
-| `main` | 项目总览（本页）+ 最新公网版代码，默认分支 | [main 源码](https://github.com/dreamrooe/landesk/tree/main) | 本页 | [v2.1.3](https://github.com/dreamrooe/landesk/releases/tag/v2.1.3) |
-| `public` | 公网版：IPv4 + IPv6 双栈，含局域网版全部功能 | [public 源码](https://github.com/dreamrooe/landesk/tree/public) | [public README](https://github.com/dreamrooe/landesk/blob/public/README.md) | [v2.1.3](https://github.com/dreamrooe/landesk/releases/tag/v2.1.3) |
-| `lan` | 局域网版：仅 IPv4，不开放公网 IPv6 | [lan 源码](https://github.com/dreamrooe/landesk/tree/lan) | [lan README](https://github.com/dreamrooe/landesk/blob/lan/README.md) | [v2.1.3-lan](https://github.com/dreamrooe/landesk/releases/tag/v2.1.3-lan) |
+| `main` | 项目总览（本页）+ 最新公网版代码，默认分支 | [main 源码](https://github.com/dreamrooe/landesk/tree/main) | 本页 | [v2.2.0](https://github.com/dreamrooe/landesk/releases/tag/v2.2.0) |
+| `public` | 公网版：IPv4 + IPv6 双栈，含局域网版全部功能 | [public 源码](https://github.com/dreamrooe/landesk/tree/public) | [public README](https://github.com/dreamrooe/landesk/blob/public/README.md) | [v2.2.0](https://github.com/dreamrooe/landesk/releases/tag/v2.2.0) |
+| `lan` | 局域网版：仅 IPv4，不开放公网 IPv6 | [lan 源码](https://github.com/dreamrooe/landesk/tree/lan) | [lan README](https://github.com/dreamrooe/landesk/blob/lan/README.md) | [v2.2.0-lan](https://github.com/dreamrooe/landesk/releases/tag/v2.2.0-lan) |
 
 **在 GitHub 上切换**：点击仓库左上角分支下拉框，选择 `public` 或 `lan` 即可查看对应版本的源码和 README。
 
@@ -58,7 +58,7 @@ git clone -b lan https://github.com/dreamrooe/landesk.git landesk-lan
 | 公网 IPv6 直连 | 支持，可一键复制/粘贴 IPv6 地址 | 不支持；输入 IPv6 会提示改用公网版 |
 | IPv6 未加密提醒 | Windows / 网页 / 安卓 / iOS 均会提醒 | 不涉及 |
 | 局域网远控 | 支持 | 支持 |
-| 左侧导航 | 公网远控 / 局域网远控 / 远控历史 / 功能设置 | 局域网远控 / 远控历史 / 功能设置 |
+| 左侧导航 | 远程控制（IPv4 + IPv6 合并入口）/ 远控历史 / 功能设置 | 局域网远控 / 远控历史 / 功能设置 |
 | 游戏模式、手柄、屏幕旋转、鼠标状态识别、网络信息面板 | 支持 | 支持 |
 | 安全选项（密码/TOTP/审批/TLS/权限/审计） | 支持 | 支持 |
 | 适用场景 | 局域网 + 公网 IPv6 直连 | 只在可信局域网内使用 |
@@ -93,27 +93,41 @@ git clone -b lan https://github.com/dreamrooe/landesk.git landesk-lan
 
 成品不提交到源码仓库，统一放在 GitHub Releases：
 
-### 公网版 v2.1.3
+### 公网版 v2.2.0
 
-- [LanDesk-Windows.exe](https://github.com/dreamrooe/landesk/releases/download/v2.1.3/LanDesk-Windows.exe)：Windows 10/11 x64 单文件程序（被控端 + 控制端 + 网页服务，已内置 `ViGEmClient.dll`）。
-- [LanDesk-Android.apk](https://github.com/dreamrooe/landesk/releases/download/v2.1.3/LanDesk-Android.apk)：安卓手机 / 电视控制端（Android 7.0+）。
-- [LanDesk-iOS.ipa](https://github.com/dreamrooe/landesk/releases/download/v2.1.3/LanDesk-iOS.ipa)：苹果控制端（TrollStore / 巨魔，iOS 14.0+，arm64）。
-- [allow_firewall.bat](https://github.com/dreamrooe/landesk/releases/download/v2.1.3/allow_firewall.bat)：Windows 防火墙放行脚本（TCP 8765、UDP 8766、TCP 8767）。
-- [USAGE-zh.txt](https://github.com/dreamrooe/landesk/releases/download/v2.1.3/USAGE-zh.txt)：简明使用说明。
-- [LanDesk-2.1.3.zip](https://github.com/dreamrooe/landesk/releases/download/v2.1.3/LanDesk-2.1.3.zip)：以上文件打包合集。
+- [LanDesk-Windows.exe](https://github.com/dreamrooe/landesk/releases/download/v2.2.0/LanDesk-Windows.exe)：Windows 10/11 x64 单文件程序（被控端 + 控制端 + 网页服务，已内置 `ViGEmClient.dll`）。
+- [LanDesk-Android.apk](https://github.com/dreamrooe/landesk/releases/download/v2.2.0/LanDesk-Android.apk)：安卓手机 / 电视控制端（Android 7.0+）。
+- [LanDesk-iOS.ipa](https://github.com/dreamrooe/landesk/releases/download/v2.2.0/LanDesk-iOS.ipa)：苹果控制端（TrollStore / 巨魔，iOS 14.0+，arm64）。
+- [allow_firewall.bat](https://github.com/dreamrooe/landesk/releases/download/v2.2.0/allow_firewall.bat)：Windows 防火墙放行脚本（TCP 8765、UDP 8766、TCP 8767）。
+- [USAGE-zh.txt](https://github.com/dreamrooe/landesk/releases/download/v2.2.0/USAGE-zh.txt)：简明使用说明。
+- [LanDesk-2.2.0.zip](https://github.com/dreamrooe/landesk/releases/download/v2.2.0/LanDesk-2.2.0.zip)：以上文件打包合集。
 
-### 局域网版 v2.1.3-lan
+### 局域网版 v2.2.0-lan
 
-- [LanDesk-Windows.exe](https://github.com/dreamrooe/landesk/releases/download/v2.1.3-lan/LanDesk-Windows.exe)：Windows 10/11 x64 单文件程序（仅 IPv4 监听，已内置 `ViGEmClient.dll`）。
-- [LanDesk-Android.apk](https://github.com/dreamrooe/landesk/releases/download/v2.1.3-lan/LanDesk-Android.apk)：安卓手机 / 电视控制端（仅接受局域网 IPv4 地址）。
-- [LanDesk-iOS.ipa](https://github.com/dreamrooe/landesk/releases/download/v2.1.3-lan/LanDesk-iOS.ipa)：苹果控制端（仅接受局域网 IPv4 地址）。
-- [allow_firewall.bat](https://github.com/dreamrooe/landesk/releases/download/v2.1.3-lan/allow_firewall.bat)：Windows 防火墙放行脚本。
-- [USAGE-zh.txt](https://github.com/dreamrooe/landesk/releases/download/v2.1.3-lan/USAGE-zh.txt)：局域网版使用说明。
-- [LanDesk-2.1.3-lan.zip](https://github.com/dreamrooe/landesk/releases/download/v2.1.3-lan/LanDesk-2.1.3-lan.zip)：以上文件打包合集。
+- [LanDesk-Windows.exe](https://github.com/dreamrooe/landesk/releases/download/v2.2.0-lan/LanDesk-Windows.exe)：Windows 10/11 x64 单文件程序（仅 IPv4 监听，已内置 `ViGEmClient.dll`）。
+- [LanDesk-Android.apk](https://github.com/dreamrooe/landesk/releases/download/v2.2.0-lan/LanDesk-Android.apk)：安卓手机 / 电视控制端（仅接受局域网 IPv4 地址）。
+- [LanDesk-iOS.ipa](https://github.com/dreamrooe/landesk/releases/download/v2.2.0-lan/LanDesk-iOS.ipa)：苹果控制端（仅接受局域网 IPv4 地址）。
+- [allow_firewall.bat](https://github.com/dreamrooe/landesk/releases/download/v2.2.0-lan/allow_firewall.bat)：Windows 防火墙放行脚本。
+- [USAGE-zh.txt](https://github.com/dreamrooe/landesk/releases/download/v2.2.0-lan/USAGE-zh.txt)：局域网版使用说明。
+- [LanDesk-2.2.0-lan.zip](https://github.com/dreamrooe/landesk/releases/download/v2.2.0-lan/LanDesk-2.2.0-lan.zip)：以上文件打包合集。
 
-> 旧版本 `v2.1.0` / `v2.1.0-lan`、`v2.1.1` / `v2.1.1-lan` 仍保留在 Releases 中；新功能请使用 `v2.1.3` / `v2.1.3-lan`。
+> 旧版本 `v2.1.0` / `v2.1.0-lan`、`v2.1.1` / `v2.1.1-lan`、`v2.1.3` / `v2.1.3-lan` 仍保留在 Releases 中；新功能请使用 `v2.2.0` / `v2.2.0-lan`。
 
 ---
+
+## v2.2.0 新增与修复
+
+- **Windows 主界面重做**：无边框自定义窗口，白色顶栏（Logo、标题、版本/被控状态胶囊、设置、最小化、最大化、关闭），左侧白色“我的设备”栏 + 远控中心导航，右侧浅灰内容区；左右宽度按黄金比例（0.382 : 0.618）自动调整；支持拖动标题栏移动、8 方向自由缩放（最小 960×640）、最大化/还原和最小化到任务栏。
+- **任务栏缩略图**：主窗口与远控窗口设置独立 AppUserModelID 和任务栏窗口样式，最小化后悬停任务栏图标可预览主窗口与远程窗口缩略图。
+- **远控窗口 UU 远程风格**：顶部改为浅灰标签条 + 白色圆角当前标签，新增“显示屏 N（名称）”标签可直接切换显示器；右侧保留信号、会话时长、麦克风、浅蓝“控制中心”按钮和窗口按钮；控制中心、添加远程电脑对话框保持 iOS 浅色风格。
+- **鼠标无感出入**：鼠标进入远控画面时立即发送入口位置并隐藏本地光标，离开画面时发送边缘位置并恢复本地箭头，窗口化操作不再出现鼠标“卡在画面里”或双光标。
+- **画质档位修复与新增“原画”**：修复选择“超清”时编码器未按 CRF 重建导致画面无变化的问题；新增“原画（原始画质，几乎无损）”档位（H.264/HEVC/AV1 CRF 12、图片编码质量 100）；切换预设画质时自动清除旧的自定义码率上限，确保超清/原画立即生效。
+- **缩放性能优化**：远控画面解码结果缓存复用、Canvas 图片项复用、窗口/画布缩放期间跳过渲染并做 80ms/40ms 防抖；主界面圆角卡片重绘做 24ms 防抖，拖动缩放窗口更跟手。
+- **公网版合并入口**：公网版左侧导航合并为“远程控制 / 远控历史 / 功能设置”，“远程控制”同时支持 IPv4 与 IPv6 地址、局域网发现和公网直连；局域网版保留独立“局域网远控”入口且仅支持 IPv4。
+- **iOS 远控黑屏修复**：修复 RemoteView 旧黑色 backing store 覆盖视频层导致进入远控后黑屏但鼠标可动的问题；网络信息面板改为透明背景纯文字（白字黑阴影、黄色警告、浅蓝“降低画质”），5 秒后自动隐藏，不稳定/连续卡顿时重新显示。
+- **手机端主界面重做**：安卓与 iOS 主界面改为“可控设备”标题 + “全部设备/仅在线”切换，在线设备与离线设备分组卡片（PC 图标、名称、地址、可控制/仅观看/离线徽标），底部“我的设备 / 远程协助 / 我的”三个标签；远程协助页保留手动 IP/端口/FPS/模式/连接；“我的”页显示版本、默认 FPS 与清除离线设备。
+- **手机端远控底部工具栏**：安卓与 iOS 远控界面底部新增黑色工具栏：展开所有窗口（Win+Tab）、显示桌面（Win+D）、键盘、操作；保留左上角“退出远控”和原有工具面板。
+- **版本号更新**：Windows、安卓、iOS 版本号统一更新为 2.2.0。
 
 ## v2.1.3 新增与修复
 
@@ -283,7 +297,7 @@ git clone -b lan https://github.com/dreamrooe/landesk.git landesk-lan
 - **局域网版能连公网 IPv6 吗**：不能，局域网版只支持局域网 IPv4；需要公网直连请使用公网版。
 - **连接被拒绝/超时**：确认被控已开启、网络地址/端口正确、防火墙放行；若被控开启密码/动态口令/审批，请在控制端“连接设置”填写对应信息（移动端不支持密码/动态口令/审批，请关闭或使用 Windows/网页控制端）；被控开启 TLS 加密时手机端会自动尝试 `wss://` 加密连接。
 - **远控打字错字**：Windows 控制端已改为 Unicode 文字直送；如果仍遇到输入法组合异常，请用“发送文字”批量发送。网页控制端已处理输入法组合输入。
-- **两个鼠标箭头**：被控端画面已包含远程光标，控制端不再显示本地箭头；如果仍看到两个箭头，请确认控制端和被控端都是 v2.1.3。
+- **两个鼠标箭头**：被控端画面已包含远程光标，控制端不再显示本地箭头；如果仍看到两个箭头，请确认控制端和被控端都是 v2.2.0。
 - **游戏模式没有手柄**：确认手柄已连接控制端；被控端需安装 ViGEmBus 驱动才能注入虚拟 Xbox 360 手柄，未安装时会回退键盘鼠标映射。
 - **鼠标指针隐藏/相对模式**：被控端检测到系统鼠标隐藏时会自动切换相对鼠标；如果本地指针不显示，属于正常现象，移动鼠标或按 Esc 可退出远控。
 - **Ctrl+Alt+Del**：Windows 安全限制不允许普通应用模拟；请用“任务管理器”（Ctrl+Shift+Esc）。
@@ -409,13 +423,15 @@ landesk/
 - 浏览器网页控制端用无头 Chrome 实测：连接、图片画面渲染、聊天、命令提示符、远端文件列表均通过，无控制台错误；本地光标隐藏、中文界面、粘贴地址按钮、IPv6 地址解析已检查；局域网版网页拒绝 IPv6 地址。
 - `python landesk.py --selftest` 通过：H.264/HEVC/AV1 编解码、Opus 编解码、动态口令、真实抓屏。
 - 局域网发现实测：修复后 Windows 客户端可发现同一局域网内已开启被控的电脑（此前因 `127.0.0.1` 的 ICMP 端口不可达导致接收循环提前退出）。
-- 界面截图检查：PC 端一控多标签栏、控制中心、添加远程电脑对话框、主界面均使用 iOS 浅色风格；主界面为白色顶栏、浅灰侧栏、蓝色胶囊导航、白色圆角卡片和蓝色按钮；连接信息为透明背景纯文字，不遮挡画面；截图使用示例设备名与示例画面，已脱敏。
-- 构建产物验证：公网版 exe 同时监听 `0.0.0.0` 与 `[::]`，局域网版 exe 仅监听 `0.0.0.0`；两版 exe 均内置 `ViGEmClient.dll` 并通过 `--selftest`；Android APK 已签名（通用 `CN=LanDesk` 证书，versionName 2.1.3）；iOS IPA 为 2.1.3 / build 6。
+- 界面截图检查：PC 端一控多标签栏、控制中心、添加远程电脑对话框、主界面均使用 iOS 浅色风格；主界面为无边框窗口、白色顶栏、黄金比例左右布局、白色圆角卡片和蓝色按钮；远控窗口为浅灰标签条 + 白色圆角当前标签 + 浅蓝控制中心；连接信息为透明背景纯文字，不遮挡画面；截图使用示例设备名与示例画面，已脱敏。
+- v2.2.0 新增验证：画质切换实测 high→ultra→original 时 H.264 编码器 CRF 依次为 20/16/12、输出帧大小递增，JPEG 输出大小递增；鼠标进入/离开画布发送入口/边缘坐标并切换本地光标；主窗口/远控窗口 8 方向缩放与防抖逻辑通过 GUI 测试；任务栏窗口样式验证为 `WS_EX_APPWINDOW`、非 `WS_EX_TOOLWINDOW`、无 owner；Android release APK 与 iOS IPA 均重新编译通过。
+- 构建产物验证：公网版 exe 同时监听 `0.0.0.0` 与 `[::]`，局域网版 exe 仅监听 `0.0.0.0`；两版 exe 均内置 `ViGEmClient.dll` 并通过 `--selftest`；Android APK 已签名（通用 `CN=LanDesk` 证书，versionName 2.2.0）；iOS IPA 为 2.2.0 / build 7。
 
 未在真实硬件上验证的项目：
 
-- 物理安卓电视/手机（此前在 Android 11 模拟器验证；v2.1.3 移动端已更新中文界面、IPv6 地址连接与加密提醒、移除叠加箭头、屏幕旋转与跟随系统旋转、游戏模式/手柄、鼠标状态识别、网络信息面板，未重新跑模拟器/真机）。
-- 物理 iPhone/iPad 运行苹果安装包（Windows 交叉编译，无 macOS/Xcode/iOS 设备；v2.1.3 仅完成源码修改与交叉编译，屏幕旋转、游戏模式/手柄、鼠标状态识别、网络信息面板未真机验证）。
+- 物理安卓电视/手机（v2.2.0 已适配新主界面、离线设备、底部标签与远控底部工具栏并通过 release 编译；本机无 Android 模拟器/真机，未做真机交互验证）。
+- 物理 iPhone/iPad 运行苹果安装包（Windows 交叉编译，无 macOS/Xcode/iOS 设备；v2.2.0 的 iOS 黑屏修复、透明网络信息 5 秒隐藏、新主界面与远控底部工具栏仅完成源码修改与交叉编译，未真机验证）。
+- Windows 11 任务栏悬停缩略图的实际显示效果（已验证窗口样式与 AppUserModelID 设置，未截图验证悬停预览）。
 - 两台独立 Windows 电脑通过物理局域网或公网 IPv6 连接（本机回环 IPv4/IPv6 验证）。
 - 从资源管理器真实拖拽文件到控制端窗口（已验证 tkdnd 加载与协议端到端，未做真实鼠标拖拽自动化）。
 - 物理键鼠锁定 `BlockInput` 的实际锁定效果（需要管理员权限，未在自动化中启用以免锁死本机）。
@@ -431,6 +447,6 @@ landesk/
 - [公网版说明（public README）](https://github.com/dreamrooe/landesk/blob/public/README.md)
 - [局域网版源码（lan 分支）](https://github.com/dreamrooe/landesk/tree/lan)
 - [局域网版说明（lan README）](https://github.com/dreamrooe/landesk/blob/lan/README.md)
-- [公网版 v2.1.3 发布页](https://github.com/dreamrooe/landesk/releases/tag/v2.1.3)
-- [局域网版 v2.1.3-lan 发布页](https://github.com/dreamrooe/landesk/releases/tag/v2.1.3-lan)
+- [公网版 v2.2.0 发布页](https://github.com/dreamrooe/landesk/releases/tag/v2.2.0)
+- [局域网版 v2.2.0-lan 发布页](https://github.com/dreamrooe/landesk/releases/tag/v2.2.0-lan)
 - [全部 Releases](https://github.com/dreamrooe/landesk/releases)

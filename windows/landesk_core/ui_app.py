@@ -53,7 +53,7 @@ from .security import (
     totp_code,
 )
 from .ui_viewer import ViewerWindow
-from .winapi import format_host_port, get_clipboard_text, get_local_ips, get_local_ipv6, set_clipboard_text
+from .winapi import ensure_taskbar_window, format_host_port, get_clipboard_text, get_local_ips, get_local_ipv6, set_clipboard_text
 
 
 def _format_size(size: int) -> str:
@@ -186,15 +186,30 @@ class LanDeskApp:
     # ----------------------------------------------------------------- window
     def _setup_window(self) -> None:
         self.root.title(E.APP_TITLE)
-        self.root.configure(bg=T.BG)
-        self.root.minsize(1000, 760)
-        self.center_window(self.root, 1120, 880)
+        self.root.configure(bg="#F5F6F8")
+        self.root.minsize(960, 640)
+        self.center_window(self.root, 1180, 840)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         if self.icon_path:
             try:
                 self.root.iconbitmap(self.icon_path)
             except tk.TclError:
                 pass
+        self._maximized = False
+        self._normal_geometry = None
+        self._move_offset = None
+        self._resize_start = None
+        self._restore_borderless = False
+        self._golden_after = None
+        try:
+            self.root.overrideredirect(True)
+        except tk.TclError:
+            pass
+        self.root.bind("<Map>", self._on_root_map, add="+")
+        try:
+            self.root.after(120, lambda: ensure_taskbar_window(self.root))
+        except tk.TclError:
+            pass
 
     def center_window(self, win: tk.Misc, width: int, height: int) -> None:
         try:
@@ -221,79 +236,52 @@ class LanDeskApp:
         self.port_var = tk.StringVar(value=str(self.cfg.get("last_port", DEFAULT_PORT)))
         self.mode_var = tk.StringVar(value=normalize_mode(self.cfg.get("last_mode", "control")))
 
-        topbar = tk.Frame(self.root, bg=T.CARD, height=76)
-        topbar.pack(fill="x")
-        topbar.pack_propagate(False)
-        self.header_canvas = None
-        self._header_bg = None
-        self._header_logo = None
-        logo_path = resource_path(os.path.join("assets", "landesk.png"))
-        if os.path.exists(logo_path):
-            try:
-                logo = Image.open(logo_path).convert("RGBA").resize((42, 42), Image.Resampling.LANCZOS)
-                self._header_logo = ImageTk.PhotoImage(logo)
-                tk.Label(topbar, image=self._header_logo, bg=T.CARD).pack(side="left", padx=(18, 10))
-            except Exception:
-                pass
-        title_col = tk.Frame(topbar, bg=T.CARD)
-        title_col.pack(side="left", pady=12)
-        T.make_label(title_col, f"{E.APP_NAME}  {E.APP_SUBTITLE}", size=18, weight="bold", fg=T.TEXT, bg=T.CARD).pack(anchor="w")
-        T.make_label(title_col, E.APP_TAGLINE, size=9, fg=T.MUTED, bg=T.CARD).pack(anchor="w", pady=(2, 0))
-        top_right = tk.Frame(topbar, bg=T.CARD)
-        top_right.pack(side="right", padx=(0, 20))
-        self.header_pill = tk.Label(top_right, text="被控未开启", font=T.font(9, "bold"), fg=T.MUTED, bg="#F2F2F7", padx=14, pady=6)
-        self.header_pill.pack(side="right")
-        T.make_label(top_right, f"v{VERSION} · {E.EDITION_LABEL}", size=9, fg=T.MUTED, bg=T.CARD).pack(side="right", padx=(0, 12))
-        tk.Frame(self.root, bg=T.BORDER, height=1).pack(fill="x")
+        self._build_topbar()
 
-        footer = tk.Label(
-            self.root,
-            text=f"{E.APP_NAME} v{VERSION} · {E.EDITION_LABEL} · 数据仅在设备之间传输 · 手机端仅作为控制端，不能被控",
-            font=T.font(9),
-            fg=T.MUTED,
-            bg=T.BG,
-        )
-        footer.pack(side="bottom", fill="x", padx=18, pady=(0, 8))
-
-        body = tk.Frame(self.root, bg=T.BG)
-        body.pack(fill="both", expand=True, padx=16, pady=(14, 8))
-        body.grid_columnconfigure(0, weight=0, minsize=220)
+        body = tk.Frame(self.root, bg="#F5F6F8")
+        body.pack(fill="both", expand=True)
+        body.grid_columnconfigure(0, weight=0)
         body.grid_columnconfigure(1, weight=1)
         body.grid_rowconfigure(0, weight=1)
+        self._body = body
 
-        sidebar = tk.Frame(body, bg="#F6F8FC", highlightbackground=T.BORDER, highlightthickness=1, width=236)
-        sidebar.grid(row=0, column=0, sticky="nsew", padx=(0, 14))
-        sidebar.grid_propagate(False)
-        content = tk.Frame(body, bg=T.BG)
-        content.grid(row=0, column=1, sticky="nsew")
-        content.grid_columnconfigure(0, weight=1)
-        content.grid_rowconfigure(1, weight=1)
-        page_head = tk.Frame(content, bg=T.BG)
-        page_head.grid(row=0, column=0, sticky="ew", pady=(0, 10))
-        head_row = tk.Frame(page_head, bg=T.BG)
+        self.sidebar = tk.Frame(body, bg="#FFFFFF", width=380)
+        self.sidebar.grid(row=0, column=0, sticky="nsew")
+        self.sidebar.grid_propagate(False)
+        self.content = tk.Frame(body, bg="#F5F6F8")
+        self.content.grid(row=0, column=1, sticky="nsew")
+        self.content.grid_propagate(False)
+        self.content.grid_columnconfigure(0, weight=1)
+        self.content.grid_rowconfigure(1, weight=1)
+
+        page_head = tk.Frame(self.content, bg="#F5F6F8")
+        page_head.grid(row=0, column=0, sticky="ew", padx=22, pady=(18, 10))
+        head_row = tk.Frame(page_head, bg="#F5F6F8")
         head_row.pack(fill="x")
         self.page_accent_bar = tk.Frame(head_row, bg=T.ACCENT, width=0, height=0)
-        self.page_title_label = T.make_label(head_row, "", size=18, weight="bold", bg=T.BG)
+        self.page_title_label = T.make_label(head_row, "", size=19, weight="bold", bg="#F5F6F8")
         self.page_title_label.pack(side="left")
-        self.page_subtitle_label = T.make_label(page_head, "", size=9, fg=T.MUTED, bg=T.BG, wraplength=760, justify="left")
+        self.page_subtitle_label = T.make_label(page_head, "", size=9, fg=T.MUTED, bg="#F5F6F8", wraplength=560, justify="left")
         self.page_subtitle_label.pack(anchor="w", pady=(4, 0))
-        page_host = tk.Frame(content, bg=T.BG)
-        page_host.grid(row=1, column=0, sticky="nsew")
+
+        page_host = tk.Frame(self.content, bg="#F5F6F8")
+        page_host.grid(row=1, column=0, sticky="nsew", padx=(22, 18), pady=(0, 12))
         page_host.grid_columnconfigure(0, weight=1)
         page_host.grid_rowconfigure(0, weight=1)
 
-        self._build_nav_sidebar(sidebar)
+        self._build_nav_sidebar(self.sidebar)
         page_meta: list[tuple[str, str, str]] = []
         if E.SUPPORTS_PUBLIC_IPV6:
-            page_meta.append(("public", "公网远控", "通过 IPv6 地址直接连接另一台电脑；支持同时连接多台电脑，在标签页切换；未开启 TLS 加密时会提醒确认。"))
+            page_meta.append(("public", "远程控制", "通过 IPv4 / IPv6 地址连接另一台电脑；支持同时连接多台电脑，在标签页切换；未开启 TLS 加密时会提醒确认。"))
+        else:
+            page_meta.append(("lan", "局域网远控", "发现并连接同一局域网内的电脑，使用 IPv4 地址直连；支持同时连接多台电脑，在标签页切换。"))
         page_meta.extend([
-            ("lan", "局域网远控", "发现并连接同一局域网内的电脑，使用 IPv4 地址直连；支持同时连接多台电脑，在标签页切换。"),
             ("history", "远控历史", "最近连接、收藏和设备别名/备注；按设备名识别同一台设备。"),
             ("settings", "功能设置", "本机被控端、已连接设备、安全与连接参数。"),
         ])
         self._page_meta = {key: (title, subtitle) for key, title, subtitle in page_meta}
         for key, _title, _subtitle in page_meta:
-            scroll = T.ScrollableFrame(page_host, bg=T.BG)
+            scroll = T.ScrollableFrame(page_host, bg="#F5F6F8")
             scroll.grid(row=0, column=0, sticky="nsew")
             self._pages[key] = scroll
             if key == "public":
@@ -305,6 +293,223 @@ class LanDeskApp:
             else:
                 self._build_settings_page(scroll.body)
         self._show_page("public" if E.SUPPORTS_PUBLIC_IPV6 else "lan")
+        self._build_main_grips()
+        self.root.bind("<Configure>", self._on_root_configure, add="+")
+        try:
+            self.root.after(50, self._layout_golden)
+        except tk.TclError:
+            pass
+
+    def _build_topbar(self) -> None:
+        self.topbar = tk.Frame(self.root, bg="#FFFFFF", height=64)
+        self.topbar.pack(fill="x", side="top")
+        self.topbar.pack_propagate(False)
+        logo_path = resource_path(os.path.join("assets", "landesk.png"))
+        logo_widget = None
+        if os.path.exists(logo_path):
+            try:
+                logo = Image.open(logo_path).convert("RGBA").resize((34, 34), Image.Resampling.LANCZOS)
+                self._header_logo = ImageTk.PhotoImage(logo)
+                logo_widget = tk.Label(self.topbar, image=self._header_logo, bg="#FFFFFF")
+                logo_widget.pack(side="left", padx=(16, 8))
+            except Exception:
+                logo_widget = None
+        title_col = tk.Frame(self.topbar, bg="#FFFFFF")
+        title_col.pack(side="left", pady=8)
+        title_label = T.make_label(title_col, f"{E.APP_NAME}  {E.APP_SUBTITLE}", size=15, weight="bold", fg=T.TEXT, bg="#FFFFFF")
+        title_label.pack(anchor="w")
+        tagline_label = T.make_label(title_col, E.APP_TAGLINE, size=8, fg=T.MUTED, bg="#FFFFFF")
+        tagline_label.pack(anchor="w", pady=(1, 0))
+
+        right = tk.Frame(self.topbar, bg="#FFFFFF")
+        right.pack(side="right", fill="y")
+        self._topbar_right = right
+        self.main_close_btn = self._main_window_button("×", self._on_close)
+        self.main_close_btn.bind("<Enter>", lambda _e: self.main_close_btn.configure(bg="#FF3B30", fg="#FFFFFF"))
+        self.main_close_btn.bind("<Leave>", lambda _e: self.main_close_btn.configure(bg="#FFFFFF", fg=T.TEXT))
+        self.main_max_btn = self._main_window_button("□", self._toggle_maximize_main)
+        self.main_min_btn = self._main_window_button("—", self._minimize_main)
+        self.main_settings_btn = tk.Button(
+            right, text="⚙", command=lambda: self._show_page("settings"),
+            bg="#FFFFFF", fg=T.MUTED, activebackground="#F2F2F7", activeforeground=T.TEXT,
+            relief="flat", bd=0, highlightthickness=0, font=T.font(12), cursor="hand2",
+            padx=8, pady=0, takefocus=0,
+        )
+        self.main_settings_btn.pack(side="right", fill="y", padx=(0, 2))
+        self.main_settings_btn.bind("<Enter>", lambda _e: self.main_settings_btn.configure(bg="#F2F2F7"))
+        self.main_settings_btn.bind("<Leave>", lambda _e: self.main_settings_btn.configure(bg="#FFFFFF"))
+        T.make_label(right, f"v{VERSION} · {E.EDITION_LABEL}", size=8, fg=T.MUTED, bg="#FFFFFF").pack(side="right", padx=(0, 10))
+        self.header_pill = tk.Label(right, text="被控未开启", font=T.font(8, "bold"), fg=T.MUTED, bg="#F2F2F7", padx=12, pady=5)
+        self.header_pill.pack(side="right", padx=(0, 10))
+
+        for widget in (self.topbar, title_col, title_label, tagline_label, right):
+            self._bind_main_drag(widget)
+        if logo_widget is not None:
+            self._bind_main_drag(logo_widget)
+        tk.Frame(self.root, bg=T.BORDER, height=1).pack(fill="x", side="top")
+
+    def _main_window_button(self, text: str, command) -> tk.Button:
+        button = tk.Button(
+            getattr(self, "_topbar_right", self.topbar), text=text, command=command,
+            bg="#FFFFFF", fg=T.TEXT, activebackground="#F2F2F7", activeforeground=T.TEXT,
+            relief="flat", bd=0, highlightthickness=0, font=T.font(11), cursor="hand2",
+            width=4, pady=0, takefocus=0,
+        )
+        button.pack(side="right", fill="y")
+        button.bind("<Enter>", lambda _e: button.configure(bg="#F2F2F7"))
+        button.bind("<Leave>", lambda _e: button.configure(bg="#FFFFFF"))
+        return button
+
+    def _bind_main_drag(self, widget) -> None:
+        widget.bind("<ButtonPress-1>", self._start_main_move, add="+")
+        widget.bind("<B1-Motion>", self._on_main_move, add="+")
+        widget.bind("<ButtonRelease-1>", self._end_main_move, add="+")
+        widget.bind("<Double-Button-1>", lambda _e: self._toggle_maximize_main(), add="+")
+
+    def _start_main_move(self, event) -> None:
+        if self._maximized:
+            return
+        self._move_offset = (event.x_root - self.root.winfo_x(), event.y_root - self.root.winfo_y())
+
+    def _on_main_move(self, event) -> None:
+        if self._move_offset is None or self._maximized:
+            return
+        x = event.x_root - self._move_offset[0]
+        y = event.y_root - self._move_offset[1]
+        try:
+            self.root.geometry(f"+{x}+{y}")
+        except tk.TclError:
+            pass
+
+    def _end_main_move(self, _event=None) -> None:
+        self._move_offset = None
+
+    def _minimize_main(self) -> None:
+        try:
+            self._restore_borderless = True
+            self.root.overrideredirect(False)
+            self.root.iconify()
+        except tk.TclError:
+            pass
+
+    def _on_root_map(self, _event=None) -> None:
+        if self._restore_borderless:
+            self._restore_borderless = False
+            try:
+                self.root.overrideredirect(True)
+            except tk.TclError:
+                pass
+        try:
+            self.root.after(60, lambda: ensure_taskbar_window(self.root))
+        except tk.TclError:
+            pass
+
+    def _toggle_maximize_main(self) -> None:
+        try:
+            if not self._maximized:
+                self._normal_geometry = self.root.geometry()
+                sw = self.root.winfo_screenwidth()
+                sh = self.root.winfo_screenheight()
+                self.root.geometry(f"{sw}x{sh}+0+0")
+                self._maximized = True
+                self.main_max_btn.configure(text="❐")
+            else:
+                if self._normal_geometry:
+                    self.root.geometry(self._normal_geometry)
+                self._maximized = False
+                self.main_max_btn.configure(text="□")
+        except tk.TclError:
+            pass
+
+    def _build_main_grips(self) -> None:
+        for grip in getattr(self, "_main_grips", []):
+            try:
+                grip.destroy()
+            except tk.TclError:
+                pass
+        self._main_grips = []
+        specs = [
+            ("left", 0.0, 0.5, "w", 5, 0, "size_we"),
+            ("right", 1.0, 0.5, "e", 5, 0, "size_we"),
+            ("top", 0.5, 0.0, "n", 0, 4, "size_ns"),
+            ("bottom", 0.5, 1.0, "s", 0, 5, "size_ns"),
+            ("nw", 0.0, 0.0, "nw", 9, 9, "size_nw_se"),
+            ("ne", 1.0, 0.0, "ne", 9, 9, "size_ne_sw"),
+            ("sw", 0.0, 1.0, "sw", 9, 9, "size_ne_sw"),
+            ("se", 1.0, 1.0, "se", 9, 9, "size_nw_se"),
+        ]
+        for edge, rx, ry, anchor, w, h, cursor in specs:
+            grip = tk.Frame(self.root, bg="#F5F6F8", cursor=cursor)
+            if w and h:
+                grip.configure(width=w, height=h)
+            elif w:
+                grip.configure(width=w)
+            else:
+                grip.configure(height=h)
+            grip.place(relx=rx, rely=ry, anchor=anchor)
+            grip.bind("<ButtonPress-1>", lambda e, ed=edge: self._start_main_resize(e, ed))
+            grip.bind("<B1-Motion>", self._on_main_resize)
+            grip.bind("<ButtonRelease-1>", self._end_main_resize)
+            self._main_grips.append(grip)
+
+    def _start_main_resize(self, event, edge: str) -> None:
+        if self._maximized:
+            return
+        self._resize_start = (event.x_root, event.y_root, self.root.winfo_width(), self.root.winfo_height(), self.root.winfo_x(), self.root.winfo_y(), edge)
+
+    def _on_main_resize(self, event) -> None:
+        if not self._resize_start or self._maximized:
+            return
+        sx, sy, sw, sh, wx, wy, edge = self._resize_start
+        dx = event.x_root - sx
+        dy = event.y_root - sy
+        min_w, min_h = 960, 640
+        x, y, w, h = wx, wy, sw, sh
+        if "e" in edge:
+            w = max(min_w, sw + dx)
+        if "s" in edge:
+            h = max(min_h, sh + dy)
+        if "w" in edge:
+            w = max(min_w, sw - dx)
+            x = wx + (sw - w)
+        if "n" in edge:
+            h = max(min_h, sh - dy)
+            y = wy + (sh - h)
+        try:
+            self.root.geometry(f"{w}x{h}+{x}+{y}")
+        except tk.TclError:
+            pass
+
+    def _end_main_resize(self, _event=None) -> None:
+        self._resize_start = None
+
+    def _on_root_configure(self, event) -> None:
+        if event.widget is not self.root:
+            return
+        if self._golden_after is not None:
+            try:
+                self.root.after_cancel(self._golden_after)
+            except tk.TclError:
+                pass
+        try:
+            self._golden_after = self.root.after(30, self._layout_golden)
+        except tk.TclError:
+            self._golden_after = None
+
+    def _layout_golden(self) -> None:
+        self._golden_after = None
+        try:
+            width = self._body.winfo_width()
+        except (AttributeError, tk.TclError):
+            return
+        if width > 200:
+            side = max(300, int(width * 0.382))
+            try:
+                self._body.grid_columnconfigure(0, minsize=side)
+                self._body.grid_columnconfigure(1, weight=1, minsize=0)
+                self.sidebar.configure(width=side)
+            except tk.TclError:
+                pass
 
     def _draw_header(self, event=None) -> None:
         canvas = getattr(self, "header_canvas", None)
@@ -348,29 +553,40 @@ class LanDeskApp:
             pass
 
     def _build_nav_sidebar(self, parent: tk.Frame) -> None:
-        side_bg = "#F6F8FC"
-        top = tk.Frame(parent, bg=side_bg)
-        top.pack(fill="x", padx=16, pady=(16, 8))
-        brand_row = tk.Frame(top, bg=side_bg)
-        brand_row.pack(fill="x")
-        logo_path = resource_path(os.path.join("assets", "landesk.png"))
-        if os.path.exists(logo_path):
-            try:
-                logo = Image.open(logo_path).convert("RGBA").resize((42, 42), Image.Resampling.LANCZOS)
-                self._sidebar_logo = ImageTk.PhotoImage(logo)
-                tk.Label(brand_row, image=self._sidebar_logo, bg=side_bg).pack(side="left", padx=(0, 10))
-            except Exception:
-                pass
-        text_col = tk.Frame(brand_row, bg=side_bg)
-        text_col.pack(side="left", fill="x", expand=True)
-        T.make_label(text_col, E.APP_NAME, size=16, weight="bold", fg=T.TEXT, bg=side_bg).pack(anchor="w")
-        T.make_label(text_col, E.APP_SUBTITLE, size=9, fg=T.MUTED, bg=side_bg).pack(anchor="w", pady=(1, 0))
-        T.make_pill(top, E.EDITION_LABEL, fg=T.ACCENT_DARK, bg="#EAF3FF").pack(anchor="w", pady=(10, 0))
-        T.make_label(parent, "远控中心", size=9, weight="bold", fg=T.MUTED, bg=side_bg).pack(anchor="w", padx=18, pady=(10, 6))
+        side_bg = "#FFFFFF"
+        head = tk.Frame(parent, bg=side_bg)
+        head.pack(fill="x", padx=16, pady=(16, 6))
+        T.make_label(head, "我的设备", size=13, weight="bold", fg=T.TEXT, bg=side_bg).pack(side="left")
+        T.make_button(head, "刷新", self._on_refresh, kind="secondary", small=True).pack(side="right")
+        self.hosts_list = tk.Listbox(
+            parent,
+            height=6,
+            bg="#F7F8FA",
+            fg=T.TEXT,
+            selectbackground="#DBEAFE",
+            selectforeground=T.ACCENT_DARK,
+            highlightthickness=1,
+            highlightbackground=T.BORDER,
+            highlightcolor=T.ACCENT,
+            relief="flat",
+            bd=0,
+            font=T.font(9),
+            activestyle="none",
+            exportselection=False,
+        )
+        self.hosts_list.pack(fill="x", padx=14, pady=(0, 4))
+        self.hosts_list.bind("<<ListboxSelect>>", self._on_host_select)
+        self.hosts_list.bind("<Double-Button-1>", self._on_host_double_click)
+        self.discovery_status_label = T.make_label(parent, "正在搜索局域网内的电脑…", size=8, fg=T.MUTED, bg=side_bg, wraplength=320, justify="left")
+        self.discovery_status_label.pack(anchor="w", padx=16, pady=(0, 10))
+
+        T.make_label(parent, "远控中心", size=9, weight="bold", fg=T.MUTED, bg=side_bg).pack(anchor="w", padx=18, pady=(6, 6))
         nav_items: list[tuple[str, str, str]] = []
         if E.SUPPORTS_PUBLIC_IPV6:
-            nav_items.append(("public", "公网远控", "◉"))
-        nav_items.extend([("lan", "局域网远控", "⌂"), ("history", "远控历史", "◷"), ("settings", "功能设置", "⚙")])
+            nav_items.append(("public", "远程控制", "◉"))
+        else:
+            nav_items.append(("lan", "局域网远控", "⌂"))
+        nav_items.extend([("history", "远控历史", "◷"), ("settings", "功能设置", "⚙")])
         for key, label, icon in nav_items:
             row = tk.Frame(parent, bg=side_bg)
             row.pack(fill="x", padx=10, pady=3)
@@ -380,13 +596,13 @@ class LanDeskApp:
             self._nav_rows[key] = (row, None, pill)
 
         bottom = tk.Frame(parent, bg=T.CARD, highlightbackground=T.BORDER, highlightthickness=1)
-        bottom.pack(side="bottom", fill="x", padx=12, pady=12)
-        head = tk.Frame(bottom, bg=T.CARD)
-        head.pack(fill="x", padx=12, pady=(10, 0))
-        self.host_status_dot = tk.Label(head, text="●", font=T.font(9), fg=T.MUTED, bg=T.CARD)
+        bottom.pack(side="bottom", fill="x", padx=14, pady=14)
+        head2 = tk.Frame(bottom, bg=T.CARD)
+        head2.pack(fill="x", padx=12, pady=(10, 0))
+        self.host_status_dot = tk.Label(head2, text="●", font=T.font(9), fg=T.MUTED, bg=T.CARD)
         self.host_status_dot.pack(side="left")
-        T.make_label(head, "本机被控", size=9, weight="bold", fg=T.MUTED, bg=T.CARD).pack(side="left", padx=(4, 0))
-        self.host_status_label = T.make_label(bottom, "未开启", size=10, weight="bold", fg=T.MUTED, bg=T.CARD, wraplength=180, justify="left")
+        T.make_label(head2, "本机被控", size=9, weight="bold", fg=T.MUTED, bg=T.CARD).pack(side="left", padx=(4, 0))
+        self.host_status_label = T.make_label(bottom, "未开启", size=10, weight="bold", fg=T.MUTED, bg=T.CARD, wraplength=300, justify="left")
         self.host_status_label.pack(anchor="w", padx=12, pady=(4, 8))
         self.host_toggle_btn = T.make_button(bottom, "开启远控", self._on_host_toggle, kind="primary", small=True)
         self.host_toggle_btn.pack(fill="x", padx=12, pady=(0, 12))
@@ -416,13 +632,13 @@ class LanDeskApp:
         body.pack(fill="x", padx=6, pady=4)
         title_row = tk.Frame(body, bg=T.CARD)
         title_row.pack(fill="x")
-        T.make_label(title_row, "通过 IPv6 连接" if kind == "public" else "连接局域网电脑", size=13, weight="bold").pack(side="left")
+        T.make_label(title_row, "快速连接", size=13, weight="bold").pack(side="left")
         T.make_button(title_row, "连接设置", self._open_client_settings, kind="secondary", small=True).pack(side="right")
 
         form = tk.Frame(body, bg=T.CARD)
         form.pack(fill="x", pady=(12, 0))
         form.grid_columnconfigure(1, weight=1)
-        T.make_label(form, "IPv6 地址" if kind == "public" else "局域网 IP 地址", size=9, fg=T.MUTED).grid(row=0, column=0, sticky="w", pady=4)
+        T.make_label(form, "IP 地址" if kind == "public" else "局域网 IP", size=9, fg=T.MUTED).grid(row=0, column=0, sticky="w", pady=4)
         ip_row = tk.Frame(form, bg=T.CARD)
         ip_row.grid(row=0, column=1, sticky="ew", padx=(12, 0), pady=4)
         entry = T.make_entry(ip_row, self.ip_var, width=22)
@@ -439,11 +655,11 @@ class LanDeskApp:
         if not hasattr(self, "paste_addr_btn"):
             self.paste_addr_btn = paste
         hint = (
-            "支持 [IPv6]:端口、裸 IPv6、IPv4:端口 或 landesk:// 链接；点“粘贴地址”会自动填入地址和端口。"
+            "支持 IPv4、IPv6、[IPv6]:端口、IPv4:端口 或 landesk:// 链接；点“粘贴地址”会自动填入地址和端口。"
             if kind == "public"
             else "支持局域网 IPv4 地址（例如 192.168.1.100:8765）；点“粘贴地址”会自动填入地址和端口。"
         )
-        T.make_label(form, hint, size=9, fg=T.MUTED, wraplength=620, justify="left").grid(row=1, column=1, sticky="w", padx=(12, 0), pady=(0, 4))
+        T.make_label(form, hint, size=9, fg=T.MUTED, wraplength=380, justify="left").grid(row=1, column=1, sticky="w", padx=(12, 0), pady=(0, 4))
 
         T.make_label(form, "连接模式", size=9, fg=T.MUTED).grid(row=2, column=0, sticky="nw", pady=6)
         mode_box = tk.Frame(form, bg=T.CARD)
@@ -465,7 +681,7 @@ class LanDeskApp:
                 font=T.font(10),
                 cursor="hand2",
             ).pack(side="left", padx=(0, 14))
-        desc = T.make_label(form, "", size=9, fg=T.MUTED, wraplength=600, justify="left")
+        desc = T.make_label(form, "", size=9, fg=T.MUTED, wraplength=380, justify="left")
         desc.grid(row=3, column=1, sticky="w", padx=(12, 0), pady=(0, 4))
         self._mode_desc_labels.append(desc)
         if not hasattr(self, "mode_desc_label"):
@@ -476,7 +692,7 @@ class LanDeskApp:
         self._connect_buttons.append(btn)
         if not hasattr(self, "connect_btn"):
             self.connect_btn = btn
-        status = T.make_label(body, "", size=9, fg=T.MUTED, wraplength=620, justify="left")
+        status = T.make_label(body, "", size=9, fg=T.MUTED, wraplength=560, justify="left")
         status.pack(anchor="w", pady=(6, 0))
         self._connect_status_labels.append(status)
         if not hasattr(self, "connect_status_label"):
@@ -487,100 +703,160 @@ class LanDeskApp:
         T.make_label(tips, "连接提示", size=10, weight="bold", bg="#F8FAFC").pack(anchor="w", padx=12, pady=(10, 4))
         if kind == "public":
             tip_lines = [
+                "· 支持 IPv4、IPv6、[IPv6]:端口、IPv4:端口 或 landesk:// 链接；点“粘贴地址”会自动填入地址和端口。",
                 "· 使用公网 IPv6 且未开启 TLS 加密时，连接前会提醒确认；建议在“连接设置”中开启 TLS 加密。",
-                "· 直接打字使用 Unicode 文字直送，中文、英文和符号不再错位；也可以点“发送文字”批量发送。",
-                "· 手机端只能作为控制端，不能被控；输入这里显示的 IPv6 地址和端口即可连接。",
+                "· 直接打字使用 Unicode 文字直送；手机端只能作为控制端，不能被控。",
             ]
         else:
             tip_lines = [
-                "· 这里用于局域网 IPv4 地址；公网 IPv6 请切换到“公网远控”。" if E.SUPPORTS_PUBLIC_IPV6 else "· 局域网版只接受局域网 IPv4 地址；公网 IPv6 请使用公网版。",
+                "· 局域网版只接受局域网 IPv4 地址；公网 IPv6 请使用公网版。",
                 "· 直接打字使用 Unicode 文字直送，中文、英文和符号不再错位；也可以点“发送文字”批量发送。",
                 "· 手机端只能作为控制端，不能被控；输入这里显示的 IPv4 地址和端口即可连接。",
             ]
         for line in tip_lines:
-            T.make_label(tips, line, size=9, fg=T.MUTED, bg="#F8FAFC", wraplength=620, justify="left").pack(anchor="w", padx=12, pady=(0, 4))
+            T.make_label(tips, line, size=9, fg=T.MUTED, bg="#F8FAFC", wraplength=560, justify="left").pack(anchor="w", padx=12, pady=(0, 4))
         tk.Frame(tips, bg="#F8FAFC", height=6).pack()
 
-    def _build_public_page(self, parent: tk.Frame) -> None:
+    def _build_hero_card(self, parent: tk.Frame) -> None:
+        self.hero_canvas = tk.Canvas(parent, height=150, bg="#F5F6F8", highlightthickness=0, bd=0)
+        self.hero_canvas.pack(fill="x", pady=(0, 12))
+        self.hero_canvas.bind("<Configure>", lambda _e: self._draw_hero())
+        self.hero_canvas.bind("<Button-1>", self._on_hero_click)
+        self._hero_bg = None
+        self._hero_btn_rect = None
+        self._draw_hero()
+
+    def _draw_hero(self) -> None:
+        canvas = getattr(self, "hero_canvas", None)
+        if canvas is None:
+            return
+        try:
+            w = max(1, canvas.winfo_width())
+            h = 150
+            if w <= 1:
+                w = 640
+            gradient = Image.new("RGB", (256, 1))
+            pixels = gradient.load()
+            start = (10, 132, 255)
+            end = (50, 173, 230)
+            for x in range(256):
+                t = x / 255.0
+                pixels[x, 0] = tuple(int(start[i] + (end[i] - start[i]) * t) for i in range(3))
+            gradient = gradient.resize((w, h), Image.Resampling.BILINEAR)
+            mask = Image.new("L", (w, h), 0)
+            ImageDraw.Draw(mask).rounded_rectangle([0, 0, w - 1, h - 1], radius=18, fill=255)
+            gradient.putalpha(mask)
+            self._hero_bg = ImageTk.PhotoImage(gradient)
+            canvas.delete("all")
+            canvas.create_image(0, 0, anchor="nw", image=self._hero_bg)
+            canvas.create_rectangle(30, 38, 82, 80, outline="#FFFFFF", width=2)
+            canvas.create_line(56, 80, 56, 90, fill="#FFFFFF", width=2)
+            canvas.create_line(42, 90, 70, 90, fill="#FFFFFF", width=2)
+            running = bool(self.host_running)
+            viewer = getattr(self, "viewer", None)
+            if viewer is not None:
+                title = "已建立远程连接"
+                subtitle = "正在远控其他电脑 · 点击显示远控窗口"
+                action_text = "显示远控窗口"
+                self._hero_action = "viewer"
+            elif running:
+                clients = len(self._clients_snapshot)
+                title = "本机远控已开启"
+                subtitle = f"正在被控 · {clients} 个连接" if clients else "等待其他设备连接"
+                action_text = "停止远控"
+                self._hero_action = "toggle"
+            else:
+                title = "本机远控未开启"
+                subtitle = "开启后其他设备可通过 IP 地址连接本机"
+                action_text = "开启远控"
+                self._hero_action = "toggle"
+            canvas.create_text(104, 48, text=title, anchor="w", fill="#FFFFFF", font=T.font(15, "bold"))
+            canvas.create_text(104, 76, text=subtitle, anchor="w", fill="#EAF4FF", font=T.font(9))
+            bx1, by1, bx2, by2 = 104, 98, 250, 130
+            self._hero_btn_rect = (bx1, by1, bx2, by2)
+            r = 12
+            pts = [bx1 + r, by1, bx2 - r, by1, bx2, by1, bx2, by1 + r, bx2, by2 - r, bx2, by2, bx2 - r, by2, bx1 + r, by2, bx1, by2, bx1, by2 - r, bx1, by1 + r, bx1, by1]
+            canvas.create_polygon(pts, smooth=True, splinesteps=18, fill="#FFFFFF", outline="", tags="hero_btn")
+            canvas.create_text((bx1 + bx2) // 2, (by1 + by2) // 2, text=action_text, fill=T.ACCENT_DARK, font=T.font(10, "bold"), tags="hero_btn")
+        except Exception:
+            pass
+
+    def _on_hero_click(self, event) -> None:
+        rect = getattr(self, "_hero_btn_rect", None)
+        if rect is None:
+            return
+        x1, y1, x2, y2 = rect
+        if not (x1 <= event.x <= x2 and y1 <= event.y <= y2):
+            return
+        if getattr(self, "_hero_action", "toggle") == "viewer" and self.viewer is not None:
+            try:
+                self.viewer.win.deiconify()
+                self.viewer.win.lift()
+                self.viewer.win.focus_force()
+            except tk.TclError:
+                pass
+        else:
+            self._on_host_toggle()
+
+    def _refresh_hero(self) -> None:
+        if getattr(self, "hero_canvas", None) is not None:
+            self._draw_hero()
+
+    def _build_remote_page(self, parent: tk.Frame, kind: str) -> None:
+        self._build_hero_card(parent)
         card = T.make_card(parent)
         card.pack(fill="x", pady=(0, 12))
         body = tk.Frame(card.body, bg=T.CARD)
         body.pack(fill="x", padx=6, pady=4)
         title_row = tk.Frame(body, bg=T.CARD)
         title_row.pack(fill="x")
-        T.make_label(title_row, "本机公网 IPv6 地址", size=13, weight="bold").pack(side="left")
+        T.make_label(title_row, "本机被控", size=13, weight="bold").pack(side="left")
         T.make_button(title_row, "被控端设置", self._open_host_settings, kind="secondary", small=True).pack(side="right")
-        T.make_label(body, "把下面的 IPv6 地址和端口发给对方，对方在“公网远控”里粘贴即可连接。", size=9, fg=T.MUTED, wraplength=680, justify="left").pack(anchor="w", pady=(4, 8))
-        row = tk.Frame(body, bg=T.CARD)
-        row.pack(fill="x")
-        self.ipv6_label = T.make_label(row, "", size=11, weight="bold", fg=T.BLUE, justify="left", wraplength=680)
-        self.ipv6_label.pack(side="left", anchor="w")
+        desc = (
+            "开启后其他设备可通过局域网 IPv4 或公网 IPv6 连接本机；把下面的地址发给对方即可。"
+            if kind == "public"
+            else "开启后同一局域网内的设备可通过 IPv4 连接本机；把下面的地址发给对方即可。"
+        )
+        T.make_label(body, desc, size=9, fg=T.MUTED, wraplength=560, justify="left").pack(anchor="w", pady=(4, 8))
+
+        if kind == "public":
+            row6 = tk.Frame(body, bg=T.CARD)
+            row6.pack(fill="x", pady=(0, 6))
+            T.make_label(row6, "公网 IPv6", size=9, fg=T.MUTED, width=9, anchor="w").pack(side="left")
+            self.ipv6_label = T.make_label(row6, "", size=10, weight="bold", fg=T.BLUE, justify="left", wraplength=360)
+            self.ipv6_label.pack(side="left", anchor="w")
+            self.copy_v6_btn = T.make_button(row6, "复制", self._on_copy_ipv6, kind="secondary", small=True)
+            self.copy_v6_btn.pack(side="right")
+
+        row4 = tk.Frame(body, bg=T.CARD)
+        row4.pack(fill="x", pady=(0, 6))
+        T.make_label(row4, "局域网 IPv4", size=9, fg=T.MUTED, width=9, anchor="w").pack(side="left")
+        self.addr_label = T.make_label(row4, "", size=10, weight="bold", fg=T.ACCENT, justify="left", wraplength=360)
+        self.addr_label.pack(side="left", anchor="w")
+        self.copy_addr_btn = T.make_button(row4, "复制", self._on_copy_addr, kind="secondary", small=True)
+        self.copy_addr_btn.pack(side="right")
+
         actions = tk.Frame(body, bg=T.CARD)
         actions.pack(fill="x", pady=(10, 0))
-        self.public_host_toggle_btn = T.make_button(actions, "开启远控", self._on_host_toggle, kind="success", small=True)
-        self.public_host_toggle_btn.pack(side="left")
-        self.copy_v6_btn = T.make_button(actions, "复制 IPv6 地址", self._on_copy_ipv6, kind="secondary", small=True)
-        self.copy_v6_btn.pack(side="left", padx=(6, 0))
-        self.public_paste_btn = T.make_button(actions, "粘贴地址", self._on_paste_addr, kind="secondary", small=True)
-        self.public_paste_btn.pack(side="left", padx=(6, 0))
-        T.make_label(body, "公网 IPv6 可直接连接；未开启 TLS 加密时数据不加密，建议在“功能设置 → 被控端设置”中开启 TLS 加密。", size=9, fg=T.AMBER, wraplength=680, justify="left").pack(anchor="w", pady=(8, 0))
-        self._build_connect_form(parent, "public")
+        if kind == "public":
+            self.public_host_toggle_btn = T.make_button(actions, "开启远控", self._on_host_toggle, kind="primary", small=True)
+            self.public_host_toggle_btn.pack(side="left")
+            self.public_paste_btn = T.make_button(actions, "粘贴地址", self._on_paste_addr, kind="secondary", small=True)
+            self.public_paste_btn.pack(side="left", padx=(6, 0))
+        else:
+            self.lan_host_toggle_btn = T.make_button(actions, "开启远控", self._on_host_toggle, kind="primary", small=True)
+            self.lan_host_toggle_btn.pack(side="left")
+            self.lan_paste_btn = T.make_button(actions, "粘贴地址", self._on_paste_addr, kind="secondary", small=True)
+            self.lan_paste_btn.pack(side="left", padx=(6, 0))
+        if kind == "public":
+            T.make_label(body, "公网 IPv6 可直接连接；未开启 TLS 加密时数据不加密，建议在“功能设置 → 被控端设置”中开启 TLS 加密。", size=9, fg=T.AMBER, wraplength=560, justify="left").pack(anchor="w", pady=(8, 0))
+        self._build_connect_form(parent, kind)
+
+    def _build_public_page(self, parent: tk.Frame) -> None:
+        self._build_remote_page(parent, "public")
 
     def _build_lan_page(self, parent: tk.Frame) -> None:
-        card = T.make_card(parent)
-        card.pack(fill="x", pady=(0, 12))
-        body = tk.Frame(card.body, bg=T.CARD)
-        body.pack(fill="x", padx=6, pady=4)
-        title_row = tk.Frame(body, bg=T.CARD)
-        title_row.pack(fill="x")
-        T.make_label(title_row, "发现的电脑", size=13, weight="bold").pack(side="left")
-        T.make_button(title_row, "刷新", self._on_refresh, kind="secondary", small=True).pack(side="right")
-        T.make_label(body, "同一局域网内的电脑会自动出现在这里，点击即可填入地址。", size=9, fg=T.MUTED, wraplength=680, justify="left").pack(anchor="w", pady=(4, 6))
-        self.hosts_list = tk.Listbox(
-            body,
-            height=6,
-            bg=T.FIELD,
-            fg=T.TEXT,
-            selectbackground="#DBEAFE",
-            selectforeground=T.ACCENT_DARK,
-            highlightthickness=1,
-            highlightbackground=T.BORDER,
-            highlightcolor=T.ACCENT,
-            relief="flat",
-            bd=0,
-            font=T.font(9),
-            activestyle="none",
-            exportselection=False,
-        )
-        self.hosts_list.pack(fill="x", pady=(0, 6))
-        self.hosts_list.bind("<<ListboxSelect>>", self._on_host_select)
-        self.hosts_list.bind("<Double-Button-1>", self._on_host_double_click)
-        self.discovery_status_label = T.make_label(body, "正在搜索局域网内的电脑…", size=9, fg=T.MUTED, wraplength=680, justify="left")
-        self.discovery_status_label.pack(anchor="w")
-
-        self._build_connect_form(parent, "lan")
-
-        card2 = T.make_card(parent)
-        card2.pack(fill="x", pady=(0, 12))
-        body2 = tk.Frame(card2.body, bg=T.CARD)
-        body2.pack(fill="x", padx=6, pady=4)
-        title_row2 = tk.Frame(body2, bg=T.CARD)
-        title_row2.pack(fill="x")
-        T.make_label(title_row2, "本机局域网地址", size=13, weight="bold").pack(side="left")
-        T.make_button(title_row2, "被控端设置", self._open_host_settings, kind="secondary", small=True).pack(side="right")
-        T.make_label(body2, "同一局域网内的设备可用这个 IPv4 地址连接；修改端口在“功能设置 → 本机被控端”。", size=9, fg=T.MUTED, wraplength=680, justify="left").pack(anchor="w", pady=(4, 8))
-        row = tk.Frame(body2, bg=T.CARD)
-        row.pack(fill="x")
-        self.addr_label = T.make_label(row, "", size=11, weight="bold", fg=T.ACCENT, justify="left")
-        self.addr_label.pack(side="left", anchor="w")
-        actions = tk.Frame(body2, bg=T.CARD)
-        actions.pack(fill="x", pady=(10, 0))
-        self.lan_host_toggle_btn = T.make_button(actions, "开启远控", self._on_host_toggle, kind="success", small=True)
-        self.lan_host_toggle_btn.pack(side="left")
-        self.copy_addr_btn = T.make_button(actions, "复制 IPv4 地址", self._on_copy_addr, kind="secondary", small=True)
-        self.copy_addr_btn.pack(side="left", padx=(6, 0))
-        self.lan_paste_btn = T.make_button(actions, "粘贴地址", self._on_paste_addr, kind="secondary", small=True)
-        self.lan_paste_btn.pack(side="left", padx=(6, 0))
+        self._build_remote_page(parent, "lan")
 
     def _build_history_page(self, parent: tk.Frame) -> None:
         card = T.make_card(parent)
@@ -591,7 +867,7 @@ class LanDeskApp:
         title_row.pack(fill="x")
         T.make_label(title_row, "连接过的设备", size=13, weight="bold").pack(side="left")
         T.make_label(title_row, "按设备名识别", size=9, fg=T.MUTED).pack(side="right")
-        T.make_label(body, "同一台设备换了网络地址仍算同一台；可设置别名和备注，双击即可编辑。", size=9, fg=T.MUTED, wraplength=680, justify="left").pack(anchor="w", pady=(4, 6))
+        T.make_label(body, "同一台设备换了网络地址仍算同一台；可设置别名和备注，双击即可编辑。", size=9, fg=T.MUTED, wraplength=560, justify="left").pack(anchor="w", pady=(4, 6))
         self.devices_list = tk.Listbox(
             body,
             height=8,
@@ -622,7 +898,7 @@ class LanDeskApp:
         body2 = tk.Frame(card2.body, bg=T.CARD)
         body2.pack(fill="x", padx=6, pady=4)
         T.make_label(body2, "最近 / 收藏", size=13, weight="bold").pack(anchor="w")
-        T.make_label(body2, "快速选择最近连接过的地址，或收藏当前填写的地址。", size=9, fg=T.MUTED, wraplength=680, justify="left").pack(anchor="w", pady=(4, 8))
+        T.make_label(body2, "快速选择最近连接过的地址，或收藏当前填写的地址。", size=9, fg=T.MUTED, wraplength=560, justify="left").pack(anchor="w", pady=(4, 8))
         self.recent_var = tk.StringVar(value="（暂无）")
         self.recent_menu = tk.OptionMenu(body2, self.recent_var, "（暂无）", command=self._on_recent_select)
         self.recent_menu.configure(
@@ -643,7 +919,7 @@ class LanDeskApp:
         body = tk.Frame(card.body, bg=T.CARD)
         body.pack(fill="x", padx=6, pady=4)
         T.make_label(body, "设置与关于", size=13, weight="bold").pack(anchor="w")
-        T.make_label(body, "打开被控端设置、连接设置，或检查更新。", size=9, fg=T.MUTED, wraplength=680, justify="left").pack(anchor="w", pady=(4, 8))
+        T.make_label(body, "打开被控端设置、连接设置，或检查更新。", size=9, fg=T.MUTED, wraplength=560, justify="left").pack(anchor="w", pady=(4, 8))
         btns = tk.Frame(body, bg=T.CARD)
         btns.pack(fill="x")
         T.make_button(btns, "被控端设置", self._open_host_settings, kind="primary", small=True).pack(side="left")
@@ -665,7 +941,7 @@ class LanDeskApp:
             "开启后其他设备可通过局域网 IPv4 或公网 IPv6 连接本机。" if E.SUPPORTS_PUBLIC_IPV6 else "开启后同一局域网内的设备可通过 IPv4 连接本机。",
             size=9,
             fg=T.MUTED,
-            wraplength=680,
+            wraplength=560,
             justify="left",
         ).pack(anchor="w", pady=(4, 8))
 
@@ -698,7 +974,7 @@ class LanDeskApp:
         T.make_label(info, "当前状态", size=9, fg=T.MUTED).grid(row=5, column=0, sticky="w", pady=4)
         self.host_detail_status_label = T.make_label(info, "未开启", size=10, weight="bold", fg=T.MUTED)
         self.host_detail_status_label.grid(row=5, column=1, sticky="w", padx=(12, 0), pady=4)
-        T.make_label(body, "自定义名称留空时，控制端显示本机电脑名称；填写后控制端优先显示自定义名称。", size=9, fg=T.MUTED, wraplength=680, justify="left").pack(anchor="w", pady=(6, 0))
+        T.make_label(body, "自定义名称留空时，控制端显示本机电脑名称；填写后控制端优先显示自定义名称。", size=9, fg=T.MUTED, wraplength=560, justify="left").pack(anchor="w", pady=(6, 0))
 
         self.allow_control_var = tk.BooleanVar(value=bool(self.cfg.get("allow_control", True)))
         allow_row = tk.Frame(body, bg=T.CARD)
@@ -706,7 +982,7 @@ class LanDeskApp:
         allow_text = tk.Frame(allow_row, bg=T.CARD)
         allow_text.pack(side="left", fill="x", expand=True)
         T.make_label(allow_text, "允许控制端操作鼠标键盘", size=10, weight="bold").pack(anchor="w")
-        T.make_label(allow_text, "关闭后，所有已连接和新建连接都会被强制降为仅观看；开启后控制端才能移动鼠标、点击和打字。", size=9, fg=T.MUTED, wraplength=600, justify="left").pack(anchor="w", pady=(2, 0))
+        T.make_label(allow_text, "关闭后，所有已连接和新建连接都会被强制降为仅观看；开启后控制端才能移动鼠标、点击和打字。", size=9, fg=T.MUTED, wraplength=480, justify="left").pack(anchor="w", pady=(2, 0))
         T.ToggleSwitch(allow_row, self.allow_control_var, command=self._on_allow_control_toggle, bg=T.CARD).pack(side="right", anchor="n", padx=(8, 0))
         T.make_label(
             body,
@@ -715,10 +991,10 @@ class LanDeskApp:
             else "局域网版仅监听局域网 IPv4 地址，不开放公网连接；其他设备需与本机连接在同一局域网。",
             size=9,
             fg=T.AMBER if E.SUPPORTS_PUBLIC_IPV6 else T.MUTED,
-            wraplength=680,
+            wraplength=560,
             justify="left",
         ).pack(anchor="w", pady=(6, 0))
-        self.host_note_label = T.make_label(body, "", size=9, fg=T.ACCENT, wraplength=680, justify="left")
+        self.host_note_label = T.make_label(body, "", size=9, fg=T.ACCENT, wraplength=560, justify="left")
         self.host_note_label.pack(anchor="w", pady=(4, 0))
 
     def _build_clients_card(self, parent: tk.Frame) -> None:
@@ -760,14 +1036,14 @@ class LanDeskApp:
         T.make_button(client_btns, "终端记录", self._open_host_terminal, kind="secondary", small=True).pack(side="left", padx=(6, 0))
         self.open_receive_btn = T.make_button(client_btns, "打开接收文件夹", self._on_open_receive_folder, kind="secondary", small=True)
         self.open_receive_btn.pack(side="right")
-        self.receive_label = T.make_label(body, f"文件接收目录：{receive_dir()}", size=9, fg=T.MUTED, wraplength=680, justify="left")
+        self.receive_label = T.make_label(body, f"文件接收目录：{receive_dir()}", size=9, fg=T.MUTED, wraplength=560, justify="left")
         self.receive_label.pack(anchor="w", pady=(8, 0))
         T.make_label(
             body,
             "同一时间仅允许一个控制端，其余自动降为仅观看。剪贴板自动双向同步；文件保存到上面的接收目录。刷新率由控制端选择（默认 120 FPS，可选 60–240 FPS）；带宽不足时自动降低码率并跳帧，分辨率保持不变。",
             size=9,
             fg=T.MUTED,
-            wraplength=680,
+            wraplength=560,
             justify="left",
         ).pack(anchor="w", pady=(6, 0))
 
@@ -989,6 +1265,7 @@ class LanDeskApp:
         if not self.host_running:
             set_status("未开启", T.MUTED)
             self.header_pill.configure(text="被控未开启", fg=T.MUTED, bg="#F1F5F9")
+            self._refresh_hero()
             return
         clients = len(self._clients_snapshot)
         controller = self._host_status.get("controller") or ""
@@ -1004,6 +1281,7 @@ class LanDeskApp:
         else:
             set_status(f"正在观看 · {clients} 个连接 · {fps:.0f} FPS{quality_text}", T.BLUE)
             self.header_pill.configure(text=f"正在观看 · {clients} 个连接", fg=T.ACCENT_DARK, bg="#DBEAFE")
+        self._refresh_hero()
 
     def _refresh_clients_ui(self) -> None:
         snapshot = self._clients_snapshot
@@ -1229,7 +1507,7 @@ class LanDeskApp:
             ip = ip[1:-1].strip()
         port_text = self.port_var.get().strip()
         if not ip:
-            self._set_connect_status("请输入电脑的网络地址，或从“局域网远控”列表选择发现的电脑。", T.RED)
+            self._set_connect_status("请输入电脑的网络地址，或从左侧“我的设备”选择发现的电脑。", T.RED)
             return
         try:
             port = int(port_text)
@@ -1247,7 +1525,7 @@ class LanDeskApp:
         if ip.startswith("[") and ip.endswith("]"):
             ip = ip[1:-1].strip()
         if not ip:
-            self._set_connect_status("请输入电脑的网络地址，或从“局域网远控”列表选择发现的电脑。", T.RED)
+            self._set_connect_status("请输入电脑的网络地址，或从左侧“我的设备”选择发现的电脑。", T.RED)
             return
         try:
             port = int(port)
@@ -1397,6 +1675,7 @@ class LanDeskApp:
         if self.viewer is not viewer:
             return
         self.viewer = None
+        self._refresh_hero()
         self.client = None
         self._client_panes.clear()
         self._pending_frames.clear()
@@ -1482,6 +1761,7 @@ class LanDeskApp:
             display_name = str(device.get("alias") or device.get("name") or info.get("host_name") or "远端电脑")
             if self.viewer is None:
                 self.viewer = ViewerWindow(self, client, info)
+                self._refresh_hero()
                 pane = self.viewer._active
             else:
                 pane = self.viewer.add_session(client, info)
@@ -1906,7 +2186,7 @@ class LanDeskApp:
             left = tk.Frame(row, bg=T.CARD)
             left.pack(side="left", fill="x", expand=True)
             T.make_label(left, title, size=10, weight="bold").pack(anchor="w")
-            T.make_label(left, desc, size=9, fg=T.MUTED, wraplength=600, justify="left").pack(anchor="w", pady=(2, 0))
+            T.make_label(left, desc, size=9, fg=T.MUTED, wraplength=480, justify="left").pack(anchor="w", pady=(2, 0))
             T.ToggleSwitch(row, var, command=command, bg=T.CARD).pack(side="right", anchor="n", padx=(10, 0), pady=(2, 0))
             return var
 
@@ -2123,7 +2403,7 @@ class LanDeskApp:
             left = tk.Frame(row, bg=T.CARD)
             left.pack(side="left", fill="x", expand=True)
             T.make_label(left, title, size=10, weight="bold").pack(anchor="w")
-            T.make_label(left, desc, size=9, fg=T.MUTED, wraplength=600, justify="left").pack(anchor="w", pady=(2, 0))
+            T.make_label(left, desc, size=9, fg=T.MUTED, wraplength=480, justify="left").pack(anchor="w", pady=(2, 0))
             T.ToggleSwitch(row, var, bg=T.CARD).pack(side="right", anchor="n", padx=(10, 0), pady=(2, 0))
             return var
 

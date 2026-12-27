@@ -66,6 +66,8 @@ class RoundedCard(tk.Frame):
         self._bg = bg
         self._accent = accent
         self._parent_bg = parent_bg
+        self._last_draw_size = None
+        self._draw_after = None
         self.canvas = tk.Canvas(self, bg=parent_bg, highlightthickness=0, bd=0)
         self.canvas.pack(fill="both", expand=True)
         self.body = tk.Frame(self.canvas, bg=bg)
@@ -73,17 +75,28 @@ class RoundedCard(tk.Frame):
         self.body.bind("<Configure>", self._on_body)
         self.canvas.bind("<Configure>", self._on_canvas)
 
+    def _schedule_draw(self, delay: int = 24) -> None:
+        if self._draw_after is not None:
+            try:
+                self.after_cancel(self._draw_after)
+            except tk.TclError:
+                pass
+        try:
+            self._draw_after = self.after(delay, self._draw)
+        except tk.TclError:
+            self._draw_after = None
+
     def _on_body(self, _event=None) -> None:
         try:
             self.canvas.configure(height=self.body.winfo_reqheight() + 24)
-            self._draw()
+            self._schedule_draw()
         except tk.TclError:
             pass
 
     def _on_canvas(self, event) -> None:
         try:
             self.canvas.itemconfigure(self._window, width=max(1, event.width - 24))
-            self._draw()
+            self._schedule_draw()
         except tk.TclError:
             pass
 
@@ -97,10 +110,14 @@ class RoundedCard(tk.Frame):
         self.canvas.create_polygon(points, smooth=True, splinesteps=24, tags="bg", **kwargs)
 
     def _draw(self) -> None:
+        self._draw_after = None
         w = self.canvas.winfo_width()
         h = self.canvas.winfo_height()
         if w <= 4 or h <= 4:
             return
+        if (w, h) == self._last_draw_size:
+            return
+        self._last_draw_size = (w, h)
         self.canvas.delete("bg")
         self._round_rect(3, 5, w - 3, h - 2, self._radius, fill=SHADOW, outline="")
         self._round_rect(1, 1, w - 3, h - 4, self._radius, fill=self._bg, outline=BORDER)

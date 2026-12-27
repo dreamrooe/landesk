@@ -24,8 +24,11 @@ import android.widget.Spinner;
 import android.widget.TextView;
 
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -41,9 +44,19 @@ public class HomeActivity extends Activity implements RemoteSession.Listener {
     private TextView tvModeDesc;
     private TextView tvConnectStatus;
     private TextView tvHostsEmpty;
+    private TextView tvOfflineHeader;
+    private TextView tvOfflineEmpty;
     private LinearLayout hostsContainer;
+    private LinearLayout offlineContainer;
     private Button btnConnect;
     private Button btnRefresh;
+    private Button btnAllDevices;
+    private Button btnTabDevices;
+    private Button btnTabAssist;
+    private Button btnTabMe;
+    private android.widget.ScrollView scrollHome;
+    private View manualCard;
+    private boolean showOffline = true;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private ExecutorService executor;
@@ -84,9 +97,18 @@ public class HomeActivity extends Activity implements RemoteSession.Listener {
         tvModeDesc = findViewById(R.id.tvModeDesc);
         tvConnectStatus = findViewById(R.id.tvConnectStatus);
         tvHostsEmpty = findViewById(R.id.tvHostsEmpty);
+        tvOfflineHeader = findViewById(R.id.tvOfflineHeader);
+        tvOfflineEmpty = findViewById(R.id.tvOfflineEmpty);
         hostsContainer = findViewById(R.id.hostsContainer);
+        offlineContainer = findViewById(R.id.offlineContainer);
         btnConnect = findViewById(R.id.btnConnect);
         btnRefresh = findViewById(R.id.btnRefresh);
+        btnAllDevices = findViewById(R.id.btnAllDevices);
+        btnTabDevices = findViewById(R.id.btnTabDevices);
+        btnTabAssist = findViewById(R.id.btnTabAssist);
+        btnTabMe = findViewById(R.id.btnTabMe);
+        scrollHome = findViewById(R.id.scrollHome);
+        manualCard = findViewById(R.id.manualCard);
 
         etIp.setText(prefs.getString("last_ip", ""));
         etPort.setText(String.valueOf(prefs.getInt("last_port", Protocol.DEFAULT_PORT)));
@@ -98,6 +120,12 @@ public class HomeActivity extends Activity implements RemoteSession.Listener {
 
         btnRefresh.setOnClickListener(v -> refreshHosts());
         btnConnect.setOnClickListener(v -> attemptConnect());
+        btnAllDevices.setOnClickListener(v -> toggleOffline());
+        btnTabDevices.setOnClickListener(v -> selectTab(0));
+        btnTabAssist.setOnClickListener(v -> selectTab(1));
+        btnTabMe.setOnClickListener(v -> selectTab(2));
+        selectTab(0);
+        renderOfflineHosts();
         rgMode.setOnCheckedChangeListener((group, checkedId) -> {
             updateModeDesc();
             prefs.edit().putString("last_mode", rbView.isChecked() ? "view" : "control").apply();
@@ -295,10 +323,12 @@ public class HomeActivity extends Activity implements RemoteSession.Listener {
             } else {
                 tvHostsEmpty.setVisibility(View.GONE);
             }
+            renderOfflineHosts();
             return;
         }
         discovered.clear();
         discovered.addAll(hosts);
+        rememberHosts(hosts);
         hostsContainer.removeAllViews();
         LayoutInflater inflater = LayoutInflater.from(this);
         for (final Discovery.Host host : hosts) {
@@ -332,6 +362,116 @@ public class HomeActivity extends Activity implements RemoteSession.Listener {
                 hostsContainer.getChildAt(0).requestFocus();
             }
         }
+        renderOfflineHosts();
+    }
+
+    private void rememberHosts(List<Discovery.Host> hosts) {
+        Set<String> known = new LinkedHashSet<>(prefs.getStringSet("known_hosts", new HashSet<>()));
+        for (Discovery.Host host : hosts) {
+            known.removeIf(item -> item.endsWith("|" + host.ip + "|" + host.port));
+            known.add(host.name + "|" + host.ip + "|" + host.port);
+        }
+        if (known.size() > 24) {
+            List<String> list = new ArrayList<>(known);
+            known = new LinkedHashSet<>(list.subList(list.size() - 24, list.size()));
+        }
+        prefs.edit().putStringSet("known_hosts", known).apply();
+    }
+
+    private void renderOfflineHosts() {
+        if (offlineContainer == null) {
+            return;
+        }
+        offlineContainer.removeAllViews();
+        Set<String> online = new HashSet<>();
+        for (Discovery.Host host : discovered) {
+            online.add(host.ip + "|" + host.port);
+        }
+        Set<String> known = prefs.getStringSet("known_hosts", new HashSet<>());
+        List<Discovery.Host> offline = new ArrayList<>();
+        for (String item : known) {
+            String[] parts = item.split("\\|");
+            if (parts.length < 3) {
+                continue;
+            }
+            String ip = parts[1];
+            int port;
+            try {
+                port = Integer.parseInt(parts[2]);
+            } catch (NumberFormatException e) {
+                continue;
+            }
+            if (online.contains(ip + "|" + port)) {
+                continue;
+            }
+            Discovery.Host host = new Discovery.Host();
+            host.name = parts[0];
+            host.ip = ip;
+            host.port = port;
+            offline.add(host);
+        }
+        LayoutInflater inflater = LayoutInflater.from(this);
+        for (final Discovery.Host host : offline) {
+            View row = inflater.inflate(R.layout.item_host, offlineContainer, false);
+            TextView name = row.findViewById(R.id.tvHostName);
+            TextView addr = row.findViewById(R.id.tvHostAddr);
+            TextView meta = row.findViewById(R.id.tvHostMeta);
+            TextView badge = row.findViewById(R.id.tvHostBadge);
+            name.setText(host.name);
+            addr.setText(host.ip + ":" + host.port);
+            meta.setText("上次发现的设备 · 点击填入地址");
+            meta.setTextColor(getColor(R.color.muted));
+            badge.setText("离线");
+            badge.setBackgroundResource(R.drawable.bg_badge_muted);
+            badge.setTextColor(getColor(R.color.muted));
+            row.setAlpha(0.72f);
+            row.setOnClickListener(v -> selectHost(host));
+            offlineContainer.addView(row);
+        }
+        tvOfflineEmpty.setVisibility(offline.isEmpty() ? View.VISIBLE : View.GONE);
+        offlineContainer.setVisibility(offline.isEmpty() ? View.GONE : View.VISIBLE);
+        applyOfflineVisibility();
+    }
+
+    private void toggleOffline() {
+        showOffline = !showOffline;
+        btnAllDevices.setText(showOffline ? "全部设备" : "仅在线");
+        applyOfflineVisibility();
+    }
+
+    private void applyOfflineVisibility() {
+        int visibility = showOffline ? View.VISIBLE : View.GONE;
+        tvOfflineHeader.setVisibility(visibility);
+        offlineContainer.setVisibility(showOffline && offlineContainer.getChildCount() > 0 ? View.VISIBLE : View.GONE);
+        tvOfflineEmpty.setVisibility(showOffline && offlineContainer.getChildCount() == 0 ? View.VISIBLE : View.GONE);
+    }
+
+    private void selectTab(int index) {
+        int accent = getColor(R.color.accent);
+        int muted = getColor(R.color.muted);
+        btnTabDevices.setTextColor(index == 0 ? accent : muted);
+        btnTabAssist.setTextColor(index == 1 ? accent : muted);
+        btnTabMe.setTextColor(index == 2 ? accent : muted);
+        if (index == 0) {
+            scrollHome.smoothScrollTo(0, 0);
+        } else if (index == 1) {
+            scrollHome.post(() -> scrollHome.smoothScrollTo(0, Math.max(0, manualCard.getTop() - dp(8))));
+        } else {
+            showAboutDialog();
+        }
+    }
+
+    private void showAboutDialog() {
+        String version = "2.1.4";
+        try {
+            version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception ignored) {
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("蓝桌 LanDesk")
+                .setMessage("版本 " + version + "\n\n手机端仅作为控制端，支持局域网与公网 IPv6 连接、控制 / 仅观看模式、120–240 FPS 与 TLS 加密。\n\n默认刷新率：" + selectedFps + " FPS")
+                .setPositiveButton("知道了", null)
+                .show();
     }
 
     private void selectHost(Discovery.Host host) {
@@ -412,6 +552,10 @@ public class HomeActivity extends Activity implements RemoteSession.Listener {
                 .putString("last_mode", mode)
                 .putInt("last_fps", fps)
                 .apply();
+        Set<String> known = new LinkedHashSet<>(prefs.getStringSet("known_hosts", new HashSet<>()));
+        known.removeIf(item -> item.endsWith("|" + ip + "|" + port));
+        known.add(ip + "|" + ip + "|" + port);
+        prefs.edit().putStringSet("known_hosts", known).apply();
         setConnectingUi(true);
         String display = ip.contains(":") ? "[" + ip + "]:" + port : ip + ":" + port;
         setStatus(String.format(Locale.ROOT, "正在连接 %s…", display), R.color.accent);

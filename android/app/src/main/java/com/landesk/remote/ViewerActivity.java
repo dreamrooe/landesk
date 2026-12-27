@@ -131,7 +131,7 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
     private int netUnstableCount = 0;
     private boolean netInitialShown = false;
     private final Runnable netHideRunnable = () -> {
-        if (netUnstableCount == 0 && netPanel != null) {
+        if (netPanel != null) {
             netPanel.setVisibility(View.GONE);
         }
     };
@@ -233,6 +233,26 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         btnTools.setOnClickListener(v -> showToolsDialog());
         btnCollapseBar.setOnClickListener(v -> collapseTopBar());
         btnExpandBar.setOnClickListener(v -> expandTopBar());
+        Button bottomTaskView = findViewById(R.id.btnBottomTaskView);
+        Button bottomShowDesktop = findViewById(R.id.btnBottomShowDesktop);
+        Button bottomKeyboard = findViewById(R.id.btnBottomKeyboard);
+        Button bottomTools = findViewById(R.id.btnBottomTools);
+        bottomTaskView.setOnClickListener(v -> {
+            if ("control".equals(mode)) {
+                session.sendCombo("win", "tab");
+            } else {
+                showHint("仅观看模式无法操作远端");
+            }
+        });
+        bottomShowDesktop.setOnClickListener(v -> {
+            if ("control".equals(mode)) {
+                session.sendCombo("win", "d");
+            } else {
+                showHint("仅观看模式无法操作远端");
+            }
+        });
+        bottomKeyboard.setOnClickListener(v -> showKeyboardInput());
+        bottomTools.setOnClickListener(v -> showToolsDialog());
         remoteView.setOnTouchListener((v, event) -> {
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
                 hideKeyboardInput();
@@ -536,21 +556,19 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         FrameLayout content = findViewById(android.R.id.content);
         netPanel = new LinearLayout(this);
         netPanel.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable background = new GradientDrawable();
-        background.setColor(0xF2FFFFFF);
-        background.setCornerRadius(dp(10));
-        background.setStroke(dp(1), getColor(R.color.accent));
-        netPanel.setBackground(background);
-        netPanel.setPadding(dp(10), dp(8), dp(10), dp(8));
+        netPanel.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+        netPanel.setPadding(0, 0, 0, 0);
         netText = new TextView(this);
-        netText.setTextColor(getColor(R.color.text));
+        netText.setTextColor(android.graphics.Color.WHITE);
         netText.setTextSize(12);
+        netText.setShadowLayer(3f, 0f, 1f, android.graphics.Color.BLACK);
         netText.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.86f));
         netPanel.addView(netText);
         netWarn = new TextView(this);
-        netWarn.setTextColor(getColor(R.color.amber));
+        netWarn.setTextColor(0xFFFFD60A);
         netWarn.setTextSize(12);
         netWarn.setTypeface(null, Typeface.BOLD);
+        netWarn.setShadowLayer(3f, 0f, 1f, android.graphics.Color.BLACK);
         netWarn.setVisibility(View.GONE);
         LinearLayout.LayoutParams warnLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         warnLp.topMargin = dp(4);
@@ -559,16 +577,16 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         netLowerBtn.setText("降低画质");
         netLowerBtn.setAllCaps(false);
         netLowerBtn.setTextSize(12);
-        netLowerBtn.setTextColor(getColor(R.color.btn_primary_text));
-        netLowerBtn.setBackgroundResource(R.drawable.bg_button_primary);
+        netLowerBtn.setTextColor(0xFF7DD3FC);
+        netLowerBtn.setBackgroundColor(android.graphics.Color.TRANSPARENT);
         netLowerBtn.setMinWidth(0);
         netLowerBtn.setMinHeight(0);
-        netLowerBtn.setPadding(dp(12), 0, dp(12), 0);
+        netLowerBtn.setPadding(0, 0, 0, 0);
         netLowerBtn.setStateListAnimator(null);
         netLowerBtn.setVisibility(View.GONE);
         netLowerBtn.setOnClickListener(v -> lowerQualityFromPanel());
-        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
-        btnLp.topMargin = dp(6);
+        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(30));
+        btnLp.topMargin = dp(4);
         netPanel.addView(netLowerBtn, btnLp);
         netPanel.setVisibility(View.GONE);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
@@ -612,6 +630,7 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
     }
 
     private String qualityLabel(String quality) {
+        if ("original".equals(quality)) return "原画";
         if ("ultra".equals(quality)) return "超清";
         if ("high".equals(quality)) return "清晰";
         if ("medium".equals(quality)) return "均衡";
@@ -646,12 +665,15 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         boolean unstable = netLatency > 120f
                 || (netTargetFps > 0 && netFps > 0 && netFps < netTargetFps * 0.55f)
                 || netDropped >= 3;
+        boolean wasUnstable = netUnstableCount > 0;
         if (unstable) {
             netUnstableCount++;
             netWarn.setText(netUnstableCount >= 3 ? "网络持续卡顿，建议降低画质" : "网络不稳定，建议降低画质");
             netWarn.setVisibility(View.VISIBLE);
             netLowerBtn.setVisibility(netUnstableCount >= 3 ? View.VISIBLE : View.GONE);
-            showNetPanel(0);
+            if (!wasUnstable || netUnstableCount == 3) {
+                showNetPanel(5000);
+            }
         } else {
             netUnstableCount = 0;
             netWarn.setVisibility(View.GONE);
@@ -663,7 +685,7 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
     }
 
     private void lowerQualityFromPanel() {
-        String[] order = new String[]{"ultra", "high", "medium", "low"};
+        String[] order = new String[]{"original", "ultra", "high", "medium", "low"};
         int index = 1;
         for (int i = 0; i < order.length; i++) {
             if (order[i].equals(netQuality)) {
