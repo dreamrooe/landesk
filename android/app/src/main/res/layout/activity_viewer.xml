@@ -22,7 +22,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="top"
-        android:background="@drawable/bg_toolbar"
+        android:background="@drawable/bg_top_bar_dark"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingLeft="104dp"
@@ -33,8 +33,8 @@
         <Button
             android:id="@+id/btnCollapseBar"
             android:layout_width="36dp"
-            android:layout_height="38dp"
-            android:background="@drawable/bg_button_secondary"
+            android:layout_height="36dp"
+            android:background="@drawable/bg_pill_dark"
             android:clickable="true"
             android:focusable="false"
             android:minWidth="0dp"
@@ -43,8 +43,8 @@
             android:paddingRight="0dp"
             android:stateListAnimator="@null"
             android:text="收起"
-            android:textColor="@color/btn_secondary_text"
-            android:textSize="12sp"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
             android:textStyle="bold" />
 
         <LinearLayout
@@ -62,7 +62,7 @@
                 android:ellipsize="end"
                 android:singleLine="true"
                 android:text="电脑"
-                android:textColor="@color/text"
+                android:textColor="#FFFFFF"
                 android:textSize="14sp"
                 android:textStyle="bold" />
 
@@ -73,7 +73,7 @@
                 android:layout_marginTop="1dp"
                 android:singleLine="true"
                 android:text="已连接"
-                android:textColor="@color/muted"
+                android:textColor="#B3FFFFFF"
                 android:textSize="11sp" />
         </LinearLayout>
 
@@ -82,68 +82,68 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginEnd="6dp"
-            android:background="@drawable/bg_badge_green"
-            android:paddingLeft="10dp"
+            android:background="@drawable/bg_badge_green_dark"
+            android:paddingLeft="9dp"
             android:paddingTop="4dp"
-            android:paddingRight="10dp"
+            android:paddingRight="9dp"
             android:paddingBottom="4dp"
             android:text="控制模式"
-            android:textColor="@color/green_dark"
-            android:textSize="11sp"
+            android:textColor="#FFFFFF"
+            android:textSize="10sp"
             android:textStyle="bold" />
 
         <Button
             android:id="@+id/btnZoom"
             android:layout_width="wrap_content"
-            android:layout_height="38dp"
-            android:layout_marginEnd="6dp"
-            android:background="@drawable/bg_button_secondary"
+            android:layout_height="36dp"
+            android:layout_marginEnd="5dp"
+            android:background="@drawable/bg_pill_dark"
             android:clickable="true"
             android:focusable="false"
             android:minWidth="0dp"
             android:minHeight="0dp"
-            android:paddingLeft="6dp"
-            android:paddingRight="6dp"
+            android:paddingLeft="8dp"
+            android:paddingRight="8dp"
             android:stateListAnimator="@null"
             android:text="缩放"
-            android:textColor="@color/btn_secondary_text"
-            android:textSize="12sp"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
             android:textStyle="bold" />
 
         <Button
             android:id="@+id/btnKeyboard"
             android:layout_width="wrap_content"
-            android:layout_height="38dp"
-            android:layout_marginEnd="6dp"
-            android:background="@drawable/bg_button_secondary"
+            android:layout_height="36dp"
+            android:layout_marginEnd="5dp"
+            android:background="@drawable/bg_pill_dark"
             android:clickable="true"
             android:focusable="false"
             android:minWidth="0dp"
             android:minHeight="0dp"
-            android:paddingLeft="6dp"
-            android:paddingRight="6dp"
+            android:paddingLeft="8dp"
+            android:paddingRight="8dp"
             android:stateListAnimator="@null"
             android:text="键盘"
-            android:textColor="@color/btn_secondary_text"
-            android:textSize="12sp"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
             android:textStyle="bold" />
 
         <Button
             android:id="@+id/btnTools"
             android:layout_width="wrap_content"
-            android:layout_height="38dp"
+            android:layout_height="36dp"
             android:layout_marginEnd="4dp"
-            android:background="@drawable/bg_button_secondary"
+            android:background="@drawable/bg_pill_dark"
             android:clickable="true"
             android:focusable="false"
             android:minWidth="0dp"
             android:minHeight="0dp"
-            android:paddingLeft="6dp"
-            android:paddingRight="6dp"
+            android:paddingLeft="8dp"
+            android:paddingRight="8dp"
             android:stateListAnimator="@null"
-            android:text="工具"
-            android:textColor="@color/btn_secondary_text"
-            android:textSize="12sp"
+            android:text="操作"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
             android:textStyle="bold" />
 
     </LinearLayout>
@@ -151,7 +151,7 @@
     <Button
         android:id="@+id/btnDisconnect"
         android:layout_width="wrap_content"
-        android:layout_height="38dp"
+        android:layout_height="36dp"
         android:layout_gravity="top|start"
         android:layout_marginStart="8dp"
         android:layout_marginTop="8dp"
@@ -161,12 +161,12 @@
         android:focusable="false"
         android:minWidth="0dp"
         android:minHeight="0dp"
-        android:paddingLeft="10dp"
-        android:paddingRight="10dp"
+        android:paddingLeft="12dp"
+        android:paddingRight="12dp"
         android:stateListAnimator="@null"
         android:text="退出远控"
-        android:textColor="@color/btn_danger_text"
-        android:textSize="12sp"
+        android:textColor="#FFFFFF"
+        android:textSize="11sp"
         android:textStyle="bold" />
 
     <Button
@@ -176,18 +176,18 @@
         android:layout_gravity="top|start"
         android:layout_marginStart="104dp"
         android:layout_marginTop="8dp"
-        android:alpha="0.9"
-        android:background="@drawable/bg_button_secondary"
+        android:alpha="0.94"
+        android:background="@drawable/bg_pill_dark"
         android:clickable="true"
         android:focusable="false"
         android:minWidth="0dp"
         android:minHeight="0dp"
-        android:paddingLeft="10dp"
-        android:paddingRight="10dp"
+        android:paddingLeft="12dp"
+        android:paddingRight="12dp"
         android:stateListAnimator="@null"
         android:text="展开"
-        android:textColor="@color/btn_secondary_text"
-        android:textSize="12sp"
+        android:textColor="#FFFFFF"
+        android:textSize="11sp"
         android:textStyle="bold"
         android:visibility="gone" />
 
@@ -215,98 +215,169 @@
         android:layout_gravity="bottom|center_horizontal"
         android:layout_marginLeft="16dp"
         android:layout_marginRight="16dp"
-        android:layout_marginBottom="18dp"
-        android:background="@drawable/bg_hint"
+        android:layout_marginBottom="86dp"
+        android:background="@drawable/bg_hint_dark"
         android:gravity="center"
         android:paddingLeft="14dp"
         android:paddingTop="9dp"
         android:paddingRight="14dp"
         android:paddingBottom="9dp"
-        android:textColor="@color/text"
+        android:textColor="#FFFFFF"
         android:textSize="12sp"
         android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/mouseButtonsBar"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="12dp"
+        android:layout_marginBottom="78dp"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <Button
+            android:id="@+id/btnMouseLeft"
+            android:layout_width="56dp"
+            android:layout_height="40dp"
+            android:layout_marginEnd="6dp"
+            android:background="@drawable/bg_mouse_button"
+            android:clickable="true"
+            android:focusable="false"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:stateListAnimator="@null"
+            android:text="左键"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnMouseRight"
+            android:layout_width="56dp"
+            android:layout_height="40dp"
+            android:layout_marginEnd="6dp"
+            android:background="@drawable/bg_mouse_button"
+            android:clickable="true"
+            android:focusable="false"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:stateListAnimator="@null"
+            android:text="右键"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnMouseMiddle"
+            android:layout_width="56dp"
+            android:layout_height="40dp"
+            android:background="@drawable/bg_mouse_button"
+            android:clickable="true"
+            android:focusable="false"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:stateListAnimator="@null"
+            android:text="中键"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+    </LinearLayout>
 
     <LinearLayout
         android:id="@+id/bottomBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
-        android:background="#E6000000"
+        android:background="@drawable/bg_bottom_bar"
         android:orientation="horizontal"
-        android:paddingTop="6dp"
-        android:paddingBottom="6dp">
+        android:paddingLeft="6dp"
+        android:paddingTop="4dp"
+        android:paddingRight="6dp"
+        android:paddingBottom="4dp">
 
         <Button
             android:id="@+id/btnBottomTaskView"
             android:layout_width="0dp"
-            android:layout_height="64dp"
+            android:layout_height="68dp"
             android:layout_weight="1"
-            android:background="@android:color/transparent"
+            android:background="@drawable/bg_bottom_item"
             android:clickable="true"
+            android:drawableTop="@drawable/ic_task_view"
+            android:drawablePadding="4dp"
+            android:drawableTint="#FFFFFF"
             android:focusable="false"
             android:gravity="center"
             android:minWidth="0dp"
             android:minHeight="0dp"
             android:padding="0dp"
             android:stateListAnimator="@null"
-            android:text="▦
-展开所有窗口"
+            android:text="展开所有窗口"
             android:textColor="#FFFFFF"
-            android:textSize="11sp" />
+            android:textSize="10sp" />
 
         <Button
             android:id="@+id/btnBottomShowDesktop"
             android:layout_width="0dp"
-            android:layout_height="64dp"
+            android:layout_height="68dp"
             android:layout_weight="1"
-            android:background="@android:color/transparent"
+            android:background="@drawable/bg_bottom_item"
             android:clickable="true"
+            android:drawableTop="@drawable/ic_desktop"
+            android:drawablePadding="4dp"
+            android:drawableTint="#FFFFFF"
             android:focusable="false"
             android:gravity="center"
             android:minWidth="0dp"
             android:minHeight="0dp"
             android:padding="0dp"
             android:stateListAnimator="@null"
-            android:text="▭
-显示桌面"
+            android:text="显示桌面"
             android:textColor="#FFFFFF"
-            android:textSize="11sp" />
+            android:textSize="10sp" />
 
         <Button
             android:id="@+id/btnBottomKeyboard"
             android:layout_width="0dp"
-            android:layout_height="64dp"
+            android:layout_height="68dp"
             android:layout_weight="1"
-            android:background="@android:color/transparent"
+            android:background="@drawable/bg_bottom_item"
             android:clickable="true"
+            android:drawableTop="@drawable/ic_keyboard"
+            android:drawablePadding="4dp"
+            android:drawableTint="#FFFFFF"
             android:focusable="false"
             android:gravity="center"
             android:minWidth="0dp"
             android:minHeight="0dp"
             android:padding="0dp"
             android:stateListAnimator="@null"
-            android:text="⌨
-键盘"
+            android:text="键盘"
             android:textColor="#FFFFFF"
-            android:textSize="11sp" />
+            android:textSize="10sp" />
 
         <Button
             android:id="@+id/btnBottomTools"
             android:layout_width="0dp"
-            android:layout_height="64dp"
+            android:layout_height="68dp"
             android:layout_weight="1"
-            android:background="@android:color/transparent"
+            android:background="@drawable/bg_bottom_item"
             android:clickable="true"
+            android:drawableTop="@drawable/ic_tools"
+            android:drawablePadding="4dp"
+            android:drawableTint="#FFFFFF"
             android:focusable="false"
             android:gravity="center"
             android:minWidth="0dp"
             android:minHeight="0dp"
             android:padding="0dp"
             android:stateListAnimator="@null"
-            android:text="☰
-操作"
+            android:text="操作"
             android:textColor="#FFFFFF"
-            android:textSize="11sp" />
+            android:textSize="10sp" />
     </LinearLayout>
 
     <LinearLayout
@@ -314,12 +385,12 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
-        android:background="@drawable/bg_toolbar"
+        android:background="@drawable/bg_sheet_dark"
         android:orientation="vertical"
         android:paddingLeft="8dp"
-        android:paddingTop="4dp"
+        android:paddingTop="8dp"
         android:paddingRight="8dp"
-        android:paddingBottom="4dp"
+        android:paddingBottom="8dp"
         android:visibility="gone">
 
         <LinearLayout
@@ -343,7 +414,7 @@
                 android:paddingRight="6dp"
                 android:stateListAnimator="@null"
                 android:text="手机键盘"
-                android:textColor="@color/btn_primary_text"
+                android:textColor="#FFFFFF"
                 android:textSize="12sp"
                 android:textStyle="bold" />
 
@@ -353,7 +424,7 @@
                 android:layout_height="36dp"
                 android:layout_marginEnd="4dp"
                 android:layout_weight="1"
-                android:background="@drawable/bg_button_secondary"
+                android:background="@drawable/bg_pill_dark"
                 android:clickable="true"
                 android:focusable="false"
                 android:minWidth="0dp"
@@ -362,7 +433,7 @@
                 android:paddingRight="6dp"
                 android:stateListAnimator="@null"
                 android:text="电脑键盘"
-                android:textColor="@color/btn_secondary_text"
+                android:textColor="#FFFFFF"
                 android:textSize="12sp"
                 android:textStyle="bold" />
 
@@ -371,7 +442,7 @@
                 android:layout_width="0dp"
                 android:layout_height="36dp"
                 android:layout_weight="1"
-                android:background="@drawable/bg_button_secondary"
+                android:background="@drawable/bg_pill_dark"
                 android:clickable="true"
                 android:focusable="false"
                 android:minWidth="0dp"
@@ -380,7 +451,7 @@
                 android:paddingRight="6dp"
                 android:stateListAnimator="@null"
                 android:text="收起"
-                android:textColor="@color/btn_secondary_text"
+                android:textColor="#FFFFFF"
                 android:textSize="12sp"
                 android:textStyle="bold" />
         </LinearLayout>

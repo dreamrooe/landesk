@@ -25,6 +25,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, assign) CGFloat cursorY;
 @property(nonatomic, assign) BOOL cursorVisible;
 @property(nonatomic, assign) BOOL cursorRelative;
+@property(nonatomic, assign) BOOL pointerMode;
 @property(nonatomic, assign, readonly) CGFloat zoom;
 @property(nonatomic, assign, readonly) BOOL videoActive;
 @property(nonatomic, assign, readonly) BOOL fullscreen;

@@ -93,7 +93,7 @@ class ScreenCapturer:
         max_width: Optional[int] = None,
         quality: int = 100,
         subsampling: int = 0,
-        draw_cursor: bool = True,
+        draw_cursor: bool = False,
         monitor_index: Optional[int] = None,
         target_width: Optional[int] = None,
         watermark: str = "",

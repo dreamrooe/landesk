@@ -74,20 +74,20 @@ static NSString *ldFormatSize(int64_t size) {
     [self.view addSubview:backdrop];
 
     UIView *panel = [[UIView alloc] init];
-    panel.backgroundColor = ldColor(0xF2F2F7);
+    panel.backgroundColor = ldColor(0x1C1C1E);
     panel.layer.cornerRadius = 18.0;
     panel.layer.masksToBounds = YES;
     panel.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:panel];
 
     UIView *topBar = [[UIView alloc] init];
-    topBar.backgroundColor = ldColor(0xFFFFFF);
+    topBar.backgroundColor = ldColor(0x0B0B0C);
     topBar.translatesAutoresizingMaskIntoConstraints = NO;
     [panel addSubview:topBar];
 
     UILabel *title = [[UILabel alloc] init];
     title.text = @"电脑键盘";
-    title.textColor = ldColor(0x1C1C1E);
+    title.textColor = ldColor(0xFFFFFF);
     title.font = [UIFont systemFontOfSize:17 weight:UIFontWeightBold];
     title.translatesAutoresizingMaskIntoConstraints = NO;
     [topBar addSubview:title];
@@ -104,9 +104,9 @@ static NSString *ldFormatSize(int64_t size) {
 
     UIButton *close = [UIButton buttonWithType:UIButtonTypeCustom];
     [close setTitle:@"收起" forState:UIControlStateNormal];
-    [close setTitleColor:ldColor(0x1C1C1E) forState:UIControlStateNormal];
+    [close setTitleColor:ldColor(0xFFFFFF) forState:UIControlStateNormal];
     close.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
-    close.backgroundColor = ldColor(0xF2F2F7);
+    close.backgroundColor = ldColor(0x2C2C2E);
     close.layer.cornerRadius = 8.0;
     close.translatesAutoresizingMaskIntoConstraints = NO;
     [close addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
@@ -160,7 +160,7 @@ static NSString *ldFormatSize(int64_t size) {
 
     _statusLabel = [[UILabel alloc] init];
     _statusLabel.text = @"点击按键发送到电脑；先点控制键 / 切换键 / 上档键 / 开始键再点按键可发送组合键。";
-    _statusLabel.textColor = ldColor(0x0A84FF);
+    _statusLabel.textColor = ldColor(0x4DA3FF);
     _statusLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
     _statusLabel.numberOfLines = 0;
     [stack addArrangedSubview:_statusLabel];
@@ -204,14 +204,14 @@ static NSString *ldFormatSize(int64_t size) {
         button.keyName = keys[i];
         button.modifierKey = modifier;
         [button setTitle:titles[i] forState:UIControlStateNormal];
-        [button setTitleColor:ldColor(0x1C1C1E) forState:UIControlStateNormal];
+        [button setTitleColor:ldColor(0xFFFFFF) forState:UIControlStateNormal];
         button.titleLabel.font = [UIFont systemFontOfSize:(modifier ? 13.0 : 11.0) weight:UIFontWeightSemibold];
         button.titleLabel.adjustsFontSizeToFitWidth = YES;
         button.titleLabel.minimumScaleFactor = 0.55;
-        button.backgroundColor = ldColor(0xF2F2F7);
+        button.backgroundColor = ldColor(0x2C2C2E);
         button.layer.cornerRadius = 6.0;
         button.layer.borderWidth = 1.0;
-        button.layer.borderColor = ldColor(0xE5E5EA).CGColor;
+        button.layer.borderColor = ldColor(0x3A3A3C).CGColor;
         [button.heightAnchor constraintEqualToConstant:38.0].active = YES;
         [button addTarget:self action:@selector(keyTapped:) forControlEvents:UIControlEventTouchUpInside];
         if (modifier) {
@@ -242,9 +242,9 @@ static NSString *ldFormatSize(int64_t size) {
     for (NSString *key in _modifierButtons) {
         UIButton *button = _modifierButtons[key];
         BOOL active = [_activeModifiers containsObject:key];
-        button.backgroundColor = active ? ldColor(0x0A84FF) : ldColor(0xF2F2F7);
-        [button setTitleColor:active ? ldColor(0xFFFFFF) : ldColor(0x1C1C1E) forState:UIControlStateNormal];
-        button.layer.borderColor = (active ? ldColor(0x409CFF) : ldColor(0xE5E5EA)).CGColor;
+        button.backgroundColor = active ? ldColor(0x0A84FF) : ldColor(0x2C2C2E);
+        [button setTitleColor:ldColor(0xFFFFFF) forState:UIControlStateNormal];
+        button.layer.borderColor = (active ? ldColor(0x409CFF) : ldColor(0x3A3A3C)).CGColor;
     }
 }
 
@@ -290,6 +290,82 @@ static NSString *ldFormatSize(int64_t size) {
     [self updateModifierButtons];
 }
 
+@end
+
+
+@interface LDSheetButton : UIButton
+@property(nonatomic, copy, nullable) void (^onTap)(void);
+@end
+
+@implementation LDSheetButton
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        [self addTarget:self action:@selector(ldSheetTapped) forControlEvents:UIControlEventTouchUpInside];
+    }
+    return self;
+}
+- (void)ldSheetTapped {
+    if (self.onTap != nil) {
+        self.onTap();
+    }
+}
+@end
+
+@interface LDSheetRow : UIView
+@property(nonatomic, copy, nullable) void (^onTap)(void);
+@end
+
+@implementation LDSheetRow
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [super touchesEnded:touches withEvent:event];
+    if (self.onTap != nil) {
+        self.onTap();
+    }
+}
+@end
+
+@interface LDSheetSegmented : UISegmentedControl
+@property(nonatomic, copy, nullable) void (^onChange)(NSInteger index);
+@end
+
+@implementation LDSheetSegmented
+- (instancetype)initWithItems:(NSArray *)items {
+    self = [super initWithItems:items];
+    if (self) {
+        self.backgroundColor = ldColor(0x2C2C2E);
+        self.selectedSegmentTintColor = ldColor(0x0A84FF);
+        [self setTitleTextAttributes:@{NSForegroundColorAttributeName: ldColor(0xB3B3B8), NSFontAttributeName: [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold]} forState:UIControlStateNormal];
+        [self setTitleTextAttributes:@{NSForegroundColorAttributeName: ldColor(0xFFFFFF), NSFontAttributeName: [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold]} forState:UIControlStateSelected];
+        [self addTarget:self action:@selector(ldSheetChanged) forControlEvents:UIControlEventValueChanged];
+    }
+    return self;
+}
+- (void)ldSheetChanged {
+    if (self.onChange != nil) {
+        self.onChange(self.selectedSegmentIndex);
+    }
+}
+@end
+
+@interface LDSheetSwitch : UISwitch
+@property(nonatomic, copy, nullable) void (^onChange)(BOOL on);
+@end
+
+@implementation LDSheetSwitch
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.onTintColor = ldColor(0x0A84FF);
+        [self addTarget:self action:@selector(ldSheetChanged) forControlEvents:UIControlEventValueChanged];
+    }
+    return self;
+}
+- (void)ldSheetChanged {
+    if (self.onChange != nil) {
+        self.onChange(self.isOn);
+    }
+}
 @end
 
 @interface ViewerViewController () <LDSessionDelegate, RemoteViewDelegate, UIDocumentPickerDelegate, UITextFieldDelegate>
@@ -344,6 +420,23 @@ static NSString *ldFormatSize(int64_t size) {
 @property(nonatomic, assign) NSInteger netUnstableCount;
 @property(nonatomic, assign) BOOL netInitialShown;
 @property(nonatomic, strong, nullable) NSTimer *netHideTimer;
+@property(nonatomic, strong, nullable) UIView *toolsOverlay;
+@property(nonatomic, strong, nullable) UIView *toolsSheet;
+@property(nonatomic, strong, nullable) UILabel *toolsTitleLabel;
+@property(nonatomic, strong, nullable) UIButton *toolsBackButton;
+@property(nonatomic, strong, nullable) UIStackView *toolsContentStack;
+@property(nonatomic, copy) NSString *toolsPage;
+@property(nonatomic, assign) BOOL pointerMode;
+@property(nonatomic, assign) BOOL mouseButtonsVisible;
+@property(nonatomic, assign) BOOL clipboardSyncEnabled;
+@property(nonatomic, copy) NSString *currentQuality;
+@property(nonatomic, copy) NSString *currentResolution;
+@property(nonatomic, copy) NSString *currentCodec;
+@property(nonatomic, copy) NSString *currentColorMode;
+@property(nonatomic, assign) NSInteger currentMonitor;
+@property(nonatomic, assign) NSInteger monitorCount;
+@property(nonatomic, assign) BOOL hardwareEncoding;
+@property(nonatomic, strong, nullable) UIView *mouseButtonsBar;
 @end
 
 @implementation ViewerViewController
@@ -367,6 +460,17 @@ static NSString *ldFormatSize(int64_t size) {
     self.currentFps = [LanDeskSession defaultFps];
     self.netQuality = @"high";
     self.netTargetFps = self.currentFps;
+    self.toolsPage = @"root";
+    self.pointerMode = YES;
+    self.mouseButtonsVisible = NO;
+    self.clipboardSyncEnabled = YES;
+    self.currentQuality = @"high";
+    self.currentResolution = @"native";
+    self.currentCodec = @"h264";
+    self.currentColorMode = @"420";
+    self.currentMonitor = 0;
+    self.monitorCount = 1;
+    self.hardwareEncoding = YES;
     [self buildUI];
     [LanDeskSession sharedSession].delegate = self;
     [LanDeskSession sharedSession].videoLayer = self.videoLayer;
@@ -621,9 +725,9 @@ static NSString *ldFormatSize(int64_t size) {
 - (UIButton *)overlayButtonWithTitle:(NSString *)title {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
     [button setTitle:title forState:UIControlStateNormal];
-    [button setTitleColor:ldColor(0x1C1C1E) forState:UIControlStateNormal];
+    [button setTitleColor:ldColor(0xFFFFFF) forState:UIControlStateNormal];
     button.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
-    button.backgroundColor = ldColor(0xF2F2F7);
+    button.backgroundColor = ldColor(0x2C2C2E);
     button.layer.cornerRadius = 8.0;
     button.translatesAutoresizingMaskIntoConstraints = NO;
     [button.heightAnchor constraintEqualToConstant:34.0].active = YES;
@@ -649,7 +753,7 @@ static NSString *ldFormatSize(int64_t size) {
     [self.view.layer insertSublayer:self.videoLayer above:self.remoteView.layer];
 
     self.topBar = [[UIView alloc] init];
-    self.topBar.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.96];
+    self.topBar.backgroundColor = [UIColor colorWithWhite:0.04 alpha:0.94];
     self.topBar.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:self.topBar];
     [NSLayoutConstraint activateConstraints:@[
@@ -677,7 +781,7 @@ static NSString *ldFormatSize(int64_t size) {
     row1.spacing = 8.0;
     self.hostTitleLabel = [[UILabel alloc] init];
     self.hostTitleLabel.text = @"电脑";
-    self.hostTitleLabel.textColor = ldColor(0x1C1C1E);
+    self.hostTitleLabel.textColor = ldColor(0xFFFFFF);
     self.hostTitleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightBold];
     self.hostTitleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     [self.hostTitleLabel setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
@@ -710,7 +814,7 @@ static NSString *ldFormatSize(int64_t size) {
     ]];
 
     self.expandButton = [self overlayButtonWithTitle:@"展开"];
-    self.expandButton.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.94];
+    self.expandButton.backgroundColor = [UIColor colorWithWhite:0.12 alpha:0.94];
     self.expandButton.hidden = YES;
     [self.expandButton.widthAnchor constraintEqualToConstant:58.0].active = YES;
     [self.expandButton addTarget:self action:@selector(expandTopBar) forControlEvents:UIControlEventTouchUpInside];
@@ -726,7 +830,7 @@ static NSString *ldFormatSize(int64_t size) {
     row2.spacing = 8.0;
     self.statsLabel = [[UILabel alloc] init];
     self.statsLabel.text = @"已连接";
-    self.statsLabel.textColor = ldColor(0x8E8E93);
+    self.statsLabel.textColor = ldColor(0xB3B3B8);
     self.statsLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightRegular];
     self.statsLabel.adjustsFontSizeToFitWidth = YES;
     self.statsLabel.minimumScaleFactor = 0.7;
@@ -750,14 +854,14 @@ static NSString *ldFormatSize(int64_t size) {
     [rows addArrangedSubview:row2];
 
     self.hintContainer = [[UIView alloc] init];
-    self.hintContainer.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.96];
+    self.hintContainer.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.94];
     self.hintContainer.layer.cornerRadius = 12.0;
     self.hintContainer.translatesAutoresizingMaskIntoConstraints = NO;
     self.hintContainer.hidden = YES;
     self.hintContainer.userInteractionEnabled = NO;
     [self.view addSubview:self.hintContainer];
     self.hintLabel = [[UILabel alloc] init];
-    self.hintLabel.textColor = ldColor(0x1C1C1E);
+    self.hintLabel.textColor = ldColor(0xFFFFFF);
     self.hintLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
     self.hintLabel.numberOfLines = 0;
     self.hintLabel.textAlignment = NSTextAlignmentCenter;
@@ -777,6 +881,8 @@ static NSString *ldFormatSize(int64_t size) {
     [self buildKeyboardBar];
     [self buildNetPanel];
     [self buildBottomBar];
+    [self buildMouseButtonsBar];
+    self.remoteView.pointerMode = self.pointerMode;
 
     self.keyboardField = [[LDKeyboardField alloc] initWithFrame:CGRectMake(0, 0, 1, 1)];
     self.keyboardField.alpha = 0.01;
@@ -941,9 +1047,9 @@ static NSString *ldFormatSize(int64_t size) {
 - (UIButton *)keyboardBarButtonWithTitle:(NSString *)title primary:(BOOL)primary {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
     [button setTitle:title forState:UIControlStateNormal];
-    [button setTitleColor:primary ? ldColor(0xFFFFFF) : ldColor(0x1C1C1E) forState:UIControlStateNormal];
+    [button setTitleColor:ldColor(0xFFFFFF) forState:UIControlStateNormal];
     button.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
-    button.backgroundColor = primary ? ldColor(0x0A84FF) : ldColor(0xF2F2F7);
+    button.backgroundColor = primary ? ldColor(0x0A84FF) : ldColor(0x2C2C2E);
     button.layer.cornerRadius = 8.0;
     button.translatesAutoresizingMaskIntoConstraints = NO;
     [button.heightAnchor constraintEqualToConstant:34.0].active = YES;
@@ -955,14 +1061,14 @@ static NSString *ldFormatSize(int64_t size) {
     button.keyName = key;
     button.modifierKey = NO;
     [button setTitle:title forState:UIControlStateNormal];
-    [button setTitleColor:ldColor(0x1C1C1E) forState:UIControlStateNormal];
+    [button setTitleColor:ldColor(0xFFFFFF) forState:UIControlStateNormal];
     button.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
     button.titleLabel.adjustsFontSizeToFitWidth = YES;
     button.titleLabel.minimumScaleFactor = 0.6;
-    button.backgroundColor = ldColor(0xF2F2F7);
+    button.backgroundColor = ldColor(0x2C2C2E);
     button.layer.cornerRadius = 7.0;
     button.layer.borderWidth = 1.0;
-    button.layer.borderColor = ldColor(0xE5E5EA).CGColor;
+    button.layer.borderColor = ldColor(0x3A3A3C).CGColor;
     button.translatesAutoresizingMaskIntoConstraints = NO;
     [button.heightAnchor constraintEqualToConstant:34.0].active = YES;
     [button.widthAnchor constraintGreaterThanOrEqualToConstant:46.0].active = YES;
@@ -972,7 +1078,7 @@ static NSString *ldFormatSize(int64_t size) {
 
 - (void)buildKeyboardBar {
     self.keyboardBar = [[UIView alloc] init];
-    self.keyboardBar.backgroundColor = [UIColor colorWithWhite:0.97 alpha:0.98];
+    self.keyboardBar.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.98];
     self.keyboardBar.translatesAutoresizingMaskIntoConstraints = NO;
     self.keyboardBar.hidden = YES;
     [self.view addSubview:self.keyboardBar];
@@ -1062,6 +1168,7 @@ static NSString *ldFormatSize(int64_t size) {
 
 - (void)keyboardWillHide:(NSNotification *)notification {
     self.keyboardBarBottomConstraint.constant = 0.0;
+    [self updateMouseButtonsVisibility];
     if (self.phoneKeyboardActive) {
         self.phoneKeyboardActive = NO;
         self.keyboardBar.hidden = YES;
@@ -1112,7 +1219,14 @@ static NSString *ldFormatSize(int64_t size) {
     }
     if (info.quality.length > 0) {
         self.netQuality = info.quality;
+        self.currentQuality = info.quality;
     }
+    if (info.resolution.length > 0) self.currentResolution = info.resolution;
+    if (info.colorMode.length > 0) self.currentColorMode = info.colorMode;
+    if (info.codec.length > 0) self.currentCodec = info.codec;
+    self.hardwareEncoding = info.hardware;
+    self.currentMonitor = info.monitor;
+    self.monitorCount = MAX(1, info.monitorCount);
     if (!self.netInitialShown) {
         self.netInitialShown = YES;
         [self showNetPanelWithDuration:5.0];
@@ -1206,7 +1320,7 @@ static NSString *ldFormatSize(int64_t size) {
         });
         return;
     }
-    if (self.finishing) {
+    if (self.finishing || !self.clipboardSyncEnabled) {
         return;
     }
     NSString *text = [UIPasteboard generalPasteboard].string;
@@ -1262,7 +1376,9 @@ static NSString *ldFormatSize(int64_t size) {
 
 - (void)buildBottomBar {
     self.bottomBar = [[UIView alloc] init];
-    self.bottomBar.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.92];
+    self.bottomBar.backgroundColor = [UIColor colorWithWhite:0.03 alpha:0.96];
+    self.bottomBar.layer.borderWidth = 0.5;
+    self.bottomBar.layer.borderColor = ldColor(0x3A3A3C).CGColor;
     self.bottomBar.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:self.bottomBar];
     UIStackView *stack = [[UIStackView alloc] init];
@@ -1347,6 +1463,7 @@ static NSString *ldFormatSize(int64_t size) {
     self.phoneKeyboardActive = YES;
     self.keyboardBar.hidden = NO;
     [self.view bringSubviewToFront:self.keyboardBar];
+    [self updateMouseButtonsVisibility];
     [self.keyboardField becomeFirstResponder];
     [self showHint:@"直接输入即可发送到电脑，点画面可收起键盘" duration:2.5];
 }
@@ -1355,6 +1472,7 @@ static NSString *ldFormatSize(int64_t size) {
     self.phoneKeyboardActive = NO;
     self.keyboardBar.hidden = YES;
     self.keyboardBarBottomConstraint.constant = 0.0;
+    [self updateMouseButtonsVisibility];
     [self.keyboardField resignFirstResponder];
 }
 
@@ -1388,85 +1506,7 @@ static NSString *ldFormatSize(int64_t size) {
 }
 
 - (void)showTools {
-    BOOL canControl = [self.mode isEqualToString:@"control"];
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"远程工具" message:@"选择要执行的操作" preferredStyle:UIAlertControllerStyleActionSheet];
-    __weak typeof(self) weakSelf = self;
-    void (^add)(NSString *, BOOL, dispatch_block_t) = ^(NSString *title, BOOL enabled, dispatch_block_t handler) {
-        UIAlertAction *action = [UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-            handler();
-        }];
-        action.enabled = enabled;
-        [sheet addAction:action];
-    };
-    add(@"键盘", canControl, ^{
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [weakSelf showKeyboardInput];
-        });
-    });
-    add([NSString stringWithFormat:@"刷新率（当前 %ld FPS）", (long)self.currentFps], YES, ^{
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [weakSelf showFpsMenu];
-        });
-    });
-    add(@"复制", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"ctrl", @"c"]]; });
-    add(@"粘贴", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"ctrl", @"v"]]; });
-    add(@"剪切", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"ctrl", @"x"]]; });
-    add(@"撤销", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"ctrl", @"z"]]; });
-    add(@"全选", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"ctrl", @"a"]]; });
-    add(@"保存", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"ctrl", @"s"]]; });
-    add(@"显示桌面", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"win", @"d"]]; });
-    add(@"文件资源管理器", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"win", @"e"]]; });
-    add(@"运行", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"win", @"r"]]; });
-    add(@"锁定电脑", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"win", @"l"]]; });
-    add(@"切换输入法", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"win", @"space"]]; });
-    add(@"关闭窗口", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"alt", @"f4"]]; });
-    add(@"截图", canControl, ^{ [[LanDeskSession sharedSession] sendKey:@"tap" key:@"printscreen"]; });
-    add(@"任务管理器", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"ctrl", @"shift", @"esc"]]; });
-    add(@"切换窗口", canControl, ^{ [[LanDeskSession sharedSession] sendCombo:@[@"alt", @"tab"]]; });
-    add(@"发送开始键", canControl, ^{
-        [[LanDeskSession sharedSession] sendKey:@"tap" key:@"win"];
-        [weakSelf showHint:@"已发送开始键"];
-    });
-    add(@"退出键", canControl, ^{ [[LanDeskSession sharedSession] sendKey:@"tap" key:@"esc"]; });
-    add(@"制表键", canControl, ^{ [[LanDeskSession sharedSession] sendKey:@"tap" key:@"tab"]; });
-    add(@"回车", canControl, ^{ [[LanDeskSession sharedSession] sendKey:@"tap" key:@"enter"]; });
-    add(@"退格", canControl, ^{ [[LanDeskSession sharedSession] sendKey:@"tap" key:@"backspace"]; });
-    add(@"右键单击", canControl, ^{
-        RemoteView *view = weakSelf.remoteView;
-        [[LanDeskSession sharedSession] sendMouseButton:@"click" button:@"right" x:view.cursorX y:view.cursorY];
-    });
-    add(@"画面缩放", YES, ^{
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [weakSelf showZoomMenu];
-        });
-    });
-    add([NSString stringWithFormat:@"屏幕旋转（当前：%@）", [self rotationModeLabel]], YES, ^{
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [weakSelf showRotationMenu];
-        });
-    });
-    add([NSString stringWithFormat:@"游戏模式：%@", self.gameMode ? @"开" : @"关"], YES, ^{
-        [weakSelf toggleGameMode];
-    });
-    add(@"发送文件到电脑", canControl, ^{ [weakSelf pickFiles]; });
-    add(@"手动发送本机剪贴板", canControl, ^{
-        NSString *text = [UIPasteboard generalPasteboard].string;
-        if (text.length == 0) {
-            [weakSelf showHint:@"本机剪贴板为空"];
-        } else {
-            [[LanDeskSession sharedSession] sendClipboard:text];
-            [weakSelf showHint:@"已发送剪贴板到电脑"];
-        }
-    });
-    [sheet addAction:[UIAlertAction actionWithTitle:@"断开连接" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
-        [weakSelf disconnectAndFinish];
-    }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    if (sheet.popoverPresentationController != nil) {
-        sheet.popoverPresentationController.sourceView = self.toolsButton;
-        sheet.popoverPresentationController.sourceRect = self.toolsButton.bounds;
-    }
-    [self presentViewController:sheet animated:YES completion:nil];
+    [self showControlSheet];
 }
 
 - (void)showFpsMenu {
@@ -1833,5 +1873,875 @@ static NSString *ldFormatSize(int64_t size) {
         [self showHint:[NSString stringWithFormat:@"已发送 %ld 个文件到电脑（%@）", (long)count, ldFormatSize(totalSize)] duration:4.0];
     }
 }
+
+
+#pragma mark - Control sheet
+
+- (void)showControlSheet {
+    [self dismissKeyboardInput];
+    if (self.toolsOverlay == nil) {
+        [self buildControlSheet];
+    }
+    self.toolsPage = @"root";
+    [self renderControlPage];
+    self.toolsOverlay.hidden = NO;
+    [self.view bringSubviewToFront:self.toolsOverlay];
+    [self.view layoutIfNeeded];
+    self.toolsSheet.transform = CGAffineTransformMakeTranslation(0, self.toolsSheet.bounds.size.height);
+    [UIView animateWithDuration:0.22 animations:^{
+        self.toolsSheet.transform = CGAffineTransformIdentity;
+    }];
+}
+
+- (void)closeControlSheet {
+    [self dismissControlSheet];
+}
+
+- (void)dismissControlSheet {
+    if (self.toolsOverlay == nil || self.toolsOverlay.hidden) {
+        return;
+    }
+    [UIView animateWithDuration:0.18 animations:^{
+        self.toolsSheet.transform = CGAffineTransformMakeTranslation(0, self.toolsSheet.bounds.size.height);
+    } completion:^(BOOL finished) {
+        self.toolsOverlay.hidden = YES;
+        self.toolsSheet.transform = CGAffineTransformIdentity;
+    }];
+}
+
+- (void)buildControlSheet {
+    UIView *overlay = [[UIView alloc] initWithFrame:self.view.bounds];
+    overlay.backgroundColor = [UIColor clearColor];
+    overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    overlay.hidden = YES;
+    [self.view addSubview:overlay];
+    self.toolsOverlay = overlay;
+
+    UIControl *backdrop = [[UIControl alloc] initWithFrame:overlay.bounds];
+    backdrop.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.58];
+    backdrop.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [backdrop addTarget:self action:@selector(closeControlSheet) forControlEvents:UIControlEventTouchUpInside];
+    [overlay addSubview:backdrop];
+
+    UIView *sheet = [[UIView alloc] init];
+    sheet.backgroundColor = ldColor(0x1C1C1E);
+    sheet.layer.cornerRadius = 20.0;
+    sheet.layer.masksToBounds = YES;
+    sheet.translatesAutoresizingMaskIntoConstraints = NO;
+    [overlay addSubview:sheet];
+    self.toolsSheet = sheet;
+
+    UIView *handle = [[UIView alloc] init];
+    handle.backgroundColor = ldColor(0x3A3A3C);
+    handle.layer.cornerRadius = 2.0;
+    handle.translatesAutoresizingMaskIntoConstraints = NO;
+    [sheet addSubview:handle];
+
+    UIView *header = [[UIView alloc] init];
+    header.translatesAutoresizingMaskIntoConstraints = NO;
+    [sheet addSubview:header];
+
+    UIButton *back = [UIButton buttonWithType:UIButtonTypeCustom];
+    [back setTitle:@"‹" forState:UIControlStateNormal];
+    [back setTitleColor:ldColor(0xFFFFFF) forState:UIControlStateNormal];
+    back.titleLabel.font = [UIFont systemFontOfSize:28 weight:UIFontWeightMedium];
+    back.translatesAutoresizingMaskIntoConstraints = NO;
+    [back addTarget:self action:@selector(controlSheetBackTapped) forControlEvents:UIControlEventTouchUpInside];
+    [header addSubview:back];
+    self.toolsBackButton = back;
+
+    UILabel *title = [[UILabel alloc] init];
+    title.text = @"操作";
+    title.textColor = ldColor(0xFFFFFF);
+    title.font = [UIFont systemFontOfSize:18 weight:UIFontWeightBold];
+    title.textAlignment = NSTextAlignmentCenter;
+    title.translatesAutoresizingMaskIntoConstraints = NO;
+    [header addSubview:title];
+    self.toolsTitleLabel = title;
+
+    UIButton *close = [UIButton buttonWithType:UIButtonTypeCustom];
+    [close setTitle:@"×" forState:UIControlStateNormal];
+    [close setTitleColor:ldColor(0xB3B3B8) forState:UIControlStateNormal];
+    close.titleLabel.font = [UIFont systemFontOfSize:22 weight:UIFontWeightMedium];
+    close.translatesAutoresizingMaskIntoConstraints = NO;
+    [close addTarget:self action:@selector(closeControlSheet) forControlEvents:UIControlEventTouchUpInside];
+    [header addSubview:close];
+
+    UIScrollView *scroll = [[UIScrollView alloc] init];
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    scroll.showsVerticalScrollIndicator = NO;
+    scroll.alwaysBounceVertical = YES;
+    [sheet addSubview:scroll];
+
+    UIStackView *content = [[UIStackView alloc] init];
+    content.axis = UILayoutConstraintAxisVertical;
+    content.spacing = 10.0;
+    content.alignment = UIStackViewAlignmentFill;
+    content.translatesAutoresizingMaskIntoConstraints = NO;
+    [scroll addSubview:content];
+    self.toolsContentStack = content;
+
+    [NSLayoutConstraint activateConstraints:@[
+        [sheet.leadingAnchor constraintEqualToAnchor:overlay.leadingAnchor],
+        [sheet.trailingAnchor constraintEqualToAnchor:overlay.trailingAnchor],
+        [sheet.bottomAnchor constraintEqualToAnchor:overlay.bottomAnchor],
+        [sheet.heightAnchor constraintEqualToAnchor:overlay.heightAnchor multiplier:0.86],
+        [handle.topAnchor constraintEqualToAnchor:sheet.topAnchor constant:8.0],
+        [handle.centerXAnchor constraintEqualToAnchor:sheet.centerXAnchor],
+        [handle.widthAnchor constraintEqualToConstant:40.0],
+        [handle.heightAnchor constraintEqualToConstant:4.0],
+        [header.topAnchor constraintEqualToAnchor:handle.bottomAnchor constant:6.0],
+        [header.leadingAnchor constraintEqualToAnchor:sheet.leadingAnchor],
+        [header.trailingAnchor constraintEqualToAnchor:sheet.trailingAnchor],
+        [header.heightAnchor constraintEqualToConstant:44.0],
+        [back.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:8.0],
+        [back.centerYAnchor constraintEqualToAnchor:header.centerYAnchor],
+        [back.widthAnchor constraintEqualToConstant:44.0],
+        [back.heightAnchor constraintEqualToConstant:44.0],
+        [title.centerXAnchor constraintEqualToAnchor:header.centerXAnchor],
+        [title.centerYAnchor constraintEqualToAnchor:header.centerYAnchor],
+        [close.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-8.0],
+        [close.centerYAnchor constraintEqualToAnchor:header.centerYAnchor],
+        [close.widthAnchor constraintEqualToConstant:44.0],
+        [close.heightAnchor constraintEqualToConstant:44.0],
+        [scroll.topAnchor constraintEqualToAnchor:header.bottomAnchor],
+        [scroll.leadingAnchor constraintEqualToAnchor:sheet.leadingAnchor],
+        [scroll.trailingAnchor constraintEqualToAnchor:sheet.trailingAnchor],
+        [scroll.bottomAnchor constraintEqualToAnchor:sheet.bottomAnchor],
+        [content.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:4.0],
+        [content.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor constant:16.0],
+        [content.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor constant:-16.0],
+        [content.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-28.0],
+        [content.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-32.0],
+    ]];
+}
+
+- (void)controlSheetBackTapped {
+    self.toolsPage = @"root";
+    [self renderControlPage];
+}
+
+- (NSString *)controlPageTitle {
+    if ([self.toolsPage isEqualToString:@"quality"]) return @"画质";
+    if ([self.toolsPage isEqualToString:@"screen"]) return @"屏幕";
+    if ([self.toolsPage isEqualToString:@"peripheral"]) return @"外设";
+    if ([self.toolsPage isEqualToString:@"security"]) return @"安全";
+    if ([self.toolsPage isEqualToString:@"tools"]) return @"工具";
+    if ([self.toolsPage isEqualToString:@"more"]) return @"更多";
+    return @"操作";
+}
+
+- (void)renderControlPage {
+    if (self.toolsContentStack == nil) {
+        return;
+    }
+    for (UIView *view in [self.toolsContentStack.arrangedSubviews copy]) {
+        [self.toolsContentStack removeArrangedSubview:view];
+        [view removeFromSuperview];
+    }
+    self.toolsTitleLabel.text = [self controlPageTitle];
+    self.toolsBackButton.hidden = [self.toolsPage isEqualToString:@"root"];
+    if ([self.toolsPage isEqualToString:@"quality"]) {
+        [self buildQualityPage];
+    } else if ([self.toolsPage isEqualToString:@"screen"]) {
+        [self buildScreenPage];
+    } else if ([self.toolsPage isEqualToString:@"peripheral"]) {
+        [self buildPeripheralPage];
+    } else if ([self.toolsPage isEqualToString:@"security"]) {
+        [self buildSecurityPage];
+    } else if ([self.toolsPage isEqualToString:@"tools"]) {
+        [self buildToolsPage];
+    } else if ([self.toolsPage isEqualToString:@"more"]) {
+        [self buildMorePage];
+    } else {
+        [self buildRootPage];
+    }
+}
+
+- (UILabel *)sheetLabel:(NSString *)text size:(CGFloat)size weight:(UIFontWeight)weight color:(UIColor *)color {
+    UILabel *label = [[UILabel alloc] init];
+    label.text = text;
+    label.font = [UIFont systemFontOfSize:size weight:weight];
+    label.textColor = color;
+    label.numberOfLines = 0;
+    label.translatesAutoresizingMaskIntoConstraints = NO;
+    return label;
+}
+
+- (void)addSectionLabel:(NSString *)text toStack:(UIStackView *)stack {
+    UIView *wrap = [[UIView alloc] init];
+    wrap.translatesAutoresizingMaskIntoConstraints = NO;
+    UILabel *label = [self sheetLabel:text size:12 weight:UIFontWeightBold color:ldColor(0x8E8E93)];
+    [wrap addSubview:label];
+    [NSLayoutConstraint activateConstraints:@[
+        [label.leadingAnchor constraintEqualToAnchor:wrap.leadingAnchor constant:4.0],
+        [label.trailingAnchor constraintEqualToAnchor:wrap.trailingAnchor constant:-4.0],
+        [label.topAnchor constraintEqualToAnchor:wrap.topAnchor constant:8.0],
+        [label.bottomAnchor constraintEqualToAnchor:wrap.bottomAnchor constant:-2.0],
+    ]];
+    [stack addArrangedSubview:wrap];
+}
+
+- (UIView *)sheetGroupWithRows:(NSArray<UIView *> *)rows {
+    UIView *group = [[UIView alloc] init];
+    group.backgroundColor = ldColor(0x2C2C2E);
+    group.layer.cornerRadius = 14.0;
+    group.layer.masksToBounds = YES;
+    group.translatesAutoresizingMaskIntoConstraints = NO;
+    NSMutableArray<UIView *> *views = [NSMutableArray array];
+    for (NSUInteger i = 0; i < rows.count; i++) {
+        [views addObject:rows[i]];
+        if (i + 1 < rows.count) {
+            UIView *line = [[UIView alloc] init];
+            line.backgroundColor = ldColor(0x3A3A3C);
+            line.translatesAutoresizingMaskIntoConstraints = NO;
+            [line.heightAnchor constraintEqualToConstant:0.5].active = YES;
+            [views addObject:line];
+        }
+    }
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:views];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = 0.0;
+    stack.alignment = UIStackViewAlignmentFill;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [group addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.topAnchor constraintEqualToAnchor:group.topAnchor],
+        [stack.leadingAnchor constraintEqualToAnchor:group.leadingAnchor],
+        [stack.trailingAnchor constraintEqualToAnchor:group.trailingAnchor],
+        [stack.bottomAnchor constraintEqualToAnchor:group.bottomAnchor],
+    ]];
+    return group;
+}
+
+- (LDSheetRow *)sheetRowWithTitle:(NSString *)title subtitle:(NSString *)subtitle accessory:(UIView *)accessory handler:(void (^)(void))handler {
+    LDSheetRow *row = [[LDSheetRow alloc] init];
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    row.backgroundColor = [UIColor clearColor];
+    row.onTap = handler;
+    UILabel *titleLabel = [self sheetLabel:title size:15 weight:UIFontWeightSemibold color:ldColor(0xFFFFFF)];
+    NSArray<UIView *> *labels = subtitle.length > 0 ? @[titleLabel, [self sheetLabel:subtitle size:12 weight:UIFontWeightRegular color:ldColor(0x8E8E93)]] : @[titleLabel];
+    UIStackView *textStack = [[UIStackView alloc] initWithArrangedSubviews:labels];
+    textStack.axis = UILayoutConstraintAxisVertical;
+    textStack.spacing = 2.0;
+    textStack.translatesAutoresizingMaskIntoConstraints = NO;
+    [row addSubview:textStack];
+    UIView *right = accessory;
+    if (right == nil && handler != nil) {
+        right = [self sheetLabel:@"›" size:20 weight:UIFontWeightMedium color:ldColor(0x8E8E93)];
+    }
+    NSMutableArray<NSLayoutConstraint *> *constraints = [NSMutableArray array];
+    [constraints addObjectsFromArray:@[
+        [textStack.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:14.0],
+        [textStack.topAnchor constraintEqualToAnchor:row.topAnchor constant:10.0],
+        [textStack.bottomAnchor constraintEqualToAnchor:row.bottomAnchor constant:-10.0],
+        [row.heightAnchor constraintGreaterThanOrEqualToConstant:54.0],
+    ]];
+    if (right != nil) {
+        right.translatesAutoresizingMaskIntoConstraints = NO;
+        [row addSubview:right];
+        [constraints addObjectsFromArray:@[
+            [right.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-14.0],
+            [right.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+            [textStack.trailingAnchor constraintLessThanOrEqualToAnchor:right.leadingAnchor constant:-8.0],
+        ]];
+    } else {
+        [constraints addObject:[textStack.trailingAnchor constraintLessThanOrEqualToAnchor:row.trailingAnchor constant:-14.0]];
+    }
+    [NSLayoutConstraint activateConstraints:constraints];
+    return row;
+}
+
+- (LDSheetSwitch *)sheetSwitch:(BOOL)on handler:(void (^)(BOOL on))handler {
+    LDSheetSwitch *sw = [[LDSheetSwitch alloc] init];
+    sw.on = on;
+    sw.onChange = handler;
+    return sw;
+}
+
+- (LDSheetSegmented *)sheetSegmented:(NSArray<NSString *> *)items selected:(NSInteger)selected handler:(void (^)(NSInteger index))handler {
+    LDSheetSegmented *seg = [[LDSheetSegmented alloc] initWithItems:items];
+    seg.selectedSegmentIndex = selected;
+    seg.onChange = handler;
+    seg.translatesAutoresizingMaskIntoConstraints = NO;
+    [seg.widthAnchor constraintEqualToConstant:150.0].active = YES;
+    [seg.heightAnchor constraintEqualToConstant:34.0].active = YES;
+    return seg;
+}
+
+- (UIScrollView *)sheetChipRow:(NSArray<NSString *> *)labels values:(NSArray<NSString *> *)values selected:(NSString *)selected handler:(void (^)(NSString *value))handler {
+    UIScrollView *scroll = [[UIScrollView alloc] init];
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    scroll.showsHorizontalScrollIndicator = NO;
+    scroll.alwaysBounceHorizontal = YES;
+    UIStackView *row = [[UIStackView alloc] init];
+    row.axis = UILayoutConstraintAxisHorizontal;
+    row.spacing = 8.0;
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    [scroll addSubview:row];
+    for (NSUInteger i = 0; i < labels.count && i < values.count; i++) {
+        LDSheetButton *button = [[LDSheetButton alloc] init];
+        [button setTitle:labels[i] forState:UIControlStateNormal];
+        [button setTitleColor:ldColor(0xFFFFFF) forState:UIControlStateNormal];
+        button.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+        button.contentEdgeInsets = UIEdgeInsetsMake(0.0, 14.0, 0.0, 14.0);
+        button.layer.cornerRadius = 18.0;
+        button.layer.masksToBounds = YES;
+        BOOL isSelected = [values[i] isEqualToString:selected];
+        button.backgroundColor = isSelected ? ldColor(0x0A84FF) : ldColor(0x2C2C2E);
+        [button.heightAnchor constraintEqualToConstant:36.0].active = YES;
+        NSString *value = values[i];
+        button.onTap = ^{
+            if (handler != nil) {
+                handler(value);
+            }
+        };
+        [row addArrangedSubview:button];
+    }
+    [NSLayoutConstraint activateConstraints:@[
+        [row.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor],
+        [row.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor],
+        [row.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor],
+        [row.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor],
+        [row.heightAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.heightAnchor],
+        [scroll.heightAnchor constraintEqualToConstant:36.0],
+    ]];
+    return scroll;
+}
+
+- (LDSheetButton *)sheetActionCard:(NSString *)title symbol:(NSString *)symbol danger:(BOOL)danger active:(BOOL)active handler:(void (^)(void))handler {
+    LDSheetButton *card = [[LDSheetButton alloc] init];
+    card.translatesAutoresizingMaskIntoConstraints = NO;
+    card.backgroundColor = danger ? ldColor(0xFF3B30) : (active ? ldColor(0x0A84FF) : ldColor(0x2C2C2E));
+    card.layer.cornerRadius = 16.0;
+    card.layer.masksToBounds = YES;
+    UIImage *image = [UIImage systemImageNamed:symbol] ?: [UIImage systemImageNamed:@"square.grid.2x2"];
+    UIImageView *icon = [[UIImageView alloc] initWithImage:image];
+    icon.tintColor = [UIColor whiteColor];
+    icon.contentMode = UIViewContentModeScaleAspectFit;
+    icon.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:icon];
+    UILabel *label = [self sheetLabel:title size:12 weight:UIFontWeightSemibold color:[UIColor whiteColor]];
+    label.textAlignment = NSTextAlignmentCenter;
+    [card addSubview:label];
+    [NSLayoutConstraint activateConstraints:@[
+        [card.widthAnchor constraintEqualToConstant:86.0],
+        [card.heightAnchor constraintEqualToConstant:92.0],
+        [icon.topAnchor constraintEqualToAnchor:card.topAnchor constant:14.0],
+        [icon.centerXAnchor constraintEqualToAnchor:card.centerXAnchor],
+        [icon.widthAnchor constraintEqualToConstant:26.0],
+        [icon.heightAnchor constraintEqualToConstant:26.0],
+        [label.topAnchor constraintEqualToAnchor:icon.bottomAnchor constant:8.0],
+        [label.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:4.0],
+        [label.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-4.0],
+    ]];
+    card.onTap = handler;
+    return card;
+}
+
+- (void)buildRootPage {
+    UIScrollView *hscroll = [[UIScrollView alloc] init];
+    hscroll.translatesAutoresizingMaskIntoConstraints = NO;
+    hscroll.showsHorizontalScrollIndicator = NO;
+    hscroll.alwaysBounceHorizontal = YES;
+    UIStackView *cards = [[UIStackView alloc] init];
+    cards.axis = UILayoutConstraintAxisHorizontal;
+    cards.spacing = 8.0;
+    cards.translatesAutoresizingMaskIntoConstraints = NO;
+    [hscroll addSubview:cards];
+    __weak typeof(self) weakSelf = self;
+    [cards addArrangedSubview:[self sheetActionCard:@"退出远控" symbol:@"power" danger:YES active:NO handler:^{
+        [weakSelf dismissControlSheet];
+        [weakSelf disconnectAndFinish];
+    }]];
+    [cards addArrangedSubview:[self sheetActionCard:@"旋转屏幕" symbol:@"rotate.right" danger:NO active:NO handler:^{
+        weakSelf.toolsPage = @"screen";
+        [weakSelf renderControlPage];
+    }]];
+    [cards addArrangedSubview:[self sheetActionCard:@"键盘" symbol:@"keyboard" danger:NO active:NO handler:^{
+        [weakSelf dismissControlSheet];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.22 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [weakSelf showKeyboardInput];
+        });
+    }]];
+    [cards addArrangedSubview:[self sheetActionCard:@"缩放" symbol:@"magnifyingglass" danger:NO active:NO handler:^{
+        weakSelf.toolsPage = @"screen";
+        [weakSelf renderControlPage];
+    }]];
+    [cards addArrangedSubview:[self sheetActionCard:@"游戏模式" symbol:@"gamecontroller" danger:NO active:self.gameMode handler:^{
+        [weakSelf toggleGameMode];
+        [weakSelf renderControlPage];
+    }]];
+    [cards addArrangedSubview:[self sheetActionCard:@"发送文件" symbol:@"folder" danger:NO active:NO handler:^{
+        [weakSelf dismissControlSheet];
+        [weakSelf pickFiles];
+    }]];
+    [cards addArrangedSubview:[self sheetActionCard:@"显示桌面" symbol:@"desktopcomputer" danger:NO active:NO handler:^{
+        [[LanDeskSession sharedSession] sendCombo:@[@"win", @"d"]];
+    }]];
+    [cards addArrangedSubview:[self sheetActionCard:@"切换窗口" symbol:@"rectangle.on.rectangle" danger:NO active:NO handler:^{
+        [[LanDeskSession sharedSession] sendCombo:@[@"alt", @"tab"]];
+    }]];
+    [cards addArrangedSubview:[self sheetActionCard:@"任务管理器" symbol:@"list.bullet.rectangle" danger:NO active:NO handler:^{
+        [[LanDeskSession sharedSession] sendCombo:@[@"ctrl", @"shift", @"esc"]];
+    }]];
+    [cards addArrangedSubview:[self sheetActionCard:@"截图" symbol:@"camera" danger:NO active:NO handler:^{
+        [[LanDeskSession sharedSession] sendKey:@"tap" key:@"printscreen"];
+    }]];
+    [cards addArrangedSubview:[self sheetActionCard:@"锁定电脑" symbol:@"lock" danger:NO active:NO handler:^{
+        [[LanDeskSession sharedSession] sendCombo:@[@"win", @"l"]];
+    }]];
+    [NSLayoutConstraint activateConstraints:@[
+        [cards.topAnchor constraintEqualToAnchor:hscroll.contentLayoutGuide.topAnchor],
+        [cards.bottomAnchor constraintEqualToAnchor:hscroll.contentLayoutGuide.bottomAnchor],
+        [cards.leadingAnchor constraintEqualToAnchor:hscroll.contentLayoutGuide.leadingAnchor],
+        [cards.trailingAnchor constraintEqualToAnchor:hscroll.contentLayoutGuide.trailingAnchor],
+        [cards.heightAnchor constraintEqualToAnchor:hscroll.frameLayoutGuide.heightAnchor],
+        [hscroll.heightAnchor constraintEqualToConstant:92.0],
+    ]];
+    [self.toolsContentStack addArrangedSubview:hscroll];
+
+    [self addSectionLabel:@"操作" toStack:self.toolsContentStack];
+    LDSheetSwitch *gameSwitch = [self sheetSwitch:self.gameMode handler:^(BOOL on) {
+        if (on != weakSelf.gameMode) {
+            [weakSelf toggleGameMode];
+        }
+        [weakSelf renderControlPage];
+    }];
+    LDSheetRow *gameRow = [self sheetRowWithTitle:@"游戏模式" subtitle:@"低延迟 + 全画质 + 手柄输入" accessory:gameSwitch handler:nil];
+    LDSheetSegmented *touchSeg = [self sheetSegmented:@[@"屏幕触控", @"鼠标指针"] selected:self.pointerMode ? 1 : 0 handler:^(NSInteger index) {
+        weakSelf.pointerMode = index == 1;
+        weakSelf.remoteView.pointerMode = weakSelf.pointerMode;
+        [weakSelf renderControlPage];
+        [weakSelf showHint:weakSelf.pointerMode ? @"鼠标指针模式" : @"屏幕触控模式"];
+    }];
+    LDSheetRow *touchRow = [self sheetRowWithTitle:@"触控方式" subtitle:self.pointerMode ? @"拖动移动指针，点击执行左键" : @"点哪里就点哪里，直接触控屏幕" accessory:touchSeg handler:nil];
+    LDSheetSwitch *mouseSwitch = [self sheetSwitch:self.mouseButtonsVisible handler:^(BOOL on) {
+        weakSelf.mouseButtonsVisible = on;
+        [weakSelf updateMouseButtonsVisibility];
+    }];
+    LDSheetRow *mouseRow = [self sheetRowWithTitle:@"显示鼠标按键" subtitle:@"在画面右下角显示左键 / 右键 / 中键" accessory:mouseSwitch handler:nil];
+    [self.toolsContentStack addArrangedSubview:[self sheetGroupWithRows:@[gameRow, touchRow, mouseRow]]];
+
+    [self addSectionLabel:@"更多" toStack:self.toolsContentStack];
+    NSArray<NSArray<NSString *> *> *items = @[
+        @[@"画质", [self qualitySummary], @"quality"],
+        @[@"屏幕", [self screenSummary], @"screen"],
+        @[@"外设", [self peripheralSummary], @"peripheral"],
+        @[@"安全", @"锁定、剪贴板与系统快捷键", @"security"],
+        @[@"工具", @"文件、键盘与快捷操作", @"tools"],
+        @[@"更多", @"关于与断开连接", @"more"],
+    ];
+    NSMutableArray<UIView *> *rows = [NSMutableArray array];
+    for (NSArray<NSString *> *item in items) {
+        NSString *page = item[2];
+        LDSheetRow *row = [self sheetRowWithTitle:item[0] subtitle:item[1] accessory:nil handler:^{
+            weakSelf.toolsPage = page;
+            [weakSelf renderControlPage];
+        }];
+        [rows addObject:row];
+    }
+    [self.toolsContentStack addArrangedSubview:[self sheetGroupWithRows:rows]];
+}
+
+- (NSString *)qualitySummary {
+    return [NSString stringWithFormat:@"%@ · %ld 帧", [self qualityLabelForNet:self.currentQuality], (long)self.currentFps];
+}
+
+- (NSString *)resolutionLabel:(NSString *)value {
+    if ([value isEqualToString:@"4k"]) return @"4K";
+    if ([value isEqualToString:@"1440p"]) return @"2K";
+    if ([value isEqualToString:@"1080p"]) return @"1080p";
+    if ([value isEqualToString:@"720p"]) return @"720p";
+    if ([value isEqualToString:@"540p"]) return @"540p";
+    return @"原始";
+}
+
+- (NSString *)screenSummary {
+    return [NSString stringWithFormat:@"%@ · %@", [self resolutionLabel:self.currentResolution], [self rotationModeLabel]];
+}
+
+- (NSString *)peripheralSummary {
+    return [NSString stringWithFormat:@"游戏模式%@ · %@", self.gameMode ? @"开" : @"关", self.pointerMode ? @"鼠标指针" : @"屏幕触控"];
+}
+
+- (void)buildQualityPage {
+    __weak typeof(self) weakSelf = self;
+    [self addSectionLabel:@"帧率与画面" toStack:self.toolsContentStack];
+    NSArray<NSString *> *fpsLabels = @[@"60 帧", @"90 帧", @"120 帧", @"144 帧", @"165 帧", @"180 帧", @"240 帧"];
+    NSArray<NSString *> *fpsValues = @[@"60", @"90", @"120", @"144", @"165", @"180", @"240"];
+    [self.toolsContentStack addArrangedSubview:[self sheetChipRow:fpsLabels values:fpsValues selected:[NSString stringWithFormat:@"%ld", (long)self.currentFps] handler:^(NSString *value) {
+        NSInteger fps = [value integerValue];
+        if ([[LanDeskSession sharedSession] setFps:fps]) {
+            weakSelf.currentFps = fps;
+            [weakSelf renderControlPage];
+            [weakSelf showHint:[NSString stringWithFormat:@"已切换 %ld FPS", (long)fps]];
+        }
+    }]];
+
+    [self addSectionLabel:@"预设画质" toStack:self.toolsContentStack];
+    NSArray<NSString *> *qualityLabels = @[@"流畅 2M", @"均衡 4M", @"高清 8M", @"超清 14M", @"原画 30M"];
+    NSArray<NSString *> *qualityValues = @[@"low", @"medium", @"high", @"ultra", @"original"];
+    [self.toolsContentStack addArrangedSubview:[self sheetChipRow:qualityLabels values:qualityValues selected:self.currentQuality handler:^(NSString *value) {
+        weakSelf.currentQuality = value;
+        weakSelf.netQuality = value;
+        [[LanDeskSession sharedSession] setVideoQuality:value];
+        [weakSelf renderControlPage];
+        [weakSelf showHint:[NSString stringWithFormat:@"画质：%@", [weakSelf qualityLabelForNet:value]]];
+    }]];
+
+    [self addSectionLabel:@"色彩模式" toStack:self.toolsContentStack];
+    LDSheetSegmented *colorSeg = [self sheetSegmented:@[@"常规 4:2:0", @"真彩 4:4:4"] selected:[self.currentColorMode isEqualToString:@"444"] ? 1 : 0 handler:^(NSInteger index) {
+        weakSelf.currentColorMode = index == 1 ? @"444" : @"420";
+        [[LanDeskSession sharedSession] setVideo:@"color_mode" value:weakSelf.currentColorMode];
+        [weakSelf renderControlPage];
+        [weakSelf showHint:index == 1 ? @"色彩：真彩 4:4:4" : @"色彩：常规 4:2:0"];
+    }];
+    colorSeg.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.toolsContentStack addArrangedSubview:colorSeg];
+
+    [self addSectionLabel:@"分辨率" toStack:self.toolsContentStack];
+    NSArray<NSString *> *resLabels = @[@"原始", @"4K", @"2K", @"1080p", @"720p", @"540p"];
+    NSArray<NSString *> *resValues = @[@"native", @"4k", @"1440p", @"1080p", @"720p", @"540p"];
+    [self.toolsContentStack addArrangedSubview:[self sheetChipRow:resLabels values:resValues selected:self.currentResolution handler:^(NSString *value) {
+        weakSelf.currentResolution = value;
+        [[LanDeskSession sharedSession] setVideo:@"resolution" value:value];
+        [weakSelf renderControlPage];
+        [weakSelf showHint:[NSString stringWithFormat:@"分辨率：%@", [weakSelf resolutionLabel:value]]];
+    }]];
+
+    [self addSectionLabel:@"视频编码" toStack:self.toolsContentStack];
+    LDSheetSegmented *codecSeg = [self sheetSegmented:@[@"标准 H.264", @"图片 JPEG"] selected:[self.currentCodec isEqualToString:@"jpeg"] ? 1 : 0 handler:^(NSInteger index) {
+        weakSelf.currentCodec = index == 0 ? @"h264" : @"jpeg";
+        [[LanDeskSession sharedSession] setVideo:@"codec" value:weakSelf.currentCodec];
+        [weakSelf renderControlPage];
+        [weakSelf showHint:index == 0 ? @"编码：H.264" : @"编码：JPEG"];
+    }];
+    codecSeg.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.toolsContentStack addArrangedSubview:codecSeg];
+
+    LDSheetSwitch *hwSwitch = [self sheetSwitch:self.hardwareEncoding handler:^(BOOL on) {
+        weakSelf.hardwareEncoding = on;
+        [[LanDeskSession sharedSession] setVideo:@"hardware" value:@(on)];
+        [weakSelf showHint:on ? @"已开启硬件编码" : @"已关闭硬件编码"];
+    }];
+    LDSheetRow *hwRow = [self sheetRowWithTitle:@"硬件编码" subtitle:@"优先使用显卡编码，失败时自动回退软件编码" accessory:hwSwitch handler:nil];
+    [self.toolsContentStack addArrangedSubview:[self sheetGroupWithRows:@[hwRow]]];
+}
+
+- (UIView *)sheetZoomStepper {
+    UIView *holder = [[UIView alloc] init];
+    holder.translatesAutoresizingMaskIntoConstraints = NO;
+    UIStackView *stack = [[UIStackView alloc] init];
+    stack.axis = UILayoutConstraintAxisHorizontal;
+    stack.spacing = 8.0;
+    stack.alignment = UIStackViewAlignmentCenter;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [holder addSubview:stack];
+    __weak typeof(self) weakSelf = self;
+    LDSheetButton *minus = [[LDSheetButton alloc] init];
+    [minus setTitle:@"−" forState:UIControlStateNormal];
+    [minus setTitleColor:ldColor(0xFFFFFF) forState:UIControlStateNormal];
+    minus.titleLabel.font = [UIFont systemFontOfSize:18 weight:UIFontWeightSemibold];
+    minus.backgroundColor = ldColor(0x3A3A3C);
+    minus.layer.cornerRadius = 15.0;
+    [minus.widthAnchor constraintEqualToConstant:30.0].active = YES;
+    [minus.heightAnchor constraintEqualToConstant:30.0].active = YES;
+    minus.onTap = ^{
+        [weakSelf.remoteView zoomOut];
+        [weakSelf renderControlPage];
+    };
+    UILabel *value = [self sheetLabel:[NSString stringWithFormat:@"%ld%%", (long)llround(weakSelf.remoteView.zoom * 100.0)] size:13 weight:UIFontWeightSemibold color:ldColor(0xFFFFFF)];
+    value.textAlignment = NSTextAlignmentCenter;
+    [value.widthAnchor constraintEqualToConstant:48.0].active = YES;
+    LDSheetButton *plus = [[LDSheetButton alloc] init];
+    [plus setTitle:@"+" forState:UIControlStateNormal];
+    [plus setTitleColor:ldColor(0xFFFFFF) forState:UIControlStateNormal];
+    plus.titleLabel.font = [UIFont systemFontOfSize:18 weight:UIFontWeightSemibold];
+    plus.backgroundColor = ldColor(0x3A3A3C);
+    plus.layer.cornerRadius = 15.0;
+    [plus.widthAnchor constraintEqualToConstant:30.0].active = YES;
+    [plus.heightAnchor constraintEqualToConstant:30.0].active = YES;
+    plus.onTap = ^{
+        [weakSelf.remoteView zoomIn];
+        [weakSelf renderControlPage];
+    };
+    [stack addArrangedSubview:minus];
+    [stack addArrangedSubview:value];
+    [stack addArrangedSubview:plus];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.topAnchor constraintEqualToAnchor:holder.topAnchor],
+        [stack.bottomAnchor constraintEqualToAnchor:holder.bottomAnchor],
+        [stack.leadingAnchor constraintEqualToAnchor:holder.leadingAnchor],
+        [stack.trailingAnchor constraintEqualToAnchor:holder.trailingAnchor],
+    ]];
+    return holder;
+}
+
+- (void)buildScreenPage {
+    __weak typeof(self) weakSelf = self;
+    [self addSectionLabel:@"显示" toStack:self.toolsContentStack];
+    NSArray<NSString *> *resLabels = @[@"原始", @"4K", @"2K", @"1080p", @"720p", @"540p"];
+    NSArray<NSString *> *resValues = @[@"native", @"4k", @"1440p", @"1080p", @"720p", @"540p"];
+    [self.toolsContentStack addArrangedSubview:[self sheetChipRow:resLabels values:resValues selected:self.currentResolution handler:^(NSString *value) {
+        weakSelf.currentResolution = value;
+        [[LanDeskSession sharedSession] setVideo:@"resolution" value:value];
+        [weakSelf renderControlPage];
+        [weakSelf showHint:[NSString stringWithFormat:@"分辨率：%@", [weakSelf resolutionLabel:value]]];
+    }]];
+    LDSheetRow *zoomRow = [self sheetRowWithTitle:@"画面缩放" subtitle:[NSString stringWithFormat:@"当前 %ld%%", (long)llround(self.remoteView.zoom * 100.0)] accessory:[self sheetZoomStepper] handler:nil];
+    [self.toolsContentStack addArrangedSubview:[self sheetGroupWithRows:@[zoomRow]]];
+
+    [self addSectionLabel:@"旋转" toStack:self.toolsContentStack];
+    LDSheetSegmented *rotationSeg = [self sheetSegmented:@[@"跟随系统", @"锁定横屏", @"锁定竖屏"] selected:[self rotationMode] handler:^(NSInteger index) {
+        [[NSUserDefaults standardUserDefaults] setInteger:index forKey:@"viewer_rotation_mode"];
+        [[NSUserDefaults standardUserDefaults] synchronize];
+        [weakSelf applyRotationMode];
+        [weakSelf renderControlPage];
+        [weakSelf showHint:[NSString stringWithFormat:@"屏幕方向：%@", [weakSelf rotationModeLabel]]];
+    }];
+    rotationSeg.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.toolsContentStack addArrangedSubview:rotationSeg];
+
+    [self addSectionLabel:@"多显示屏" toStack:self.toolsContentStack];
+    if (self.monitorCount > 1) {
+        NSMutableArray<NSString *> *labels = [NSMutableArray array];
+        NSMutableArray<NSString *> *values = [NSMutableArray array];
+        for (NSInteger i = 0; i < self.monitorCount; i++) {
+            [labels addObject:[NSString stringWithFormat:@"显示屏 %ld", (long)(i + 1)]];
+            [values addObject:[NSString stringWithFormat:@"%ld", (long)i]];
+        }
+        [self.toolsContentStack addArrangedSubview:[self sheetChipRow:labels values:values selected:[NSString stringWithFormat:@"%ld", (long)self.currentMonitor] handler:^(NSString *value) {
+            weakSelf.currentMonitor = [value integerValue];
+            [[LanDeskSession sharedSession] setMonitor:weakSelf.currentMonitor];
+            [weakSelf renderControlPage];
+            [weakSelf showHint:[NSString stringWithFormat:@"已切换显示屏 %ld", (long)(weakSelf.currentMonitor + 1)]];
+        }]];
+    } else {
+        LDSheetRow *monitorRow = [self sheetRowWithTitle:@"显示屏 1" subtitle:@"当前只有 1 个显示屏" accessory:nil handler:nil];
+        [self.toolsContentStack addArrangedSubview:[self sheetGroupWithRows:@[monitorRow]]];
+    }
+
+    [self addSectionLabel:@"刷新率" toStack:self.toolsContentStack];
+    NSArray<NSString *> *fpsLabels = @[@"60 帧", @"90 帧", @"120 帧", @"144 帧", @"165 帧", @"180 帧", @"240 帧"];
+    NSArray<NSString *> *fpsValues = @[@"60", @"90", @"120", @"144", @"165", @"180", @"240"];
+    [self.toolsContentStack addArrangedSubview:[self sheetChipRow:fpsLabels values:fpsValues selected:[NSString stringWithFormat:@"%ld", (long)self.currentFps] handler:^(NSString *value) {
+        NSInteger fps = [value integerValue];
+        if ([[LanDeskSession sharedSession] setFps:fps]) {
+            weakSelf.currentFps = fps;
+            [weakSelf renderControlPage];
+            [weakSelf showHint:[NSString stringWithFormat:@"已切换 %ld FPS", (long)fps]];
+        }
+    }]];
+}
+
+- (void)buildPeripheralPage {
+    __weak typeof(self) weakSelf = self;
+    [self addSectionLabel:@"输入设备" toStack:self.toolsContentStack];
+    LDSheetRow *keyboardRow = [self sheetRowWithTitle:@"键盘" subtitle:@"打开手机键盘或电脑键盘" accessory:nil handler:^{
+        [weakSelf dismissControlSheet];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.22 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [weakSelf showKeyboardInput];
+        });
+    }];
+    LDSheetSegmented *touchSeg = [self sheetSegmented:@[@"屏幕触控", @"鼠标指针"] selected:self.pointerMode ? 1 : 0 handler:^(NSInteger index) {
+        weakSelf.pointerMode = index == 1;
+        weakSelf.remoteView.pointerMode = weakSelf.pointerMode;
+        [weakSelf renderControlPage];
+        [weakSelf showHint:weakSelf.pointerMode ? @"鼠标指针模式" : @"屏幕触控模式"];
+    }];
+    LDSheetRow *touchRow = [self sheetRowWithTitle:@"触控方式" subtitle:self.pointerMode ? @"拖动移动指针，点击执行左键" : @"点哪里就点哪里，直接触控屏幕" accessory:touchSeg handler:nil];
+    LDSheetSwitch *mouseSwitch = [self sheetSwitch:self.mouseButtonsVisible handler:^(BOOL on) {
+        weakSelf.mouseButtonsVisible = on;
+        [weakSelf updateMouseButtonsVisibility];
+    }];
+    LDSheetRow *mouseRow = [self sheetRowWithTitle:@"显示鼠标按键" subtitle:@"在画面右下角显示左键 / 右键 / 中键" accessory:mouseSwitch handler:nil];
+    [self.toolsContentStack addArrangedSubview:[self sheetGroupWithRows:@[keyboardRow, touchRow, mouseRow]]];
+
+    [self addSectionLabel:@"游戏与手柄" toStack:self.toolsContentStack];
+    LDSheetSwitch *gameSwitch = [self sheetSwitch:self.gameMode handler:^(BOOL on) {
+        if (on != weakSelf.gameMode) {
+            [weakSelf toggleGameMode];
+        }
+        [weakSelf renderControlPage];
+    }];
+    LDSheetRow *gameRow = [self sheetRowWithTitle:@"游戏模式" subtitle:@"低延迟 + 全画质 + 手柄输入" accessory:gameSwitch handler:nil];
+    LDSheetRow *padRow = [self sheetRowWithTitle:@"手柄状态" subtitle:self.gamepadAvailable ? @"已检测到手柄，可直接使用" : @"未检测到手柄" accessory:nil handler:nil];
+    [self.toolsContentStack addArrangedSubview:[self sheetGroupWithRows:@[gameRow, padRow]]];
+}
+
+- (void)buildSecurityPage {
+    __weak typeof(self) weakSelf = self;
+    [self addSectionLabel:@"安全" toStack:self.toolsContentStack];
+    LDSheetRow *lockRow = [self sheetRowWithTitle:@"锁定电脑" subtitle:@"立即锁定远端 Windows 桌面" accessory:nil handler:^{
+        [[LanDeskSession sharedSession] sendCombo:@[@"win", @"l"]];
+    }];
+    LDSheetRow *taskRow = [self sheetRowWithTitle:@"任务管理器" subtitle:@"打开远端任务管理器" accessory:nil handler:^{
+        [[LanDeskSession sharedSession] sendCombo:@[@"ctrl", @"shift", @"esc"]];
+    }];
+    LDSheetRow *closeRow = [self sheetRowWithTitle:@"关闭窗口" subtitle:@"向当前窗口发送 Alt+F4" accessory:nil handler:^{
+        [[LanDeskSession sharedSession] sendCombo:@[@"alt", @"f4"]];
+    }];
+    LDSheetSwitch *clipSwitch = [self sheetSwitch:self.clipboardSyncEnabled handler:^(BOOL on) {
+        weakSelf.clipboardSyncEnabled = on;
+        [weakSelf showHint:on ? @"已开启剪贴板同步" : @"已关闭剪贴板同步"];
+    }];
+    LDSheetRow *clipRow = [self sheetRowWithTitle:@"同步剪贴板" subtitle:@"本机与电脑复制粘贴自动同步" accessory:clipSwitch handler:nil];
+    [self.toolsContentStack addArrangedSubview:[self sheetGroupWithRows:@[lockRow, taskRow, closeRow, clipRow]]];
+
+    [self addSectionLabel:@"系统快捷操作" toStack:self.toolsContentStack];
+    NSArray<NSArray<NSString *> *> *shortcuts = @[
+        @[@"发送开始键", @"Win", @"win"],
+        @[@"退出键", @"Esc", @"esc"],
+        @[@"制表键", @"Tab", @"tab"],
+        @[@"回车", @"Enter", @"enter"],
+        @[@"退格", @"Backspace", @"backspace"],
+        @[@"截图", @"Print Screen", @"printscreen"],
+    ];
+    NSMutableArray<UIView *> *rows = [NSMutableArray array];
+    for (NSArray<NSString *> *item in shortcuts) {
+        NSString *key = item[2];
+        LDSheetRow *row = [self sheetRowWithTitle:item[0] subtitle:item[1] accessory:nil handler:^{
+            [[LanDeskSession sharedSession] sendKey:@"tap" key:key];
+        }];
+        [rows addObject:row];
+    }
+    NSArray<NSArray<NSString *> *> *combos = @[
+        @[@"切换输入法", @"Win + Space", @"win,space"],
+        @[@"运行", @"Win + R", @"win,r"],
+        @[@"文件资源管理器", @"Win + E", @"win,e"],
+        @[@"显示桌面", @"Win + D", @"win,d"],
+        @[@"切换窗口", @"Alt + Tab", @"alt,tab"],
+    ];
+    for (NSArray<NSString *> *item in combos) {
+        NSArray<NSString *> *keys = [item[2] componentsSeparatedByString:@","];
+        LDSheetRow *row = [self sheetRowWithTitle:item[0] subtitle:item[1] accessory:nil handler:^{
+            [[LanDeskSession sharedSession] sendCombo:keys];
+        }];
+        [rows addObject:row];
+    }
+    [self.toolsContentStack addArrangedSubview:[self sheetGroupWithRows:rows]];
+}
+
+- (void)buildToolsPage {
+    __weak typeof(self) weakSelf = self;
+    [self addSectionLabel:@"文件与剪贴板" toStack:self.toolsContentStack];
+    LDSheetRow *fileRow = [self sheetRowWithTitle:@"发送文件到电脑" subtitle:@"选择本机文件并传输到远端" accessory:nil handler:^{
+        [weakSelf dismissControlSheet];
+        [weakSelf pickFiles];
+    }];
+    NSArray<NSArray<NSString *> *> *clipItems = @[
+        @[@"复制", @"Ctrl + C", @"ctrl,c"],
+        @[@"粘贴", @"Ctrl + V", @"ctrl,v"],
+        @[@"剪切", @"Ctrl + X", @"ctrl,x"],
+        @[@"撤销", @"Ctrl + Z", @"ctrl,z"],
+        @[@"全选", @"Ctrl + A", @"ctrl,a"],
+        @[@"保存", @"Ctrl + S", @"ctrl,s"],
+    ];
+    NSMutableArray<UIView *> *clipRows = [NSMutableArray arrayWithObject:fileRow];
+    for (NSArray<NSString *> *item in clipItems) {
+        NSArray<NSString *> *keys = [item[2] componentsSeparatedByString:@","];
+        LDSheetRow *row = [self sheetRowWithTitle:item[0] subtitle:item[1] accessory:nil handler:^{
+            [[LanDeskSession sharedSession] sendCombo:keys];
+        }];
+        [clipRows addObject:row];
+    }
+    [self.toolsContentStack addArrangedSubview:[self sheetGroupWithRows:clipRows]];
+
+    [self addSectionLabel:@"画面与键盘" toStack:self.toolsContentStack];
+    LDSheetRow *zoomRow = [self sheetRowWithTitle:@"画面缩放" subtitle:@"放大、缩小或还原画面" accessory:nil handler:^{
+        weakSelf.toolsPage = @"screen";
+        [weakSelf renderControlPage];
+    }];
+    LDSheetRow *keyboardRow = [self sheetRowWithTitle:@"键盘" subtitle:@"打开手机键盘或电脑键盘" accessory:nil handler:^{
+        [weakSelf dismissControlSheet];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.22 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [weakSelf showKeyboardInput];
+        });
+    }];
+    LDSheetRow *qualityRow = [self sheetRowWithTitle:@"画质与帧率" subtitle:[self qualitySummary] accessory:nil handler:^{
+        weakSelf.toolsPage = @"quality";
+        [weakSelf renderControlPage];
+    }];
+    [self.toolsContentStack addArrangedSubview:[self sheetGroupWithRows:@[zoomRow, keyboardRow, qualityRow]]];
+}
+
+- (void)buildMorePage {
+    __weak typeof(self) weakSelf = self;
+    [self addSectionLabel:@"关于" toStack:self.toolsContentStack];
+    LDSheetRow *aboutRow = [self sheetRowWithTitle:@"蓝桌 LanDesk" subtitle:@"版本 2.4.0" accessory:nil handler:nil];
+    LDSheetRow *secureRow = [self sheetRowWithTitle:@"安全连接" subtitle:@"支持 TLS 加密与本地密码验证" accessory:nil handler:nil];
+    [self.toolsContentStack addArrangedSubview:[self sheetGroupWithRows:@[aboutRow, secureRow]]];
+
+    [self addSectionLabel:@"连接" toStack:self.toolsContentStack];
+    LDSheetRow *backRow = [self sheetRowWithTitle:@"返回操作面板" subtitle:@"回到快捷操作" accessory:nil handler:^{
+        weakSelf.toolsPage = @"root";
+        [weakSelf renderControlPage];
+    }];
+    LDSheetRow *disconnectRow = [self sheetRowWithTitle:@"断开连接" subtitle:@"退出远控并返回设备列表" accessory:nil handler:^{
+        [weakSelf dismissControlSheet];
+        [weakSelf disconnectAndFinish];
+    }];
+    [self.toolsContentStack addArrangedSubview:[self sheetGroupWithRows:@[backRow, disconnectRow]]];
+}
+
+- (void)buildMouseButtonsBar {
+    UIView *bar = [[UIView alloc] init];
+    bar.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.94];
+    bar.layer.cornerRadius = 22.0;
+    bar.layer.masksToBounds = YES;
+    bar.hidden = YES;
+    bar.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:bar];
+    self.mouseButtonsBar = bar;
+    UIStackView *stack = [[UIStackView alloc] init];
+    stack.axis = UILayoutConstraintAxisHorizontal;
+    stack.spacing = 6.0;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [bar addSubview:stack];
+    __weak typeof(self) weakSelf = self;
+    NSArray<NSArray<NSString *> *> *buttons = @[
+        @[@"左键", @"left"],
+        @[@"右键", @"right"],
+        @[@"中键", @"middle"],
+    ];
+    for (NSArray<NSString *> *item in buttons) {
+        NSString *buttonName = item[1];
+        LDSheetButton *button = [[LDSheetButton alloc] init];
+        [button setTitle:item[0] forState:UIControlStateNormal];
+        [button setTitleColor:ldColor(0xFFFFFF) forState:UIControlStateNormal];
+        button.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+        button.backgroundColor = ldColor(0x2C2C2E);
+        button.layer.cornerRadius = 16.0;
+        [button.widthAnchor constraintEqualToConstant:64.0].active = YES;
+        [button.heightAnchor constraintEqualToConstant:40.0].active = YES;
+        button.onTap = ^{
+            RemoteView *view = weakSelf.remoteView;
+            [[LanDeskSession sharedSession] sendMouseButton:@"click" button:buttonName x:view.cursorX y:view.cursorY];
+        };
+        [stack addArrangedSubview:button];
+    }
+    [NSLayoutConstraint activateConstraints:@[
+        [bar.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-12.0],
+        [bar.bottomAnchor constraintEqualToAnchor:self.bottomBar.topAnchor constant:-8.0],
+        [bar.heightAnchor constraintEqualToConstant:44.0],
+        [stack.topAnchor constraintEqualToAnchor:bar.topAnchor constant:2.0],
+        [stack.bottomAnchor constraintEqualToAnchor:bar.bottomAnchor constant:-2.0],
+        [stack.leadingAnchor constraintEqualToAnchor:bar.leadingAnchor constant:4.0],
+        [stack.trailingAnchor constraintEqualToAnchor:bar.trailingAnchor constant:-4.0],
+    ]];
+}
+
+- (void)updateMouseButtonsVisibility {
+    if (self.mouseButtonsBar == nil) {
+        return;
+    }
+    BOOL show = self.mouseButtonsVisible && (self.keyboardBar == nil || self.keyboardBar.hidden);
+    self.mouseButtonsBar.hidden = !show;
+    if (show) {
+        [self.view bringSubviewToFront:self.mouseButtonsBar];
+    }
+}
+
 
 @end

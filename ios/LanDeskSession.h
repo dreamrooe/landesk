@@ -35,6 +35,13 @@ typedef NS_ENUM(NSInteger, LDSessionState) {
 @property(nonatomic, assign) BOOL gamepadAvailable;
 @property(nonatomic, assign) NSInteger targetFps;
 @property(nonatomic, copy) NSString *quality;
+@property(nonatomic, copy) NSString *resolution;
+@property(nonatomic, copy) NSString *colorMode;
+@property(nonatomic, assign) BOOL hardware;
+@property(nonatomic, assign) NSInteger bitrateKbps;
+@property(nonatomic, assign) NSInteger customCrf;
+@property(nonatomic, assign) NSInteger monitor;
+@property(nonatomic, assign) NSInteger monitorCount;
 @end
 
 @class LanDeskSession;
@@ -94,6 +101,8 @@ typedef NS_ENUM(NSInteger, LDSessionState) {
 - (void)sendGamepadButtons:(NSDictionary<NSString *, NSNumber *> *)buttons axes:(NSDictionary<NSString *, NSNumber *> *)axes;
 - (void)sendPing;
 - (void)setVideoQuality:(NSString *)quality;
+- (void)setVideo:(NSString *)key value:(id)value;
+- (void)setMonitor:(NSInteger)monitor;
 - (void)sendWheel:(NSInteger)delta;
 - (void)sendKey:(NSString *)action key:(NSString *)key;
 - (void)sendCombo:(NSArray<NSString *> *)keys;

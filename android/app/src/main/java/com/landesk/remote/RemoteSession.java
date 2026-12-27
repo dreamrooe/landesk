@@ -117,6 +117,14 @@ public final class RemoteSession {
         public boolean gamepadAvailable = false;
         public int targetFps = Protocol.DEFAULT_FPS;
         public String quality = "high";
+        public String qualityPreset = "high";
+        public String resolution = "native";
+        public String colorMode = "420";
+        public boolean hardware = true;
+        public int bitrateKbps = 0;
+        public int customCrf = 20;
+        public int monitor = 0;
+        public int monitorCount = 1;
     }
 
     private static final class FrameData {
@@ -515,6 +523,29 @@ public final class RemoteSession {
                 }
                 break;
             }
+            case "video_changed": {
+                HelloInfo current = info;
+                if (current != null) {
+                    current.qualityPreset = message.optString("quality", current.qualityPreset);
+                    current.resolution = message.optString("resolution", current.resolution);
+                    current.colorMode = message.optString("color_mode", current.colorMode);
+                    current.hardware = message.optBoolean("hardware", current.hardware);
+                    current.bitrateKbps = message.optInt("bitrate_kbps", current.bitrateKbps);
+                    current.customCrf = message.optInt("custom_crf", current.customCrf);
+                    String codec = message.optString("codec", current.codec);
+                    if ("h264".equals(codec) || "jpeg".equals(codec)) {
+                        current.codec = codec;
+                    }
+                }
+                break;
+            }
+            case "monitor_changed": {
+                HelloInfo current = info;
+                if (current != null) {
+                    current.monitor = message.optInt("monitor", current.monitor);
+                }
+                break;
+            }
             case "mode_changed": {
                 final String mode = "control".equals(message.optString("mode", "")) ? "control" : "view";
                 final String reason = message.optString("reason", "");
@@ -695,6 +726,15 @@ public final class RemoteSession {
         hello.gamepadAvailable = message.optBoolean("gamepad_available", false);
         hello.targetFps = message.optInt("target_fps", hello.fps);
         hello.quality = message.optString("quality", "high");
+        hello.qualityPreset = message.optString("quality_preset", "high");
+        hello.resolution = message.optString("resolution", "native");
+        hello.colorMode = message.optString("color_mode", "420");
+        hello.hardware = message.optBoolean("hardware", true);
+        hello.bitrateKbps = message.optInt("bitrate_kbps", 0);
+        hello.customCrf = message.optInt("custom_crf", 20);
+        hello.monitor = message.optInt("monitor", 0);
+        org.json.JSONArray monitors = message.optJSONArray("monitors");
+        hello.monitorCount = monitors != null ? Math.max(1, monitors.length()) : 1;
         return hello;
     }
 
@@ -1162,10 +1202,38 @@ public final class RemoteSession {
     }
 
     public void setVideoQuality(String quality) {
+        setVideo("quality", quality);
+    }
+
+    public void setVideo(String key, Object value) {
         try {
             JSONObject obj = new JSONObject();
             obj.put("type", "set_video");
-            obj.put("quality", quality);
+            obj.put(key, value);
+            send(obj);
+        } catch (JSONException ignored) {
+        }
+    }
+
+    public void setVideoSettings(String quality, String resolution, String codec, String colorMode, boolean hardware) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("type", "set_video");
+            if (quality != null) obj.put("quality", quality);
+            if (resolution != null) obj.put("resolution", resolution);
+            if (codec != null) obj.put("codec", codec);
+            if (colorMode != null) obj.put("color_mode", colorMode);
+            obj.put("hardware", hardware);
+            send(obj);
+        } catch (JSONException ignored) {
+        }
+    }
+
+    public void setMonitor(int monitor) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("type", "set_monitor");
+            obj.put("monitor", Math.max(0, monitor));
             send(obj);
         } catch (JSONException ignored) {
         }

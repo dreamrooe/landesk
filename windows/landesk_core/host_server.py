@@ -255,7 +255,7 @@ class HostServer:
         self._injector = injector or InputInjector()
         self._gamepad = GamepadInjector()
         default_capturer = capturer is None
-        self._capturer = capturer or ScreenCapturer(quality=90, subsampling=2)
+        self._capturer = capturer or ScreenCapturer(quality=90, subsampling=2, draw_cursor=False)
         self._bind_host = bind_host
         self._receive_root = Path(receive_root) if receive_root is not None else receive_dir()
         self._receive_root.mkdir(parents=True, exist_ok=True)
@@ -1102,7 +1102,7 @@ class HostServer:
         frame_h = max(1, round(vh * scale))
         cx, cy = get_cursor_pos()
         cursor_visible, cursor_x, cursor_y, cursor_clipped = get_cursor_state()
-        cursor_relative = (not cursor_visible) or cursor_clipped
+        cursor_relative = not cursor_visible
         hello = {
             "type": "hello_ok",
             "client_id": client_id,
@@ -1447,7 +1447,7 @@ class HostServer:
                 payload = {
                     "type": "cursor_state",
                     "visible": bool(visible),
-                    "relative": bool((not visible) or clipped),
+                    "relative": bool(not visible),
                     "x": round(clamp01((cx - vx) / float(vw or 1)), 5),
                     "y": round(clamp01((cy - vy) / float(vh or 1)), 5),
                 }
@@ -1596,8 +1596,18 @@ class HostServer:
                     client.custom_crf = max(12, min(40, int(message.get("custom_crf") or 20)))
                 except (TypeError, ValueError):
                     pass
-            if client.resolution != old_resolution:
-                self._apply_capture_settings()
+            self._apply_capture_settings()
+            if client.codec != "jpeg":
+                client.needs_keyframe = True
+                if client.frame_queue is not None:
+                    while not client.frame_queue.empty():
+                        try:
+                            client.frame_queue.get_nowait()
+                        except asyncio.QueueEmpty:
+                            break
+                with self._h264_lock:
+                    for encoder in self._encoders.values():
+                        encoder.force_keyframe()
             self._publish_clients()
             try:
                 await self._send_json(client, {
