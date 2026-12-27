@@ -222,7 +222,7 @@ static UIColor *ldColor(uint32_t hex) {
     [heroStack addArrangedSubview:subtitle];
     UILabel *note = [self labelWithText:@"仅作为控制端，不能被其他设备控制 · 支持控制 / 仅观看" size:12 weight:UIFontWeightRegular color:[UIColor colorWithWhite:1.0 alpha:0.82]];
     [heroStack addArrangedSubview:note];
-    UILabel *version = [self labelWithText:@"v2.1.2 · 控制端" size:11 weight:UIFontWeightSemibold color:[UIColor colorWithWhite:1.0 alpha:0.72]];
+    UILabel *version = [self labelWithText:@"v2.1.3 · 控制端" size:11 weight:UIFontWeightSemibold color:[UIColor colorWithWhite:1.0 alpha:0.72]];
     [heroStack addArrangedSubview:version];
 
     self.statusLabel = [self labelWithText:@"未连接" size:14 weight:UIFontWeightSemibold color:ldColor(0x8E8E93)];
