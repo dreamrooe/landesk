@@ -333,3 +333,38 @@ def set_clipboard_text(text: str) -> bool:
                 user32.CloseClipboard()
         time.sleep(0.03)
     return False
+
+
+def set_app_user_model_id(app_id: str = "LanDesk.Remote") -> None:
+    """Group all LanDesk windows under one taskbar icon so hover shows previews."""
+    try:
+        shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+        fn = shell32.SetCurrentProcessExplicitAppUserModelID
+        fn.argtypes = [wintypes.LPCWSTR]
+        fn.restype = ctypes.c_long
+        fn(app_id)
+    except Exception:
+        pass
+
+
+def ensure_taskbar_window(win) -> Optional[int]:
+    """Make a borderless Tk window appear in the taskbar / Alt+Tab / hover previews."""
+    try:
+        import win32con
+        import win32gui
+
+        hwnd = win32gui.GetAncestor(win.winfo_id(), win32con.GA_ROOT)
+        if not hwnd:
+            return None
+        ex = win32gui.GetWindowLong(hwnd, win32con.GWL_EXSTYLE)
+        ex = (ex | win32con.WS_EX_APPWINDOW) & ~win32con.WS_EX_TOOLWINDOW
+        win32gui.SetWindowLong(hwnd, win32con.GWL_EXSTYLE, ex)
+        try:
+            win32gui.SetWindowLong(hwnd, getattr(win32con, "GWL_HWNDPARENT", -8), 0)
+        except Exception:
+            pass
+        flags = win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOZORDER | win32con.SWP_FRAMECHANGED | win32con.SWP_SHOWWINDOW
+        win32gui.SetWindowPos(hwnd, 0, 0, 0, 0, 0, flags)
+        return hwnd
+    except Exception:
+        return None

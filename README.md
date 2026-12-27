@@ -1,10 +1,24 @@
-# 蓝桌局域网版（LanDesk LAN）v2.1.3
+# 蓝桌局域网版（LanDesk LAN）v2.2.0
 
 > **分支导航**：[主线总览](https://github.com/dreamrooe/landesk/blob/main/README.md) · [公网版 public](https://github.com/dreamrooe/landesk/tree/public) · [局域网版 lan](https://github.com/dreamrooe/landesk/tree/lan)
 
 蓝桌局域网版是独立的**局域网专用**分支（`lan`）：Windows 电脑可以作为**被控端**，也可以作为**控制端**（控制 / 仅观看）；安卓手机、安卓电视、iPhone / iPad 只能作为**控制端**，不能被其他设备控制。
 
 > 公网版在 `public` 分支，包含局域网版的全部功能，并额外支持公网 IPv6 直连、IPv6 地址复制/粘贴和加密提醒。局域网版只监听和显示局域网地址，不开放公网 IPv6 连接。
+
+## v2.2.0 新增与修复
+
+- **Windows 主界面重做**：主窗口改为无边框自定义窗口，白色顶栏（Logo、标题、版本/被控状态胶囊、设置、最小化、最大化、关闭），左侧白色“我的设备”栏 + 远控中心导航，右侧浅灰内容区；左右宽度按黄金比例（0.382 : 0.618）自动调整；支持拖动标题栏移动、8 方向自由缩放（最小 960×640）、最大化/还原和最小化到任务栏。
+- **任务栏缩略图**：主窗口与远控窗口设置独立 AppUserModelID 和任务栏窗口样式，最小化后悬停任务栏图标可预览主窗口与远程窗口缩略图。
+- **远控窗口 UU 远程风格**：顶部改为浅灰标签条 + 白色圆角当前标签，新增“显示屏 N（名称）”标签可直接切换显示器；右侧保留信号、会话时长、麦克风、浅蓝“控制中心”按钮和窗口按钮；控制中心、添加远程电脑对话框保持 iOS 浅色风格。
+- **鼠标无感出入**：鼠标进入远控画面时立即发送入口位置并隐藏本地光标，离开画面时发送边缘位置并恢复本地箭头，窗口化操作不再出现鼠标“卡在画面里”或双光标。
+- **画质档位修复与新增“原画”**：修复选择“超清”时编码器未按 CRF 重建导致画面无变化的问题；新增“原画（原始画质，几乎无损）”档位（H.264/HEVC/AV1 CRF 12、图片编码质量 100）；切换预设画质时自动清除旧的自定义码率上限，确保超清/原画立即生效。
+- **缩放性能优化**：远控画面解码结果缓存复用、Canvas 图片项复用、窗口/画布缩放期间跳过渲染并做 80ms/40ms 防抖；主界面圆角卡片重绘做 24ms 防抖，拖动缩放窗口更跟手。
+- **局域网版入口**：局域网版保留独立“局域网远控”入口，仅支持局域网 IPv4 地址与发现；公网版在 `public` 分支把公网/局域网入口合并为“远程控制”。
+- **iOS 远控黑屏修复**：修复 RemoteView 旧黑色 backing store 覆盖视频层导致进入远控后黑屏但鼠标可动的问题；网络信息面板改为透明背景纯文字（白字黑阴影、黄色警告、浅蓝“降低画质”），5 秒后自动隐藏，不稳定/连续卡顿时重新显示。
+- **手机端主界面重做**：安卓与 iOS 主界面改为“可控设备”标题 + “全部设备/仅在线”切换，在线设备与离线设备分组卡片（PC 图标、名称、地址、可控制/仅观看/离线徽标），底部“我的设备 / 远程协助 / 我的”三个标签；远程协助页保留手动 IP/端口/FPS/模式/连接；“我的”页显示版本、默认 FPS 与清除离线设备。
+- **手机端远控底部工具栏**：安卓与 iOS 远控界面底部新增黑色工具栏：展开所有窗口（Win+Tab）、显示桌面（Win+D）、键盘、操作；保留左上角“退出远控”和原有工具面板。
+- **版本号更新**：Windows、安卓、iOS 版本号统一更新为 2.2.0。
 
 ## v2.1.3 新增与修复
 
@@ -71,14 +85,14 @@
 
 ## 成品下载（GitHub Releases）
 
-成品不提交到源码仓库，局域网版放在 [Releases v2.1.3-lan](https://github.com/dreamrooe/landesk/releases/tag/v2.1.3-lan)：
+成品不提交到源码仓库，局域网版放在 [Releases v2.2.0-lan](https://github.com/dreamrooe/landesk/releases/tag/v2.2.0-lan)：
 
-- [LanDesk-Windows.exe](https://github.com/dreamrooe/landesk/releases/download/v2.1.3-lan/LanDesk-Windows.exe)：Windows 单文件程序（被控端 + 控制端 + 网页服务），Windows 10/11 x64。
-- [LanDesk-Android.apk](https://github.com/dreamrooe/landesk/releases/download/v2.1.3-lan/LanDesk-Android.apk)：安卓安装包（手机 + 电视通用）。
-- [LanDesk-iOS.ipa](https://github.com/dreamrooe/landesk/releases/download/v2.1.3-lan/LanDesk-iOS.ipa)：苹果控制端（TrollStore / 巨魔，iOS 14.0+，arm64）。
-- [allow_firewall.bat](https://github.com/dreamrooe/landesk/releases/download/v2.1.3-lan/allow_firewall.bat)：Windows 防火墙放行脚本（TCP 8765、UDP 8766、TCP 8767，专用网络和公用网络）。
-- [USAGE-zh.txt](https://github.com/dreamrooe/landesk/releases/download/v2.1.3-lan/USAGE-zh.txt)：简明使用说明。
-- [LanDesk-2.1.3-lan.zip](https://github.com/dreamrooe/landesk/releases/download/v2.1.3-lan/LanDesk-2.1.3-lan.zip)：以上文件打包合集。
+- [LanDesk-Windows.exe](https://github.com/dreamrooe/landesk/releases/download/v2.2.0-lan/LanDesk-Windows.exe)：Windows 单文件程序（被控端 + 控制端 + 网页服务），Windows 10/11 x64。
+- [LanDesk-Android.apk](https://github.com/dreamrooe/landesk/releases/download/v2.2.0-lan/LanDesk-Android.apk)：安卓安装包（手机 + 电视通用）。
+- [LanDesk-iOS.ipa](https://github.com/dreamrooe/landesk/releases/download/v2.2.0-lan/LanDesk-iOS.ipa)：苹果控制端（TrollStore / 巨魔，iOS 14.0+，arm64）。
+- [allow_firewall.bat](https://github.com/dreamrooe/landesk/releases/download/v2.2.0-lan/allow_firewall.bat)：Windows 防火墙放行脚本（TCP 8765、UDP 8766、TCP 8767，专用网络和公用网络）。
+- [USAGE-zh.txt](https://github.com/dreamrooe/landesk/releases/download/v2.2.0-lan/USAGE-zh.txt)：简明使用说明。
+- [LanDesk-2.2.0-lan.zip](https://github.com/dreamrooe/landesk/releases/download/v2.2.0-lan/LanDesk-2.2.0-lan.zip)：以上文件打包合集。
 
 源码在 `windows/`、`android/`、`ios/`；本地构建输出目录 `dist/` 已加入 `.gitignore`。
 
@@ -160,7 +174,7 @@
 - **输入 IPv6 地址连不上**：局域网版不开放公网 IPv6 直连，请改用局域网 IPv4 地址，或使用 `public` 公网版。
 - **连接被拒绝/超时**：确认被控已开启、网络地址/端口正确、防火墙放行；若被控开启密码/动态口令/审批，请在控制端“连接设置”填写对应信息（移动端不支持密码/动态口令/审批，请关闭或使用 Windows/网页控制端）；被控开启 TLS 加密时手机端会自动尝试 `wss://` 加密连接。
 - **远控打字错字**：Windows 控制端已改为 Unicode 文字直送；如果仍遇到输入法组合异常，请用“发送文字”批量发送。网页控制端已处理输入法组合输入。
-- **两个鼠标箭头**：被控端画面已包含远程光标，控制端不再显示本地箭头；如果仍看到两个箭头，请确认控制端和被控端都是 v2.1.3。
+- **两个鼠标箭头**：被控端画面已包含远程光标，控制端不再显示本地箭头；如果仍看到两个箭头，请确认控制端和被控端都是 v2.2.0。
 - **Ctrl+Alt+Del**：Windows 安全限制不允许普通应用模拟；请用“任务管理器”（Ctrl+Shift+Esc）。
 - **开始菜单键/切换窗口**：本地系统会拦截，请用工具栏/“更多”菜单/快捷键栏按钮。
 - **多显示器**：被控端枚举所有显示器；控制端工具栏或“更多”菜单选择显示器，鼠标坐标映射到所选显示器；网页端顶部下拉选择。默认显示器 1。
@@ -256,7 +270,7 @@ bash build_ios.sh
 - `python landesk.py --selftest` 通过：H.264/HEVC/AV1 编解码、Opus 编解码、动态口令、真实抓屏。
 - 局域网发现实测：修复后 Windows 客户端可发现同一局域网内已开启被控的电脑（此前因 `127.0.0.1` 的 ICMP 端口不可达导致接收循环提前退出）。
 - 界面截图检查：PC 端一控多标签栏、控制中心、添加远程电脑对话框、主界面均使用 iOS 浅色风格；主界面为白色顶栏、浅灰侧栏、蓝色胶囊导航、白色圆角卡片和蓝色按钮；连接信息为透明背景纯文字，不遮挡画面；截图使用示例设备名与示例画面，已脱敏。
-- 构建产物验证：局域网版 exe 仅监听 `0.0.0.0` 并通过 `--selftest`；Android APK 已签名（通用 `CN=LanDesk` 证书，versionName 2.1.3）；iOS IPA 为 2.1.3 / build 6。
+- 构建产物验证：局域网版 exe 仅监听 `0.0.0.0` 并通过 `--selftest`；Android APK 已签名（通用 `CN=LanDesk` 证书，versionName 2.2.0）；iOS IPA 为 2.2.0 / build 7。
 
 未在真实硬件上验证的项目：
 

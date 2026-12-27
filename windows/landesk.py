@@ -207,6 +207,8 @@ def main() -> None:
         args.host = args.host_addr
         raise SystemExit(_run_probe(args))
     set_dpi_awareness()
+    from landesk_core.winapi import set_app_user_model_id
+    set_app_user_model_id()
     try:
         from tkinterdnd2 import TkinterDnD
 

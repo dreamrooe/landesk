@@ -331,6 +331,7 @@ static NSString *ldFormatSize(int64_t size) {
 @property(nonatomic, strong, nullable) NSTimer *pingTimer;
 @property(nonatomic, assign) CGFloat latencyMs;
 @property(nonatomic, strong) UIView *netPanel;
+@property(nonatomic, strong) UIView *bottomBar;
 @property(nonatomic, strong) UILabel *netLabel;
 @property(nonatomic, strong) UILabel *netWarnLabel;
 @property(nonatomic, strong) UIButton *netLowerButton;
@@ -774,6 +775,7 @@ static NSString *ldFormatSize(int64_t size) {
 
     [self buildKeyboardBar];
     [self buildNetPanel];
+    [self buildBottomBar];
 
     self.keyboardField = [[LDKeyboardField alloc] initWithFrame:CGRectMake(0, 0, 1, 1)];
     self.keyboardField.alpha = 0.01;
@@ -803,57 +805,70 @@ static NSString *ldFormatSize(int64_t size) {
 
 - (void)buildNetPanel {
     self.netPanel = [[UIView alloc] init];
-    self.netPanel.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.96];
-    self.netPanel.layer.cornerRadius = 10.0;
-    self.netPanel.layer.borderWidth = 1.0;
-    self.netPanel.layer.borderColor = ldColor(0x0A84FF).CGColor;
+    self.netPanel.backgroundColor = [UIColor clearColor];
     self.netPanel.translatesAutoresizingMaskIntoConstraints = NO;
     self.netPanel.hidden = YES;
     [self.view addSubview:self.netPanel];
+
+    UIStackView *stack = [[UIStackView alloc] init];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.alignment = UIStackViewAlignmentLeading;
+    stack.spacing = 4.0;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.netPanel addSubview:stack];
+
     self.netLabel = [[UILabel alloc] init];
-    self.netLabel.textColor = ldColor(0x1C1C1E);
+    self.netLabel.textColor = [UIColor whiteColor];
     self.netLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightRegular];
     self.netLabel.numberOfLines = 0;
-    self.netLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.netPanel addSubview:self.netLabel];
+    self.netLabel.layer.shadowColor = [UIColor blackColor].CGColor;
+    self.netLabel.layer.shadowOpacity = 0.85;
+    self.netLabel.layer.shadowRadius = 2.0;
+    self.netLabel.layer.shadowOffset = CGSizeMake(0.0, 1.0);
+    self.netLabel.layer.masksToBounds = NO;
+    self.netLabel.userInteractionEnabled = NO;
+    [stack addArrangedSubview:self.netLabel];
+
     self.netWarnLabel = [[UILabel alloc] init];
-    self.netWarnLabel.textColor = ldColor(0xFF9F0A);
+    self.netWarnLabel.textColor = ldColor(0xFFD60A);
     self.netWarnLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightBold];
     self.netWarnLabel.numberOfLines = 0;
     self.netWarnLabel.hidden = YES;
-    self.netWarnLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.netPanel addSubview:self.netWarnLabel];
+    self.netWarnLabel.layer.shadowColor = [UIColor blackColor].CGColor;
+    self.netWarnLabel.layer.shadowOpacity = 0.85;
+    self.netWarnLabel.layer.shadowRadius = 2.0;
+    self.netWarnLabel.layer.shadowOffset = CGSizeMake(0.0, 1.0);
+    self.netWarnLabel.layer.masksToBounds = NO;
+    self.netWarnLabel.userInteractionEnabled = NO;
+    [stack addArrangedSubview:self.netWarnLabel];
+
     self.netLowerButton = [UIButton buttonWithType:UIButtonTypeCustom];
     [self.netLowerButton setTitle:@"降低画质" forState:UIControlStateNormal];
-    [self.netLowerButton setTitleColor:ldColor(0xFFFFFF) forState:UIControlStateNormal];
-    self.netLowerButton.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
-    self.netLowerButton.backgroundColor = ldColor(0x0A84FF);
-    self.netLowerButton.layer.cornerRadius = 7.0;
+    [self.netLowerButton setTitleColor:ldColor(0x7DD3FC) forState:UIControlStateNormal];
+    self.netLowerButton.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightBold];
+    self.netLowerButton.backgroundColor = [UIColor clearColor];
     self.netLowerButton.hidden = YES;
     self.netLowerButton.translatesAutoresizingMaskIntoConstraints = NO;
     [self.netLowerButton addTarget:self action:@selector(lowerQualityFromPanel) forControlEvents:UIControlEventTouchUpInside];
-    [self.netPanel addSubview:self.netLowerButton];
+    [self.netLowerButton.heightAnchor constraintEqualToConstant:26.0].active = YES;
+    [self.netLowerButton.widthAnchor constraintGreaterThanOrEqualToConstant:72.0].active = YES;
+    [stack addArrangedSubview:self.netLowerButton];
+
     self.netPanelTopConstraint = [self.netPanel.topAnchor constraintEqualToAnchor:self.view.topAnchor constant:60.0];
     [NSLayoutConstraint activateConstraints:@[
         self.netPanelTopConstraint,
         [self.netPanel.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
         [self.netPanel.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.view.leadingAnchor constant:12.0],
         [self.netPanel.trailingAnchor constraintLessThanOrEqualToAnchor:self.view.trailingAnchor constant:-12.0],
-        [self.netLabel.topAnchor constraintEqualToAnchor:self.netPanel.topAnchor constant:8.0],
-        [self.netLabel.leadingAnchor constraintEqualToAnchor:self.netPanel.leadingAnchor constant:10.0],
-        [self.netLabel.trailingAnchor constraintEqualToAnchor:self.netPanel.trailingAnchor constant:-10.0],
-        [self.netWarnLabel.topAnchor constraintEqualToAnchor:self.netLabel.bottomAnchor constant:4.0],
-        [self.netWarnLabel.leadingAnchor constraintEqualToAnchor:self.netPanel.leadingAnchor constant:10.0],
-        [self.netWarnLabel.trailingAnchor constraintEqualToAnchor:self.netPanel.trailingAnchor constant:-10.0],
-        [self.netLowerButton.topAnchor constraintEqualToAnchor:self.netWarnLabel.bottomAnchor constant:6.0],
-        [self.netLowerButton.leadingAnchor constraintEqualToAnchor:self.netPanel.leadingAnchor constant:10.0],
-        [self.netLowerButton.heightAnchor constraintEqualToConstant:32.0],
-        [self.netLowerButton.widthAnchor constraintGreaterThanOrEqualToConstant:84.0],
-        [self.netLowerButton.bottomAnchor constraintEqualToAnchor:self.netPanel.bottomAnchor constant:-8.0],
+        [stack.topAnchor constraintEqualToAnchor:self.netPanel.topAnchor],
+        [stack.leadingAnchor constraintEqualToAnchor:self.netPanel.leadingAnchor],
+        [stack.trailingAnchor constraintEqualToAnchor:self.netPanel.trailingAnchor],
+        [stack.bottomAnchor constraintEqualToAnchor:self.netPanel.bottomAnchor],
     ]];
 }
 
 - (NSString *)qualityLabelForNet:(NSString *)quality {
+    if ([quality isEqualToString:@"original"]) return @"原画";
     if ([quality isEqualToString:@"ultra"]) return @"超清";
     if ([quality isEqualToString:@"high"]) return @"清晰";
     if ([quality isEqualToString:@"medium"]) return @"均衡";
@@ -880,9 +895,7 @@ static NSString *ldFormatSize(int64_t size) {
 
 - (void)hideNetPanelIfStable {
     self.netHideTimer = nil;
-    if (self.netUnstableCount == 0) {
-        self.netPanel.hidden = YES;
-    }
+    self.netPanel.hidden = YES;
 }
 
 - (void)updateNetStatus {
@@ -892,12 +905,15 @@ static NSString *ldFormatSize(int64_t size) {
     BOOL unstable = self.latencyMs > 120.0
         || (self.netTargetFps > 0 && self.netFps > 0.0 && self.netFps < self.netTargetFps * 0.55)
         || self.netDropped >= 3;
+    BOOL wasUnstable = self.netUnstableCount > 0;
     if (unstable) {
         self.netUnstableCount += 1;
         self.netWarnLabel.text = self.netUnstableCount >= 3 ? @"网络持续卡顿，建议降低画质" : @"网络不稳定，建议降低画质";
         self.netWarnLabel.hidden = NO;
         self.netLowerButton.hidden = self.netUnstableCount < 3;
-        [self showNetPanelWithDuration:0.0];
+        if (!wasUnstable || self.netUnstableCount == 3) {
+            [self showNetPanelWithDuration:5.0];
+        }
     } else {
         self.netUnstableCount = 0;
         self.netWarnLabel.hidden = YES;
@@ -909,7 +925,7 @@ static NSString *ldFormatSize(int64_t size) {
 }
 
 - (void)lowerQualityFromPanel {
-    NSArray<NSString *> *order = @[@"ultra", @"high", @"medium", @"low"];
+    NSArray<NSString *> *order = @[@"original", @"ultra", @"high", @"medium", @"low"];
     NSInteger index = [order indexOfObject:self.netQuality];
     if (index == NSNotFound) {
         index = 1;
@@ -1199,6 +1215,97 @@ static NSString *ldFormatSize(int64_t size) {
         [[LanDeskSession sharedSession] sendClipboard:text];
         [self showHint:@"已同步本机剪贴板到电脑"];
     }
+}
+
+- (UIView *)bottomBarItemWithTitle:(NSString *)title image:(NSString *)imageName action:(SEL)action {
+    UIView *item = [[UIView alloc] init];
+    item.translatesAutoresizingMaskIntoConstraints = NO;
+    UIImageView *icon = [[UIImageView alloc] init];
+    UIImage *image = [UIImage systemImageNamed:imageName];
+    if (image == nil) {
+        image = [UIImage systemImageNamed:@"square.grid.2x2"];
+    }
+    icon.image = image;
+    icon.tintColor = [UIColor whiteColor];
+    icon.contentMode = UIViewContentModeScaleAspectFit;
+    icon.translatesAutoresizingMaskIntoConstraints = NO;
+    [item addSubview:icon];
+    UILabel *label = [[UILabel alloc] init];
+    label.text = title;
+    label.textColor = [UIColor whiteColor];
+    label.font = [UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
+    label.textAlignment = NSTextAlignmentCenter;
+    label.translatesAutoresizingMaskIntoConstraints = NO;
+    [item addSubview:label];
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+    button.translatesAutoresizingMaskIntoConstraints = NO;
+    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    [item addSubview:button];
+    [NSLayoutConstraint activateConstraints:@[
+        [icon.topAnchor constraintEqualToAnchor:item.topAnchor constant:4.0],
+        [icon.centerXAnchor constraintEqualToAnchor:item.centerXAnchor],
+        [icon.widthAnchor constraintEqualToConstant:24.0],
+        [icon.heightAnchor constraintEqualToConstant:24.0],
+        [label.topAnchor constraintEqualToAnchor:icon.bottomAnchor constant:4.0],
+        [label.leadingAnchor constraintEqualToAnchor:item.leadingAnchor constant:2.0],
+        [label.trailingAnchor constraintEqualToAnchor:item.trailingAnchor constant:-2.0],
+        [button.topAnchor constraintEqualToAnchor:item.topAnchor],
+        [button.leadingAnchor constraintEqualToAnchor:item.leadingAnchor],
+        [button.trailingAnchor constraintEqualToAnchor:item.trailingAnchor],
+        [button.bottomAnchor constraintEqualToAnchor:item.bottomAnchor],
+    ]];
+    return item;
+}
+
+- (void)buildBottomBar {
+    self.bottomBar = [[UIView alloc] init];
+    self.bottomBar.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.92];
+    self.bottomBar.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:self.bottomBar];
+    UIStackView *stack = [[UIStackView alloc] init];
+    stack.axis = UILayoutConstraintAxisHorizontal;
+    stack.distribution = UIStackViewDistributionFillEqually;
+    stack.alignment = UIStackViewAlignmentFill;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.bottomBar addSubview:stack];
+    [stack addArrangedSubview:[self bottomBarItemWithTitle:@"展开所有窗口" image:@"square.grid.2x2" action:@selector(bottomTaskViewTapped)]];
+    [stack addArrangedSubview:[self bottomBarItemWithTitle:@"显示桌面" image:@"desktopcomputer" action:@selector(bottomShowDesktopTapped)]];
+    [stack addArrangedSubview:[self bottomBarItemWithTitle:@"键盘" image:@"keyboard" action:@selector(bottomKeyboardTapped)]];
+    [stack addArrangedSubview:[self bottomBarItemWithTitle:@"操作" image:@"slider.horizontal.3" action:@selector(bottomToolsTapped)]];
+    [NSLayoutConstraint activateConstraints:@[
+        [self.bottomBar.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [self.bottomBar.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [self.bottomBar.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+        [self.bottomBar.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-64.0],
+        [stack.topAnchor constraintEqualToAnchor:self.bottomBar.topAnchor constant:6.0],
+        [stack.leadingAnchor constraintEqualToAnchor:self.bottomBar.leadingAnchor],
+        [stack.trailingAnchor constraintEqualToAnchor:self.bottomBar.trailingAnchor],
+        [stack.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-4.0],
+    ]];
+}
+
+- (void)bottomTaskViewTapped {
+    if ([self.mode isEqualToString:@"control"]) {
+        [[LanDeskSession sharedSession] sendCombo:@[@"win", @"tab"]];
+    } else {
+        [self showHint:@"仅观看模式无法操作远端"];
+    }
+}
+
+- (void)bottomShowDesktopTapped {
+    if ([self.mode isEqualToString:@"control"]) {
+        [[LanDeskSession sharedSession] sendCombo:@[@"win", @"d"]];
+    } else {
+        [self showHint:@"仅观看模式无法操作远端"];
+    }
+}
+
+- (void)bottomKeyboardTapped {
+    [self showKeyboardInput];
+}
+
+- (void)bottomToolsTapped {
+    [self showTools];
 }
 
 - (void)collapseTopBar {
