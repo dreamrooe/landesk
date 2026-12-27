@@ -310,23 +310,38 @@ class ScrollableFrame(tk.Frame):
         self.canvas.configure(yscrollcommand=self.scrollbar.set)
         self.scrollbar.pack(side="right", fill="y")
         self.canvas.pack(side="left", fill="both", expand=True)
+        self._scrollbar_visible = True
         self.body = tk.Frame(self.canvas, bg=bg)
         self._window = self.canvas.create_window((0, 0), window=self.body, anchor="nw")
         self.body.bind("<Configure>", self._on_body_configure)
         self.canvas.bind("<Configure>", self._on_canvas_configure)
         self.bind_all("<MouseWheel>", self._on_mousewheel, add="+")
 
+    def _update_scrollbar(self) -> None:
+        try:
+            need = self.body.winfo_reqheight() > self.canvas.winfo_height() + 1
+        except tk.TclError:
+            return
+        if need and not self._scrollbar_visible:
+            self.scrollbar.pack(side="right", fill="y", before=self.canvas)
+            self._scrollbar_visible = True
+        elif not need and self._scrollbar_visible:
+            self.scrollbar.pack_forget()
+            self._scrollbar_visible = False
+
     def _on_body_configure(self, _event=None) -> None:
         try:
             self.canvas.configure(scrollregion=self.canvas.bbox("all"))
         except tk.TclError:
             pass
+        self._update_scrollbar()
 
     def _on_canvas_configure(self, event) -> None:
         try:
             self.canvas.itemconfigure(self._window, width=event.width)
         except tk.TclError:
             pass
+        self._update_scrollbar()
 
     def _on_mousewheel(self, event) -> None:
         try:

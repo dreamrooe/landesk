@@ -278,7 +278,7 @@ aside{display:flex;flex-direction:column;gap:8px;min-height:0}
           type: "auth", role: "controller", mode: $("modeInput").value, name: "网页控制端",
           fps: 60, codec: "jpeg", quality: $("quality").value, resolution: $("resolution").value,
           color_mode: "420", hardware: false, bitrate_kbps: Number($("bitrateInput").value || 0), custom_crf: Number($("customCrfInput").value || 20), monitor: 0, audio: false, mic: false,
-          app: "LanDesk", version: "2.4.0"
+          app: "LanDesk", version: "2.4.1"
         };
         const pw = $("passwordInput").value;
         if (pw) auth.password = pw;

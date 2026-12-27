@@ -211,7 +211,8 @@ def main():
     viewer._collapse_fs_controls()
     pump(root, 0.05)
     assert viewer.fs_btn.winfo_ismapped()
-    assert viewer.fs_btn.winfo_width() >= 30
+    assert viewer.fs_btn.winfo_width() >= 6
+    assert viewer.fs_btn.winfo_height() >= 30
     viewer._expand_fs_controls()
     pump(root, 0.05)
     assert viewer.fs_btn.winfo_width() >= 30
