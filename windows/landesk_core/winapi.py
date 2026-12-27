@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import socket
+import threading
 import time
 from ctypes import wintypes
 from typing import Optional
@@ -413,6 +414,40 @@ def move_window_native(win, x: int, y: int, width: Optional[int] = None, height:
         return False
 
 
+def minimize_window_native(win) -> bool:
+    """Minimize a borderless Tk window to the taskbar without creating a tiny proxy window."""
+    try:
+        import win32con
+        import win32gui
+
+        hwnd = get_toplevel_hwnd(win)
+        if not hwnd:
+            return False
+        win32gui.ShowWindow(hwnd, win32con.SW_MINIMIZE)
+        return True
+    except Exception:
+        return False
+
+
+def raise_window_topmost(win) -> None:
+    """Bring a topmost popup above other topmost windows without activating it."""
+    try:
+        import win32con
+        import win32gui
+
+        hwnd = get_toplevel_hwnd(win)
+        if not hwnd:
+            return
+        win32gui.SetWindowPos(
+            hwnd,
+            win32con.HWND_TOPMOST,
+            0, 0, 0, 0,
+            win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE,
+        )
+    except Exception:
+        pass
+
+
 def set_window_topmost(win, topmost: bool) -> None:
     try:
         import win32con
@@ -429,3 +464,134 @@ def set_window_topmost(win, topmost: bool) -> None:
         )
     except Exception:
         pass
+
+WH_KEYBOARD_LL = 13
+WM_KEYDOWN = 0x0100
+WM_KEYUP = 0x0101
+WM_SYSKEYDOWN = 0x0104
+WM_SYSKEYUP = 0x0105
+WM_QUIT = 0x0012
+
+
+class KBDLLHOOKSTRUCT(ctypes.Structure):
+    _fields_ = [
+        ("vkCode", wintypes.DWORD),
+        ("scanCode", wintypes.DWORD),
+        ("flags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ctypes.c_size_t),
+    ]
+
+
+HOOKPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+user32.SetWindowsHookExW.argtypes = [ctypes.c_int, HOOKPROC, ctypes.c_void_p, wintypes.DWORD]
+user32.SetWindowsHookExW.restype = ctypes.c_void_p
+user32.CallNextHookEx.argtypes = [ctypes.c_void_p, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM]
+user32.CallNextHookEx.restype = ctypes.c_ssize_t
+user32.UnhookWindowsHookEx.argtypes = [ctypes.c_void_p]
+user32.UnhookWindowsHookEx.restype = wintypes.BOOL
+user32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
+user32.GetMessageW.restype = wintypes.BOOL
+user32.PeekMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT, wintypes.UINT]
+user32.PeekMessageW.restype = wintypes.BOOL
+user32.TranslateMessage.argtypes = [ctypes.POINTER(wintypes.MSG)]
+user32.TranslateMessage.restype = wintypes.BOOL
+user32.DispatchMessageW.argtypes = [ctypes.POINTER(wintypes.MSG)]
+user32.DispatchMessageW.restype = ctypes.c_ssize_t
+user32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user32.PostThreadMessageW.restype = wintypes.BOOL
+user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+user32.GetAsyncKeyState.restype = ctypes.c_short
+kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+kernel32.GetModuleHandleW.restype = ctypes.c_void_p
+kernel32.GetCurrentThreadId.argtypes = []
+kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+
+
+def is_key_down(vk: int) -> bool:
+    try:
+        return bool(user32.GetAsyncKeyState(int(vk)) & 0x8000)
+    except Exception:
+        return False
+
+
+class LowLevelKeyboardHook:
+    """WH_KEYBOARD_LL hook running on its own message-loop thread."""
+
+    def __init__(self, should_capture, on_key):
+        self._should_capture = should_capture
+        self._on_key = on_key
+        self._thread = None
+        self._thread_id = 0
+        self._hook = None
+        self._ready = threading.Event()
+        self._stop = threading.Event()
+        self._proc = HOOKPROC(self._callback)
+
+    def start(self) -> bool:
+        if self._thread is not None and self._thread.is_alive():
+            return bool(self._hook)
+        self._stop.clear()
+        self._ready.clear()
+        self._thread = threading.Thread(target=self._run, name="LanDeskKeyboardHook", daemon=True)
+        self._thread.start()
+        self._ready.wait(1.0)
+        return bool(self._hook)
+
+    def stop(self) -> None:
+        self._stop.set()
+        tid = self._thread_id
+        if tid:
+            try:
+                user32.PostThreadMessageW(tid, WM_QUIT, 0, 0)
+            except Exception:
+                pass
+        thread = self._thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=0.6)
+        self._thread = None
+        self._thread_id = 0
+
+    def _run(self) -> None:
+        try:
+            self._thread_id = int(kernel32.GetCurrentThreadId())
+            msg = wintypes.MSG()
+            user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 0)
+            self._hook = user32.SetWindowsHookExW(WH_KEYBOARD_LL, self._proc, kernel32.GetModuleHandleW(None), 0)
+            self._ready.set()
+            if not self._hook:
+                return
+            while not self._stop.is_set():
+                ret = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
+                if ret <= 0:
+                    break
+                user32.TranslateMessage(ctypes.byref(msg))
+                user32.DispatchMessageW(ctypes.byref(msg))
+        except Exception:
+            self._ready.set()
+        finally:
+            hook = self._hook
+            self._hook = None
+            if hook:
+                try:
+                    user32.UnhookWindowsHookEx(hook)
+                except Exception:
+                    pass
+
+    def _callback(self, n_code, w_param, l_param):
+        if n_code == 0:
+            try:
+                info = ctypes.cast(l_param, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
+                vk = int(info.vkCode)
+                scan = int(info.scanCode)
+                wp = int(w_param)
+                is_down = wp in (WM_KEYDOWN, WM_SYSKEYDOWN)
+                is_up = wp in (WM_KEYUP, WM_SYSKEYUP)
+                if (is_down or is_up) and self._should_capture() and self._on_key(vk, scan, is_down, is_up):
+                    return 1
+            except Exception:
+                pass
+        try:
+            return user32.CallNextHookEx(self._hook, n_code, w_param, l_param)
+        except Exception:
+            return 0

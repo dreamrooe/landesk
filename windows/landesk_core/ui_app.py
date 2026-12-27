@@ -59,6 +59,7 @@ from .winapi import (
     get_clipboard_text,
     get_local_ips,
     get_local_ipv6,
+    minimize_window_native,
     move_window_native,
     set_clipboard_text,
     set_window_corner_preference,
@@ -291,6 +292,7 @@ class LanDeskApp:
         else:
             page_meta.append(("lan", "局域网远控", "发现并连接同一局域网内的电脑，使用 IPv4 地址直连；支持同时连接多台电脑，在标签页切换。"))
         page_meta.extend([
+            ("assist", "远程求助", "本机被控：开启后把下面的地址发给对方，让对方远程协助你。"),
             ("history", "远控历史", "最近连接、收藏和设备别名/备注；按设备名识别同一台设备。"),
             ("settings", "功能设置", "本机被控端、已连接设备、安全与连接参数。"),
         ])
@@ -303,6 +305,8 @@ class LanDeskApp:
                 self._build_public_page(scroll.body)
             elif key == "lan":
                 self._build_lan_page(scroll.body)
+            elif key == "assist":
+                self._build_assist_page(scroll.body)
             elif key == "history":
                 self._build_history_page(scroll.body)
             else:
@@ -363,8 +367,8 @@ class LanDeskApp:
         tk.Frame(self.root, bg=T.BORDER, height=1).pack(fill="x", side="top")
 
     def _main_window_button(self, text: str, command, tooltip: str = "", hover_bg: str = "#D1D5DB", hover_fg: str = T.TEXT) -> tk.Button:
-        holder = tk.Frame(getattr(self, "_topbar_right", self.topbar), bg="#FFFFFF", width=40, height=30)
-        holder.pack(side="right", padx=(0, 4), pady=7)
+        holder = tk.Frame(getattr(self, "_topbar_right", self.topbar), bg="#FFFFFF", width=46, height=44)
+        holder.pack(side="right", padx=(0, 0), pady=0)
         holder.pack_propagate(False)
         button = tk.Button(
             holder, text=text, command=command,
@@ -482,6 +486,8 @@ class LanDeskApp:
         self._layout_golden()
 
     def _minimize_main(self) -> None:
+        if minimize_window_native(self.root):
+            return
         try:
             self._restore_borderless = True
             self.root.overrideredirect(False)
@@ -526,23 +532,22 @@ class LanDeskApp:
                 pass
         self._main_grips = []
         specs = [
-            ("left", 0.0, 0.5, "w", 5, 0, "size_we"),
-            ("right", 1.0, 0.5, "e", 5, 0, "size_we"),
+            ("left", 0.0, 0.5, "w", 6, 0, "size_we"),
+            ("right", 1.0, 0.5, "e", 6, 0, "size_we"),
             ("top", 0.5, 0.0, "n", 0, 4, "size_ns"),
-            ("bottom", 0.5, 1.0, "s", 0, 5, "size_ns"),
+            ("bottom", 0.5, 1.0, "s", 0, 6, "size_ns"),
             ("nw", 0.0, 0.0, "nw", 9, 9, "size_nw_se"),
-            ("ne", 1.0, 0.0, "ne", 9, 9, "size_ne_sw"),
             ("sw", 0.0, 1.0, "sw", 9, 9, "size_ne_sw"),
             ("se", 1.0, 1.0, "se", 9, 9, "size_nw_se"),
         ]
         for edge, rx, ry, anchor, w, h, cursor in specs:
-            grip = tk.Frame(self.root, bg="#F5F6F8", cursor=cursor)
+            grip = tk.Frame(self.root, bg="#FFFFFF", cursor=cursor)
             if edge == "left":
-                grip.place(relx=0.0, rely=0.0, anchor="nw", width=6, relheight=1.0)
+                grip.place(relx=0.0, rely=0.0, y=44, anchor="nw", width=6, relheight=1.0, height=-44)
             elif edge == "right":
-                grip.place(relx=1.0, rely=0.0, anchor="ne", width=6, relheight=1.0)
+                grip.place(relx=1.0, rely=0.0, y=44, anchor="ne", width=6, relheight=1.0, height=-44)
             elif edge == "top":
-                grip.place(relx=0.0, rely=0.0, anchor="nw", relwidth=1.0, height=4)
+                grip.place(relx=0.0, rely=0.0, anchor="nw", relwidth=1.0, width=-220, height=4)
             elif edge == "bottom":
                 grip.place(relx=0.0, rely=1.0, anchor="sw", relwidth=1.0, height=6)
             else:
@@ -566,14 +571,14 @@ class LanDeskApp:
         dy = event.y_root - sy
         min_w, min_h = 960, 640
         x, y, w, h = wx, wy, sw, sh
-        if "e" in edge:
+        if edge in ("right", "ne", "se"):
             w = max(min_w, sw + dx)
-        if "s" in edge:
+        if edge in ("bottom", "sw", "se"):
             h = max(min_h, sh + dy)
-        if "w" in edge:
+        if edge in ("left", "nw", "sw"):
             w = max(min_w, sw - dx)
             x = wx + (sw - w)
-        if "n" in edge:
+        if edge in ("top", "nw", "ne"):
             h = max(min_h, sh - dy)
             y = wy + (sh - h)
         self._queue_main_geometry(w, h, x, y)
@@ -667,14 +672,15 @@ class LanDeskApp:
         head.pack(fill="x", padx=16, pady=(16, 6))
         T.make_label(head, "我的设备", size=13, weight="bold", fg=T.TEXT, bg=side_bg).pack(side="left")
         T.make_button(head, "刷新", self._on_refresh, kind="secondary", small=True).pack(side="right")
+        self._selected_host_key = None
         self.hosts_list = tk.Listbox(
             parent,
             height=6,
             bg="#F7F8FA",
             fg=T.TEXT,
-            selectbackground="#DBEAFE",
-            selectforeground=T.ACCENT_DARK,
-            highlightthickness=1,
+            selectbackground=T.ACCENT,
+            selectforeground="#FFFFFF",
+            highlightthickness=2,
             highlightbackground=T.BORDER,
             highlightcolor=T.ACCENT,
             relief="flat",
@@ -682,10 +688,16 @@ class LanDeskApp:
             font=T.font(9),
             activestyle="none",
             exportselection=False,
+            cursor="hand2",
+            selectborderwidth=0,
         )
         self.hosts_list.pack(fill="x", padx=14, pady=(0, 4))
         self.hosts_list.bind("<<ListboxSelect>>", self._on_host_select)
         self.hosts_list.bind("<Double-Button-1>", self._on_host_double_click)
+        self.host_hint_label = T.make_label(parent, "提示：双击设备即可快速开启远控", size=8, fg=T.ACCENT, bg=side_bg, wraplength=320, justify="left")
+        self.host_hint_label.pack(anchor="w", padx=16, pady=(0, 2))
+        self.selected_host_label = T.make_label(parent, "未选择设备", size=8, fg=T.MUTED, bg=side_bg, wraplength=320, justify="left")
+        self.selected_host_label.pack(anchor="w", padx=16, pady=(0, 4))
         self.discovery_status_label = T.make_label(parent, "正在搜索局域网内的电脑…", size=8, fg=T.MUTED, bg=side_bg, wraplength=320, justify="left")
         self.discovery_status_label.pack(anchor="w", padx=16, pady=(0, 10))
 
@@ -695,7 +707,7 @@ class LanDeskApp:
             nav_items.append(("public", "远程控制", "◉"))
         else:
             nav_items.append(("lan", "局域网远控", "⌂"))
-        nav_items.extend([("history", "远控历史", "◷"), ("settings", "功能设置", "⚙")])
+        nav_items.extend([("assist", "远程求助", "☎"), ("history", "远控历史", "◷"), ("settings", "功能设置", "⚙")])
         for key, label, icon in nav_items:
             row = tk.Frame(parent, bg=side_bg)
             row.pack(fill="x", padx=10, pady=3)
@@ -725,11 +737,14 @@ class LanDeskApp:
         title, subtitle = self._page_meta.get(key, ("", ""))
         self.page_title_label.configure(text=title)
         self.page_subtitle_label.configure(text=subtitle)
-        page_icons = {"public": "◉", "lan": "⌂", "history": "◷", "settings": "⚙"}
+        page_icons = {"public": "◉", "lan": "⌂", "assist": "☎", "history": "◷", "settings": "⚙"}
         self.page_title_label.configure(text=f"{page_icons.get(key, '')}  {title}".strip())
         for nav_key, button in self._nav_buttons.items():
             if hasattr(button, "set_active"):
                 button.set_active(nav_key == key)
+        if key == "assist":
+            self._update_addr_label()
+            self._refresh_hero()
         if key == "history":
             self._refresh_devices_list()
             self._refresh_recent_menu()
@@ -912,7 +927,14 @@ class LanDeskApp:
             self._draw_hero()
 
     def _build_remote_page(self, parent: tk.Frame, kind: str) -> None:
+        self._build_connect_form(parent, kind)
+
+    def _build_assist_page(self, parent: tk.Frame) -> None:
+        kind = "public" if E.SUPPORTS_PUBLIC_IPV6 else "lan"
         self._build_hero_card(parent)
+        self._build_host_control_card(parent, kind)
+
+    def _build_host_control_card(self, parent: tk.Frame, kind: str) -> None:
         card = T.make_card(parent)
         card.pack(fill="x", pady=(0, 12))
         body = tk.Frame(card.body, bg=T.CARD)
@@ -957,9 +979,9 @@ class LanDeskApp:
             self.lan_host_toggle_btn.pack(side="left")
             self.lan_paste_btn = T.make_button(actions, "粘贴地址", self._on_paste_addr, kind="secondary", small=True)
             self.lan_paste_btn.pack(side="left", padx=(6, 0))
+        T.make_label(body, "把上面的地址发给对方，对方在“远程控制”里输入即可连接。", size=9, fg=T.MUTED, wraplength=560, justify="left").pack(anchor="w", pady=(8, 0))
         if kind == "public":
-            T.make_label(body, "公网 IPv6 可直接连接；未开启 TLS 加密时数据不加密，建议在“功能设置 → 被控端设置”中开启 TLS 加密。", size=9, fg=T.AMBER, wraplength=560, justify="left").pack(anchor="w", pady=(8, 0))
-        self._build_connect_form(parent, kind)
+            T.make_label(body, "公网 IPv6 可直接连接；未开启 TLS 加密时数据不加密，建议在“功能设置 → 被控端设置”中开启 TLS 加密。", size=9, fg=T.AMBER, wraplength=560, justify="left").pack(anchor="w", pady=(6, 0))
 
     def _build_public_page(self, parent: tk.Frame) -> None:
         self._build_remote_page(parent, "public")
@@ -1580,6 +1602,21 @@ class LanDeskApp:
         self.discovery_status_label.configure(text="正在搜索局域网内的电脑…", fg=T.ACCENT)
         self._discovery_wake.set()
 
+    def _update_selected_host_label(self, host: Optional[dict] = None) -> None:
+        label = getattr(self, "selected_host_label", None)
+        if label is None:
+            return
+        try:
+            if host:
+                label.configure(
+                    text=f"✓ 已选中：{host['name']} · {format_host_port(host['ip'], host['port'])}",
+                    fg=T.ACCENT_DARK,
+                )
+            else:
+                label.configure(text="未选择设备", fg=T.MUTED)
+        except tk.TclError:
+            pass
+
     def _on_host_select(self, _event=None) -> None:
         selection = self.hosts_list.curselection()
         if not selection:
@@ -1587,11 +1624,22 @@ class LanDeskApp:
         index = selection[0]
         if 0 <= index < len(self._discovered):
             host = self._discovered[index]
+            self._selected_host_key = (host.get("name"), host.get("ip"), host.get("port"))
             self.ip_var.set(host["ip"])
             self.port_var.set(str(host["port"]))
-            self._set_connect_status(f"已选择 {host['name']}，点击连接即可。", T.ACCENT)
+            self._set_connect_status(f"已选择 {host['name']}，双击或点击“连接”即可远控。", T.ACCENT)
+            self._update_selected_host_label(host)
 
-    def _on_host_double_click(self, _event=None) -> None:
+    def _on_host_double_click(self, event=None) -> None:
+        if event is not None:
+            try:
+                index = self.hosts_list.nearest(event.y)
+            except tk.TclError:
+                index = -1
+            if 0 <= index < len(self._discovered):
+                self.hosts_list.selection_clear(0, tk.END)
+                self.hosts_list.selection_set(index)
+                self.hosts_list.activate(index)
         self._on_host_select()
         self._on_connect()
 
@@ -1970,8 +2018,23 @@ class LanDeskApp:
                 if host.get("screen_w") and host.get("screen_h"):
                     screen = f"  ·  {host['screen_w']}×{host['screen_h']}"
                 self.hosts_list.insert(tk.END, f"{host['name']}  ·  {format_host_port(host['ip'], host['port'])}  ·  {control_text}{screen}")
+            selected_key = getattr(self, "_selected_host_key", None)
+            selected_index = None
+            if selected_key:
+                for idx, host in enumerate(hosts):
+                    if (host.get("name"), host.get("ip"), host.get("port")) == selected_key:
+                        selected_index = idx
+                        break
+            if selected_index is not None:
+                self.hosts_list.selection_set(selected_index)
+                self.hosts_list.activate(selected_index)
+                self.hosts_list.see(selected_index)
+                self._update_selected_host_label(hosts[selected_index])
+            else:
+                self._selected_host_key = None
+                self._update_selected_host_label(None)
         if hosts:
-            self.discovery_status_label.configure(text=f"发现 {len(hosts)} 台电脑，点击列表项自动填入地址。", fg=T.MUTED)
+            self.discovery_status_label.configure(text=f"发现 {len(hosts)} 台电脑，单击选中，双击快速开启远控。", fg=T.MUTED)
         else:
             self.discovery_status_label.configure(text="未发现电脑，可手动输入网络地址或点击刷新。", fg=T.MUTED)
 

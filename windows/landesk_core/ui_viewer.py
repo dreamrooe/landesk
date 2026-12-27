@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import queue
+import threading
 import time
 import tkinter as tk
 from tkinter import filedialog, font as tkfont, messagebox, simpledialog
@@ -35,10 +36,15 @@ from .protocol import (
 )
 from .security import SessionRecorder
 from .winapi import (
+    LowLevelKeyboardHook,
     ensure_taskbar_window,
     get_clipboard_image,
     get_clipboard_text,
+    get_toplevel_hwnd,
+    is_key_down,
+    minimize_window_native,
     move_window_native,
+    raise_window_topmost,
     set_clipboard_image,
     set_clipboard_text,
     set_window_corner_preference,
@@ -51,6 +57,18 @@ except Exception:
     DND_FILES = None
 
 _MODIFIER_KEYS = {"lshift", "rshift", "lctrl", "rctrl", "lalt", "ralt", "lwin", "rwin", "caps", "numlock", "scrolllock"}
+
+_VK_LMENU = 0xA4
+_VK_RMENU = 0xA5
+_VK_MENU = 0x12
+_VK_LWIN = 0x5B
+_VK_RWIN = 0x5C
+_VK_TAB = 0x09
+_VK_ESCAPE = 0x1B
+_VK_CONTROL = 0x11
+_VK_SHIFT = 0x10
+_VK_SNAPSHOT = 0x2C
+_VK_APPS = 0x5D
 
 _QUALITY_SHORT = {"low": "流畅", "medium": "均衡", "high": "清晰", "ultra": "超清", "original": "原画", "custom": "自定义"}
 _QUALITY_SHORT_REV = {v: k for k, v in _QUALITY_SHORT.items()}
@@ -173,6 +191,88 @@ class _RoundedPopup(tk.Toplevel):
         return self._visible
 
 
+class _IosSwitch(tk.Canvas):
+    """Small iOS-style toggle switch with a sliding round knob."""
+
+    def __init__(self, parent, value: bool = False, command=None, bg: str = CC_BG, width: int = 42, height: int = 24, disabled: bool = False):
+        super().__init__(parent, width=width, height=height, bg=bg, highlightthickness=0, bd=0, cursor="arrow" if disabled else "hand2")
+        self._value = bool(value)
+        self._command = command
+        self._disabled = bool(disabled)
+        self._sw = int(width)
+        self._sh = int(height)
+        self._knob = 1.0 if self._value else 0.0
+        self._target = self._knob
+        self._anim_after = None
+        self.bind("<Button-1>", self._on_click)
+        self.bind("<Destroy>", self._on_destroy)
+        self._draw()
+
+    def _on_destroy(self, _event=None) -> None:
+        if self._anim_after is not None:
+            try:
+                self.after_cancel(self._anim_after)
+            except tk.TclError:
+                pass
+            self._anim_after = None
+
+    def _on_click(self, _event=None):
+        if self._disabled:
+            return "break"
+        self._value = not self._value
+        self._target = 1.0 if self._value else 0.0
+        self._animate()
+        if self._command is not None:
+            try:
+                self._command()
+            except Exception:
+                pass
+        return "break"
+
+    def _animate(self) -> None:
+        if self._anim_after is not None:
+            try:
+                self.after_cancel(self._anim_after)
+            except tk.TclError:
+                pass
+            self._anim_after = None
+        diff = self._target - self._knob
+        if abs(diff) < 0.05:
+            self._knob = self._target
+            self._draw()
+            return
+        self._knob += diff * 0.35
+        self._draw()
+        try:
+            self._anim_after = self.after(14, self._animate)
+        except tk.TclError:
+            self._anim_after = None
+
+    def _draw(self) -> None:
+        try:
+            self.delete("all")
+        except tk.TclError:
+            return
+        w, h = self._sw, self._sh
+        pad = 2
+        track_h = h - 2 * pad
+        r = track_h / 2.0
+        if self._disabled:
+            track = "#A7E3B8" if self._value else "#E5E7EB"
+        else:
+            track = "#34C759" if self._value else "#D1D5DB"
+        self.create_oval(pad, pad, pad + track_h, h - pad, fill=track, outline="")
+        self.create_oval(w - pad - track_h, pad, w - pad, h - pad, fill=track, outline="")
+        self.create_rectangle(pad + r, pad, w - pad - r, h - pad, fill=track, outline="")
+        knob_d = track_h - 4
+        left = pad + 2
+        right = w - pad - 2 - knob_d
+        kx = left + (right - left) * max(0.0, min(1.0, self._knob))
+        ky = pad + 2
+        self.create_oval(kx + 0.5, ky + 1.0, kx + knob_d + 0.5, ky + knob_d + 1.0, fill="#C7C7CC", outline="")
+        self.create_oval(kx, ky, kx + knob_d, ky + knob_d, fill="#FFFFFF", outline="#E5E7EB")
+
+
 def _format_size(size: int) -> str:
     value = float(max(0, size))
     for unit in ("字节", "千字节", "兆字节", "吉字节"):
@@ -269,12 +369,19 @@ class SessionPane:
         self._fs_controls_created = False
         self._fs_docked: Optional[str] = "right"
         self._fs_expanded = True
+        self._fs_edge_pos: Optional[int] = None
+        self._fs_hold_expanded = False
         self._fs_free_x = 0
         self._fs_free_y = 0
         self._fs_drag_offset: Optional[tuple[int, int]] = None
+        self._fs_press_root: Optional[tuple[int, int]] = None
         self._fs_dragging = False
         self._fs_collapse_after = None
         self._fs_menu_open = False
+        self._fs_keyboard_hook = None
+        self._fs_allowed_hwnds: set[int] = set()
+        self._fs_hook_down: set[str] = set()
+        self._fs_hook_lock = threading.RLock()
         self._shortcuts_enabled = bool(getattr(self.app, "cfg", {}).get("viewer_shortcuts_enabled", False))
         self._shortcut_menu = str(getattr(self.app, "cfg", {}).get("viewer_shortcut_menu", "F10") or "F10")
         self._shortcut_disconnect = str(getattr(self.app, "cfg", {}).get("viewer_shortcut_disconnect", "Ctrl+Shift+Q") or "Ctrl+Shift+Q")
@@ -369,9 +476,9 @@ class SessionPane:
         self.monitor_menu = tk.OptionMenu(self.control_panel, self.monitor_var, *monitor_values, command=self._on_monitor_change)
         self.quality_var = tk.StringVar(value=_QUALITY_SHORT.get(self.quality, _QUALITY_SHORT["high"]))
         self.quality_menu = tk.OptionMenu(self.control_panel, self.quality_var, *[_QUALITY_SHORT[q] for q in QUALITY_PRESETS], command=self._on_quality_change)
-        self.audio_btn = T.make_button(self.control_panel, "音频：关", self._toggle_audio, kind="secondary", small=True, takefocus=0)
-        self.mic_btn = T.make_button(self.control_panel, "麦克风：关", self._toggle_mic, kind="secondary", small=True, takefocus=0)
-        self.game_btn = T.make_button(self.control_panel, "游戏模式：关", self._toggle_game_mode, kind="secondary", small=True, takefocus=0)
+        self.audio_btn = T.make_button(self.control_panel, "音频", self._toggle_audio, kind="secondary", small=True, takefocus=0)
+        self.mic_btn = T.make_button(self.control_panel, "麦克风", self._toggle_mic, kind="secondary", small=True, takefocus=0)
+        self.game_btn = T.make_button(self.control_panel, "游戏模式", self._toggle_game_mode, kind="secondary", small=True, takefocus=0)
         self.fullscreen_btn = T.make_button(self.control_panel, "全屏", self._toggle_fullscreen, kind="secondary", small=True, takefocus=0)
         self.input_buttons: list[tuple[tk.Button, str]] = []
         self.more_btn = tk.Menubutton(self.control_panel, text="更多操作 ▾")
@@ -417,6 +524,8 @@ class SessionPane:
             widget.bind("<Enter>", lambda _e, ws=widgets, d=danger: self._set_control_row_hover(ws, True, d))
             widget.bind("<Leave>", lambda _e, ws=widgets, d=danger: self._set_control_row_hover(ws, False, d))
         self._control_rows[key] = (row, icon_lbl, text_lbl, short_lbl, chev_lbl)
+        divider = tk.Frame(parent, bg="#EEF0F3", height=1)
+        divider.pack(fill="x", padx=10)
         return row
 
     def _add_control_separator(self, parent) -> None:
@@ -473,8 +582,8 @@ class SessionPane:
             self._set_control_row("display", text=label)
             self._set_control_row("quality", shortcut=f"{_QUALITY_SHORT.get(self.quality, self.quality)} · {self.fps}帧")
             mic_on = self.mode == "control" and self.mic_enabled
-            self._set_control_row("sound", shortcut=f"音频{'开' if self.audio_enabled else '关'} · 麦克风{'开' if mic_on else '关'}")
-            self._set_control_row("peripheral", shortcut=f"游戏模式{'开' if self._game_mode else '关'}")
+            self._set_control_row("sound", shortcut=f"音频{'已启用' if self.audio_enabled else '已停用'} · 麦克风{'已启用' if mic_on else '已停用'}")
+            self._set_control_row("peripheral", shortcut=f"游戏模式{'已启用' if self._game_mode else '已停用'}")
             self._set_control_row("fullscreen", text="退出全屏" if self._fullscreen else "全屏", shortcut="Ctrl+Alt+F")
             self.host_label.configure(text=self.host_name)
             if self._net_fps > 0:
@@ -493,6 +602,7 @@ class SessionPane:
         for item in getattr(self, "_control_submenus", []):
             lvl, _key, panel, _anchor = item
             if lvl >= level:
+                self._unregister_fs_hwnd(panel)
                 try:
                     panel.destroy()
                 except tk.TclError:
@@ -549,7 +659,11 @@ class SessionPane:
             x = max(top_x + 6, min(top_x + tw - total_w - 6, x))
             y = max(top_y + 6, min(top_y + th - total_h - 6, anchor.winfo_rooty() - 6))
             panel.show_at(x, y, pw, ph)
+            if self._fullscreen:
+                self._register_fs_hwnd(panel)
             self._control_submenus.append((level, key, panel, anchor))
+            if self._fullscreen:
+                self._raise_control_windows()
         except tk.TclError:
             try:
                 panel.destroy()
@@ -559,6 +673,7 @@ class SessionPane:
     def _build_submenu_row(self, panel, item: dict, level: int) -> None:
         disabled = bool(item.get("disabled"))
         danger = bool(item.get("danger"))
+        is_toggle = "toggle" in item
         row = tk.Frame(panel, bg=CC_BG, height=34, cursor="arrow" if disabled else "hand2")
         row.pack(fill="x")
         row.pack_propagate(False)
@@ -569,16 +684,32 @@ class SessionPane:
         check_lbl.pack(side="left", padx=(6, 0), fill="y")
         text_lbl = tk.Label(row, text=str(item.get("label") or ""), font=T.font(10), fg=fg, bg=CC_BG, anchor="w")
         text_lbl.pack(side="left", fill="y")
-        chev_lbl = tk.Label(row, text="›" if item.get("submenu") else "", font=T.font(11), fg=CC_MUTED, bg=CC_BG, width=2, anchor="e")
-        chev_lbl.pack(side="right", padx=(0, 6), fill="y")
-        short_lbl = tk.Label(row, text=str(item.get("shortcut") or ""), font=T.font(8), fg=CC_MUTED, bg=CC_BG, anchor="e")
-        short_lbl.pack(side="right", padx=(0, 2), fill="y")
+        switch = None
+        if is_toggle:
+            switch = _IosSwitch(row, value=bool(item.get("toggle")), command=item.get("command"), bg=CC_BG, disabled=disabled)
+            switch.pack(side="right", padx=(0, 10))
+            chev_lbl = tk.Label(row, text="", font=T.font(11), fg=CC_MUTED, bg=CC_BG, width=0, anchor="e")
+            short_lbl = tk.Label(row, text="", font=T.font(8), fg=CC_MUTED, bg=CC_BG, anchor="e")
+        else:
+            chev_lbl = tk.Label(row, text="›" if item.get("submenu") else "", font=T.font(11), fg=CC_MUTED, bg=CC_BG, width=2, anchor="e")
+            chev_lbl.pack(side="right", padx=(0, 6), fill="y")
+            short_lbl = tk.Label(row, text=str(item.get("shortcut") or ""), font=T.font(8), fg=CC_MUTED, bg=CC_BG, anchor="e")
+            short_lbl.pack(side="right", padx=(0, 2), fill="y")
         widgets = [row, accent, check_lbl, text_lbl, short_lbl, chev_lbl]
+        if switch is not None:
+            widgets.append(switch)
         if not disabled:
             for widget in widgets:
-                widget.bind("<Button-1>", lambda _e, it=item, lv=level, r=row: self._on_submenu_click(it, lv, r))
                 widget.bind("<Enter>", lambda _e, ws=widgets, d=danger: self._set_control_row_hover(ws, True, d))
                 widget.bind("<Leave>", lambda _e, ws=widgets, d=danger: self._set_control_row_hover(ws, False, d))
+                if switch is not None and widget is switch:
+                    continue
+                if switch is not None:
+                    widget.bind("<Button-1>", lambda _e, sw=switch: sw._on_click())
+                else:
+                    widget.bind("<Button-1>", lambda _e, it=item, lv=level, r=row: self._on_submenu_click(it, lv, r))
+        divider = tk.Frame(panel, bg="#EEF0F3", height=1)
+        divider.pack(fill="x", padx=10)
 
     def _on_submenu_click(self, item: dict, level: int, row) -> None:
         submenu = item.get("submenu")
@@ -635,7 +766,7 @@ class SessionPane:
     def _custom_quality_menu_items(self) -> list:
         return [
             {"label": "自定义画质…", "command": self._open_custom_quality_dialog},
-            {"label": f"硬件编码：{'开' if self.hardware else '关'}", "check": bool(self.hardware), "command": self._toggle_hardware},
+            {"label": "硬件编码", "toggle": bool(self.hardware), "command": self._toggle_hardware},
             {"separator": True},
             {"label": "分辨率", "submenu": self._resolution_menu_items(), "key": "quality_resolution"},
             {"label": "视频编码", "submenu": self._codec_menu_items(), "key": "quality_codec"},
@@ -673,9 +804,9 @@ class SessionPane:
     def _sound_menu_items(self) -> list:
         mic_ok = self.mode == "control"
         return [
-            {"label": f"远程音频：{'开' if self.audio_enabled else '关'}", "check": bool(self.audio_enabled), "command": self._toggle_audio},
-            {"label": f"本机麦克风：{'开' if (self.mic_enabled and mic_ok) else '关'}", "check": bool(self.mic_enabled and mic_ok), "command": self._toggle_mic, "disabled": not mic_ok},
-            {"label": f"游戏模式：{'开' if self._game_mode else '关'}", "check": bool(self._game_mode), "command": self._toggle_game_mode, "disabled": self.mode != "control"},
+            {"label": "远程音频", "toggle": bool(self.audio_enabled), "command": self._toggle_audio},
+            {"label": "本机麦克风", "toggle": bool(self.mic_enabled and mic_ok), "command": self._toggle_mic, "disabled": not mic_ok},
+            {"label": "游戏模式", "toggle": bool(self._game_mode), "command": self._toggle_game_mode, "disabled": self.mode != "control"},
         ]
 
     def _security_menu_items(self) -> list:
@@ -698,14 +829,14 @@ class SessionPane:
                 {"label": "发送文字", "command": self._send_text},
             ], "key": "peripheral_keyboard"},
             {"label": "鼠标", "submenu": [
-                {"label": f"游戏模式：{'开' if self._game_mode else '关'}", "check": bool(self._game_mode), "command": self._toggle_game_mode, "disabled": self.mode != "control"},
+                {"label": "游戏模式", "toggle": bool(self._game_mode), "command": self._toggle_game_mode, "disabled": self.mode != "control"},
                 {"label": "鼠标模式：由被控端控制", "disabled": True},
             ], "key": "peripheral_mouse"},
             {"label": "麦克风", "submenu": [
-                {"label": f"开启本机麦克风：{'开' if self.mic_enabled else '关'}", "check": bool(self.mic_enabled), "command": self._toggle_mic, "disabled": self.mode != "control"},
+                {"label": "本机麦克风", "toggle": bool(self.mic_enabled), "command": self._toggle_mic, "disabled": self.mode != "control"},
             ], "key": "peripheral_mic"},
             {"separator": True},
-            {"label": f"游戏模式：{'开' if self._game_mode else '关'}", "check": bool(self._game_mode), "command": self._toggle_game_mode, "disabled": self.mode != "control"},
+            {"label": "游戏模式", "toggle": bool(self._game_mode), "command": self._toggle_game_mode, "disabled": self.mode != "control"},
         ]
 
     def _tools_menu_items(self) -> list:
@@ -715,8 +846,8 @@ class SessionPane:
             {"label": "远程文件列表 / 下载", "command": self._open_file_list},
             {"label": "发送图片剪贴板", "command": self._send_clipboard_image},
             {"separator": True},
-            {"label": "批注：开/关", "command": self._toggle_annotation},
-            {"label": "录制会话：开/关", "command": self._toggle_recording},
+            {"label": "批注", "toggle": bool(self._annotating), "command": self._toggle_annotation},
+            {"label": "录制会话", "toggle": bool(self._recorder is not None), "command": self._toggle_recording},
             {"separator": True},
             {"label": "发送文字", "command": self._send_text},
             {"label": "发送文件", "command": self._send_files},
@@ -735,6 +866,13 @@ class SessionPane:
             self._close_control_center()
         else:
             self._open_control_center()
+
+    def _raise_control_windows(self) -> None:
+        if not self._fullscreen:
+            return
+        raise_window_topmost(self.control_panel)
+        for _lvl, _key, panel, _anchor in list(getattr(self, "_control_submenus", [])):
+            raise_window_topmost(panel)
 
     def _open_control_center(self) -> None:
         if self._closed:
@@ -766,8 +904,36 @@ class SessionPane:
                 y = top_y + self.shell.toolbar.winfo_height() + 4
             x = max(top_x + 8, min(top_x + w - total_w - 8, x))
             y = max(top_y + 8, min(top_y + h - total_h - 8, y))
+            if self._fullscreen:
+                try:
+                    bx = self.fs_btn.winfo_rootx()
+                    by = self.fs_btn.winfo_rooty()
+                    bw = max(1, self.fs_btn.winfo_width())
+                    bh = max(1, self.fs_btn.winfo_height())
+                    if x < bx + bw + 8 and x + total_w > bx - 8 and y < by + bh + 8 and y + total_h > by - 8:
+                        if bx - top_x >= total_w + 18:
+                            x = bx - total_w - 10
+                        elif top_x + w - (bx + bw) >= total_w + 18:
+                            x = bx + bw + 10
+                        elif by - top_y >= total_h + 18:
+                            y = by - total_h - 10
+                        elif top_y + h - (by + bh) >= total_h + 18:
+                            y = by + bh + 10
+                        x = max(top_x + 8, min(top_x + w - total_w - 8, x))
+                        y = max(top_y + 8, min(top_y + h - total_h - 8, y))
+                except tk.TclError:
+                    pass
             self.control_panel.show_at(x, y, pw, ph)
             self._control_open = True
+            if self._fullscreen:
+                self._register_fs_hwnd(self.control_panel)
+                self._fs_hold_expanded = True
+                self._expand_fs_controls()
+                self._raise_control_windows()
+                try:
+                    self.fs_btn.lift()
+                except tk.TclError:
+                    pass
         except tk.TclError:
             pass
 
@@ -804,11 +970,15 @@ class SessionPane:
 
     def _close_control_center(self) -> None:
         self._control_open = False
+        self._fs_hold_expanded = False
         self._close_control_submenus(1)
+        self._unregister_fs_hwnd(self.control_panel)
         try:
             self.control_panel.hide()
         except tk.TclError:
             pass
+        if self._fullscreen and self._fs_docked and not self._fs_dragging:
+            self._schedule_fs_collapse(600)
 
     def _is_control_widget(self, widget) -> bool:
         current = widget
@@ -836,9 +1006,9 @@ class SessionPane:
         menu.add_command(label="命令提示符", command=self._open_terminal)
         menu.add_command(label="远程文件列表 / 下载", command=self._open_file_list)
         menu.add_command(label="发送图片剪贴板", command=self._send_clipboard_image)
-        menu.add_command(label="批注：开/关", command=self._toggle_annotation)
-        menu.add_command(label="录制会话：开/关", command=self._toggle_recording)
-        menu.add_command(label="游戏模式：开/关", command=self._toggle_game_mode)
+        menu.add_command(label="批注", command=self._toggle_annotation)
+        menu.add_command(label="录制会话", command=self._toggle_recording)
+        menu.add_command(label="游戏模式", command=self._toggle_game_mode)
         menu.add_separator()
         menu.add_command(label="锁定远端", command=lambda: self._send_power("lock"))
         menu.add_command(label="重启远端", command=lambda: self._send_power("reboot"))
@@ -856,7 +1026,7 @@ class SessionPane:
         menu.add_command(label="编码：图片编码（兜底）", command=lambda: self._set_codec("jpeg"))
         menu.add_command(label="色彩：标准色彩 4:2:0", command=lambda: self._set_color_mode("420"))
         menu.add_command(label="色彩：全色彩 4:4:4", command=lambda: self._set_color_mode("444"))
-        menu.add_command(label="硬件编码：开/关", command=self._toggle_hardware)
+        menu.add_command(label="硬件编码", command=self._toggle_hardware)
         menu.add_separator()
         menu.add_command(label="参数说明", command=self._show_parameter_help)
         return menu
@@ -936,10 +1106,10 @@ class SessionPane:
     def _refresh_audio_buttons(self) -> None:
         try:
             T.set_button_enabled(self.audio_btn, True, "success" if self.audio_enabled else "secondary")
-            self.audio_btn.configure(text="音频：开" if self.audio_enabled else "音频：关")
+            self.audio_btn.configure(text="音频：已启用" if self.audio_enabled else "音频：已停用")
             mic_ok = self.mode == "control"
             T.set_button_enabled(self.mic_btn, mic_ok, "success" if (self.mic_enabled and mic_ok) else "secondary")
-            self.mic_btn.configure(text="麦克风：开" if (self.mic_enabled and mic_ok) else "麦克风：关")
+            self.mic_btn.configure(text="麦克风：已启用" if (self.mic_enabled and mic_ok) else "麦克风：已停用")
             if hasattr(self.shell, "refresh_top_controls"):
                 self.shell.refresh_top_controls()
             self._refresh_control_center()
@@ -1071,7 +1241,7 @@ class SessionPane:
         try:
             enabled = self.mode == "control"
             T.set_button_enabled(self.game_btn, enabled, "success" if self._game_mode else "secondary")
-            self.game_btn.configure(text="游戏模式：开" if self._game_mode else "游戏模式：关")
+            self.game_btn.configure(text="游戏模式：已启用" if self._game_mode else "游戏模式：已停用")
             self._refresh_control_center()
         except Exception:
             pass
@@ -1749,7 +1919,7 @@ class SessionPane:
                 self.client.send_key("down", key)
             return "break"
         key = tk_keysym_to_key(keysym)
-        shortcut = any(
+        shortcut = bool(self._fs_hook_down) or any(
             self._pressed_keys.get(name) in ("lctrl", "rctrl", "lalt", "ralt", "lwin", "rwin")
             for name in self._pressed_keys
         )
@@ -1777,6 +1947,7 @@ class SessionPane:
         return "break"
 
     def _release_inputs(self) -> None:
+        self._release_fs_hook_keys()
         if self.mode == "control":
             for key in list(self._pressed_keys.values()):
                 if key:
@@ -1792,12 +1963,14 @@ class SessionPane:
     # --------------------------------------------------------------- toolbar
     def _on_fps_change(self, value=None) -> None:
         try:
-            fps = int(self.fps_var.get())
+            fps = int(value if value is not None else self.fps_var.get())
         except (TypeError, ValueError):
             return
         if fps not in FPS_OPTIONS:
             return
         self.fps = fps
+        self._net_target_fps = fps
+        self.fps_var.set(str(fps))
         if hasattr(self.client, "set_fps"):
             self.client.set_fps(fps)
         try:
@@ -2002,7 +2175,7 @@ class SessionPane:
         self.hardware = not self.hardware
         if hasattr(self.client, "set_video"):
             self.client.set_video(hardware=self.hardware)
-        self._show_toast(f"硬件编码：{'开' if self.hardware else '关'}")
+        self._show_toast("硬件编码已开启" if self.hardware else "硬件编码已关闭")
         self._refresh_control_center()
         self._focus_canvas()
 
@@ -2011,7 +2184,7 @@ class SessionPane:
         if hasattr(self.client, "set_audio"):
             self.client.set_audio(self.audio_enabled)
         self._refresh_audio_buttons()
-        self._show_toast(f"远程音频：{'开' if self.audio_enabled else '关'}")
+        self._show_toast("远程音频已开启" if self.audio_enabled else "远程音频已关闭")
         self._focus_canvas()
 
     def _toggle_mic(self) -> None:
@@ -2022,7 +2195,7 @@ class SessionPane:
         if hasattr(self.client, "set_mic"):
             self.client.set_mic(self.mic_enabled)
         self._refresh_audio_buttons()
-        self._show_toast(f"本机麦克风：{'开' if self.mic_enabled else '关'}")
+        self._show_toast("本机麦克风已开启" if self.mic_enabled else "本机麦克风已关闭")
         self._focus_canvas()
 
     def _open_chat(self) -> None:
@@ -2376,19 +2549,28 @@ class SessionPane:
         if not self._fs_controls_created:
             return
         self._fs_docked = "right"
+        self._fs_edge_pos = None
         self._fs_expanded = True
+        self._fs_hold_expanded = False
         self._place_fs_controls()
         self.fs_btn.lift()
         self._cancel_fs_collapse()
+        self._schedule_fs_collapse(1500)
+        self._start_fs_keyboard_hook()
 
     def _hide_fs_controls(self) -> None:
         if not self._fs_controls_created:
             return
         self._cancel_fs_collapse()
+        self._stop_fs_keyboard_hook()
         self._fs_menu_open = False
         self._fs_dragging = False
         self._fs_drag_offset = None
+        self._fs_press_root = None
+        self._fs_hold_expanded = False
+        self._fs_expanded = True
         self._close_control_center()
+        self._cancel_fs_collapse()
         try:
             self.fs_btn.place_forget()
             self.fs_exit_btn.place_forget()
@@ -2400,26 +2582,51 @@ class SessionPane:
             return
         try:
             self.fs_exit_btn.place_forget()
-            self.fs_btn.configure(text="☰")
             size = 46
+            strip_thick = 10
+            strip_len = 56
+            w = max(1, self.top.winfo_width())
+            h = max(1, self.top.winfo_height())
             if self._fs_docked is None:
-                w = max(1, self.top.winfo_width())
-                h = max(1, self.top.winfo_height())
                 x = max(0, min(w - size, self._fs_free_x))
                 y = max(0, min(h - size, self._fs_free_y))
                 self._fs_free_x, self._fs_free_y = x, y
+                self.fs_btn.configure(text="☰", font=T.font(14, "bold"))
                 self.fs_btn.place(x=x, y=y, width=size, height=size)
                 self.fs_btn.lift()
                 return
             edge = self._fs_docked
-            if edge == "right":
-                self.fs_btn.place(relx=1.0, rely=0.5, anchor="e", x=-12, y=0, width=size, height=size)
-            elif edge == "left":
-                self.fs_btn.place(relx=0.0, rely=0.5, anchor="w", x=12, y=0, width=size, height=size)
-            elif edge == "top":
-                self.fs_btn.place(relx=0.5, rely=0.0, anchor="n", x=0, y=12, width=size, height=size)
+            expanded = bool(self._fs_expanded or self._fs_hold_expanded)
+            if edge in ("left", "right"):
+                if self._fs_edge_pos is None:
+                    edge_pos = (h - size) // 2
+                else:
+                    edge_pos = max(0, min(h - size, int(self._fs_edge_pos)))
+                if expanded:
+                    x = 0 if edge == "left" else w - size
+                    self.fs_btn.configure(text="☰", font=T.font(14, "bold"))
+                    self.fs_btn.place(x=x, y=edge_pos, width=size, height=size)
+                else:
+                    center = edge_pos + size // 2
+                    y = max(0, min(h - strip_len, center - strip_len // 2))
+                    x = 0 if edge == "left" else w - strip_thick
+                    self.fs_btn.configure(text="›" if edge == "left" else "‹", font=T.font(11, "bold"))
+                    self.fs_btn.place(x=x, y=y, width=strip_thick, height=strip_len)
             else:
-                self.fs_btn.place(relx=0.5, rely=1.0, anchor="s", x=0, y=-12, width=size, height=size)
+                if self._fs_edge_pos is None:
+                    edge_pos = (w - size) // 2
+                else:
+                    edge_pos = max(0, min(w - size, int(self._fs_edge_pos)))
+                if expanded:
+                    y = 0 if edge == "top" else h - size
+                    self.fs_btn.configure(text="☰", font=T.font(14, "bold"))
+                    self.fs_btn.place(x=edge_pos, y=y, width=size, height=size)
+                else:
+                    center = edge_pos + size // 2
+                    x = max(0, min(w - strip_len, center - strip_len // 2))
+                    y = 0 if edge == "top" else h - strip_thick
+                    self.fs_btn.configure(text="⌄" if edge == "top" else "⌃", font=T.font(11, "bold"))
+                    self.fs_btn.place(x=x, y=y, width=strip_len, height=strip_thick)
             self.fs_btn.lift()
         except tk.TclError:
             pass
@@ -2434,6 +2641,12 @@ class SessionPane:
 
     def _schedule_fs_collapse(self, delay: int = 600) -> None:
         self._cancel_fs_collapse()
+        if not self._fullscreen or not self._fs_docked or self._control_open or self._fs_dragging:
+            return
+        try:
+            self._fs_collapse_after = self.win.after(delay, self._collapse_fs_controls)
+        except tk.TclError:
+            self._fs_collapse_after = None
 
     def _expand_fs_controls(self) -> None:
         self._cancel_fs_collapse()
@@ -2442,28 +2655,41 @@ class SessionPane:
 
     def _collapse_fs_controls(self) -> None:
         self._fs_collapse_after = None
+        if not self._fullscreen or not self._fs_controls_created:
+            return
+        if self._control_open or self._fs_dragging or self._fs_hold_expanded:
+            return
+        self._fs_expanded = False
+        self._place_fs_controls()
 
     def _on_fs_enter(self, _event=None) -> None:
         self._expand_fs_controls()
 
     def _on_fs_leave(self, _event=None) -> None:
-        pass
+        if self._fs_docked and not self._fs_dragging and not self._control_open:
+            self._schedule_fs_collapse(600)
 
     def _on_fs_press(self, event) -> None:
-        self._fs_drag_offset = (event.x_root - self.fs_btn.winfo_rootx(), event.y_root - self.fs_btn.winfo_rooty())
         self._fs_dragging = False
+        self._fs_hold_expanded = True
         self._expand_fs_controls()
+        try:
+            self.top.update_idletasks()
+        except tk.TclError:
+            pass
+        self._fs_press_root = (event.x_root, event.y_root)
+        self._fs_drag_offset = (event.x_root - self.fs_btn.winfo_rootx(), event.y_root - self.fs_btn.winfo_rooty())
 
     def _on_fs_motion(self, event) -> None:
-        if self._fs_drag_offset is None:
+        if self._fs_drag_offset is None or self._fs_press_root is None:
             return
-        dx = event.x_root - self.fs_btn.winfo_rootx()
-        dy = event.y_root - self.fs_btn.winfo_rooty()
-        if not self._fs_dragging and abs(dx) < 4 and abs(dy) < 4:
-            return
-        self._fs_dragging = True
+        if not self._fs_dragging:
+            if abs(event.x_root - self._fs_press_root[0]) < 4 and abs(event.y_root - self._fs_press_root[1]) < 4:
+                return
+            self._fs_dragging = True
         self._fs_docked = None
         self._fs_expanded = True
+        self._fs_hold_expanded = True
         w = max(1, self.top.winfo_width())
         h = max(1, self.top.winfo_height())
         x = event.x_root - self.top.winfo_rootx() - self._fs_drag_offset[0]
@@ -2475,24 +2701,156 @@ class SessionPane:
     def _on_fs_release(self, _event=None) -> None:
         if not self._fs_dragging:
             self._fs_drag_offset = None
+            self._fs_press_root = None
+            self._fs_hold_expanded = False
             self._toggle_control_center()
+            if self._control_open:
+                self._fs_hold_expanded = True
+                self._expand_fs_controls()
+            elif self._fs_docked:
+                self._schedule_fs_collapse(600)
             return
         self._fs_dragging = False
         self._fs_drag_offset = None
+        self._fs_press_root = None
         w = max(1, self.top.winfo_width())
         h = max(1, self.top.winfo_height())
         cx = self._fs_free_x + 23
         cy = self._fs_free_y + 23
         dists = {"left": cx, "right": w - cx, "top": cy, "bottom": h - cy}
         edge = min(dists, key=dists.get)
-        if dists[edge] <= 48:
+        if dists[edge] <= 72:
             self._fs_docked = edge
+            if edge in ("left", "right"):
+                self._fs_edge_pos = int(max(0, min(h - 46, self._fs_free_y)))
+            else:
+                self._fs_edge_pos = int(max(0, min(w - 46, self._fs_free_x)))
         else:
             self._fs_docked = None
         self._fs_expanded = True
+        self._fs_hold_expanded = bool(self._control_open)
         self._place_fs_controls()
         if self._control_open:
             self._open_control_center()
+        elif self._fs_docked:
+            self._schedule_fs_collapse(900)
+
+    def _register_fs_hwnd(self, widget) -> None:
+        try:
+            hwnd = get_toplevel_hwnd(widget)
+            if hwnd:
+                self._fs_allowed_hwnds.add(int(hwnd))
+        except Exception:
+            pass
+
+    def _unregister_fs_hwnd(self, widget) -> None:
+        try:
+            hwnd = get_toplevel_hwnd(widget)
+            if hwnd:
+                self._fs_allowed_hwnds.discard(int(hwnd))
+        except Exception:
+            pass
+
+    def _start_fs_keyboard_hook(self) -> None:
+        if not self._fullscreen or self._closed:
+            return
+        if getattr(self.shell, "_active", None) is not self:
+            return
+        self._register_fs_hwnd(self.top)
+        if self._fs_keyboard_hook is not None:
+            return
+        try:
+            hook = LowLevelKeyboardHook(self._fs_hook_should_capture, self._fs_hook_on_key)
+            if hook.start():
+                self._fs_keyboard_hook = hook
+        except Exception:
+            self._fs_keyboard_hook = None
+
+    def _stop_fs_keyboard_hook(self) -> None:
+        hook = self._fs_keyboard_hook
+        self._fs_keyboard_hook = None
+        if hook is not None:
+            try:
+                hook.stop()
+            except Exception:
+                pass
+        self._release_fs_hook_keys()
+        self._fs_allowed_hwnds.clear()
+
+    def _fs_hook_should_capture(self) -> bool:
+        if not self._fullscreen or self._closed:
+            return False
+        try:
+            import win32gui
+            fg = int(win32gui.GetForegroundWindow())
+        except Exception:
+            return False
+        return fg in self._fs_allowed_hwnds
+
+    def _send_fs_hook_key(self, action: str, key: str) -> None:
+        if not self._input_allowed():
+            return
+        try:
+            self.client.send_key(action, key)
+        except Exception:
+            pass
+
+    def _release_fs_hook_keys(self) -> None:
+        with self._fs_hook_lock:
+            keys = list(self._fs_hook_down)
+            self._fs_hook_down.clear()
+        for key in keys:
+            self._send_fs_hook_key("up", key)
+
+    def _fs_hook_on_key(self, vk: int, scan: int, is_down: bool, is_up: bool) -> bool:
+        if not self._fullscreen or self._closed:
+            return False
+        if not self._fs_hook_should_capture():
+            return False
+        key_map = {
+            _VK_LMENU: "lalt",
+            _VK_RMENU: "ralt",
+            _VK_MENU: "lalt",
+            _VK_LWIN: "lwin",
+            _VK_RWIN: "rwin",
+            _VK_SNAPSHOT: "printscreen",
+            _VK_APPS: "apps",
+            _VK_TAB: "tab",
+        }
+        key = key_map.get(int(vk))
+        if key is not None:
+            if is_down:
+                with self._fs_hook_lock:
+                    if key in self._fs_hook_down:
+                        return True
+                    self._fs_hook_down.add(key)
+                self._send_fs_hook_key("down", key)
+            elif is_up:
+                with self._fs_hook_lock:
+                    if key not in self._fs_hook_down:
+                        return True
+                    self._fs_hook_down.discard(key)
+                self._send_fs_hook_key("up", key)
+            return True
+        if int(vk) == _VK_ESCAPE:
+            if is_down:
+                if is_key_down(_VK_CONTROL) or is_key_down(_VK_SHIFT):
+                    with self._fs_hook_lock:
+                        if "esc" in self._fs_hook_down:
+                            return True
+                        self._fs_hook_down.add("esc")
+                    self._send_fs_hook_key("down", "esc")
+                    return True
+                return False
+            if is_up:
+                with self._fs_hook_lock:
+                    if "esc" not in self._fs_hook_down:
+                        return False
+                    self._fs_hook_down.discard("esc")
+                self._send_fs_hook_key("up", "esc")
+                return True
+        return False
+
 
     def _on_fs_menu_unmap(self) -> None:
         self._fs_menu_open = False
@@ -2606,6 +2964,7 @@ class SessionPane:
             except Exception:
                 pass
         self._cancel_fs_collapse()
+        self._stop_fs_keyboard_hook()
         self._stop_gamepad_poll()
         for after_id in (self._poll_after, self._toast_after, self._resize_after, self._clipboard_after, self._gamepad_poll_after, self._net_panel_after):
             if after_id is not None:
@@ -3017,23 +3376,22 @@ class ViewerWindow:
                 pass
         self._resize_grips = []
         specs = [
-            ("left", 0.0, 0.5, "w", 5, 0, "size_we"),
-            ("right", 1.0, 0.5, "e", 5, 0, "size_we"),
+            ("left", 0.0, 0.5, "w", 6, 0, "size_we"),
+            ("right", 1.0, 0.5, "e", 6, 0, "size_we"),
             ("top", 0.5, 0.0, "n", 0, 4, "size_ns"),
-            ("bottom", 0.5, 1.0, "s", 0, 5, "size_ns"),
+            ("bottom", 0.5, 1.0, "s", 0, 6, "size_ns"),
             ("nw", 0.0, 0.0, "nw", 9, 9, "size_nw_se"),
-            ("ne", 1.0, 0.0, "ne", 9, 9, "size_ne_sw"),
             ("sw", 0.0, 1.0, "sw", 9, 9, "size_ne_sw"),
             ("se", 1.0, 1.0, "se", 9, 9, "size_nw_se"),
         ]
         for edge, rx, ry, anchor, w, h, cursor in specs:
-            grip = tk.Frame(self.win, bg=T.BG, cursor=cursor)
+            grip = tk.Frame(self.win, bg=TOP_STRIP, cursor=cursor)
             if edge == "left":
-                grip.place(relx=0.0, rely=0.0, anchor="nw", width=6, relheight=1.0)
+                grip.place(relx=0.0, rely=0.0, y=TOPBAR_H, anchor="nw", width=6, relheight=1.0, height=-TOPBAR_H)
             elif edge == "right":
-                grip.place(relx=1.0, rely=0.0, anchor="ne", width=6, relheight=1.0)
+                grip.place(relx=1.0, rely=0.0, y=TOPBAR_H, anchor="ne", width=6, relheight=1.0, height=-TOPBAR_H)
             elif edge == "top":
-                grip.place(relx=0.0, rely=0.0, anchor="nw", relwidth=1.0, height=4)
+                grip.place(relx=0.0, rely=0.0, anchor="nw", relwidth=1.0, width=-220, height=4)
             elif edge == "bottom":
                 grip.place(relx=0.0, rely=1.0, anchor="sw", relwidth=1.0, height=6)
             else:
@@ -3092,14 +3450,14 @@ class ViewerWindow:
         dy = event.y_root - sy
         min_w, min_h = 640, 420
         x, y, w, h = wx, wy, sw, sh
-        if "e" in edge:
+        if edge in ("right", "ne", "se"):
             w = max(min_w, sw + dx)
-        if "s" in edge:
+        if edge in ("bottom", "sw", "se"):
             h = max(min_h, sh + dy)
-        if "w" in edge:
+        if edge in ("left", "nw", "sw"):
             w = max(min_w, sw - dx)
             x = wx + (sw - w)
-        if "n" in edge:
+        if edge in ("top", "nw", "ne"):
             h = max(min_h, sh - dy)
             y = wy + (sh - h)
         self._queue_geometry(w, h, x, y)
@@ -3147,6 +3505,8 @@ class ViewerWindow:
 
     def _minimize(self) -> None:
         if self._fullscreen:
+            return
+        if minimize_window_native(self.win):
             return
         try:
             self._restore_borderless = True
@@ -3210,12 +3570,16 @@ class ViewerWindow:
             return
         if self._active is not None:
             try:
+                if self._fullscreen:
+                    self._active._stop_fs_keyboard_hook()
                 self._active._close_control_center()
                 self._active.win.pack_forget()
             except tk.TclError:
                 pass
         self._active = pane
         pane._fullscreen = self._fullscreen
+        if self._fullscreen:
+            pane._start_fs_keyboard_hook()
         try:
             pane.win.pack(fill="both", expand=True)
         except tk.TclError:
