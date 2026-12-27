@@ -23,6 +23,7 @@ import java.nio.ByteBuffer;
 import java.net.ConnectException;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
+import java.security.cert.X509Certificate;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.List;
@@ -34,6 +35,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509TrustManager;
 
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -132,6 +137,7 @@ public final class RemoteSession {
             .pingInterval(20, java.util.concurrent.TimeUnit.SECONDS)
             .retryOnConnectionFailure(false)
             .build();
+    private volatile OkHttpClient tlsClient;
     private final ExecutorService decoder = Executors.newSingleThreadExecutor();
     private final ExecutorService videoExecutor = Executors.newSingleThreadExecutor();
     private final ExecutorService fileExecutor = Executors.newSingleThreadExecutor();
@@ -169,6 +175,10 @@ public final class RemoteSession {
     private volatile int requestedFps = Protocol.DEFAULT_FPS;
     private volatile String requestedCodec = H264_SUPPORTED ? "h264" : "jpeg";
     private volatile String lastClipboard = "";
+    private volatile boolean tlsFallbackTried = false;
+    private volatile boolean usingTls = false;
+    private volatile String targetHost = "";
+    private volatile int targetPort = Protocol.DEFAULT_PORT;
 
     private int generation = 0;
     private boolean finished = true;
@@ -232,6 +242,8 @@ public final class RemoteSession {
         this.requestedFps = Protocol.isValidFps(fps) ? fps : Protocol.DEFAULT_FPS;
         this.requestedCodec = H264_SUPPORTED ? "h264" : "jpeg";
         this.lastClipboard = "";
+        this.tlsFallbackTried = false;
+        this.usingTls = false;
         pendingFrame.set(null);
         synchronized (videoLock) {
             videoQueue.clear();
@@ -250,13 +262,64 @@ public final class RemoteSession {
             if (cleanHost.startsWith("[") && cleanHost.endsWith("]")) {
                 cleanHost = cleanHost.substring(1, cleanHost.length() - 1);
             }
-            String hostPart = cleanHost.contains(":") ? "[" + cleanHost + "]" : cleanHost;
-            Request request = new Request.Builder().url("ws://" + hostPart + ":" + port + "/").build();
-            WebSocket ws = httpClient.newWebSocket(request, new SocketListener(gen));
-            webSocket = ws;
+            targetHost = cleanHost;
+            targetPort = port;
+            startSocket(gen, false);
         } catch (Exception e) {
             finish(gen, State.ERROR, "地址格式不正确，请检查网络地址和端口");
         }
+    }
+
+    private OkHttpClient getTlsClient() {
+        OkHttpClient existing = tlsClient;
+        if (existing != null) {
+            return existing;
+        }
+        synchronized (this) {
+            if (tlsClient != null) {
+                return tlsClient;
+            }
+            try {
+                final X509TrustManager trustAll = new X509TrustManager() {
+                    @Override
+                    public void checkClientTrusted(X509Certificate[] chain, String authType) {
+                    }
+
+                    @Override
+                    public void checkServerTrusted(X509Certificate[] chain, String authType) {
+                    }
+
+                    @Override
+                    public X509Certificate[] getAcceptedIssuers() {
+                        return new X509Certificate[0];
+                    }
+                };
+                SSLContext sslContext = SSLContext.getInstance("TLS");
+                sslContext.init(null, new TrustManager[]{trustAll}, new java.security.SecureRandom());
+                tlsClient = new OkHttpClient.Builder()
+                        .sslSocketFactory(sslContext.getSocketFactory(), trustAll)
+                        .hostnameVerifier((hostname, session) -> true)
+                        .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+                        .readTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS)
+                        .writeTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                        .pingInterval(20, java.util.concurrent.TimeUnit.SECONDS)
+                        .retryOnConnectionFailure(false)
+                        .build();
+            } catch (Exception e) {
+                tlsClient = httpClient;
+            }
+            return tlsClient;
+        }
+    }
+
+    private void startSocket(int gen, boolean tls) {
+        String cleanHost = targetHost == null ? "" : targetHost;
+        String hostPart = cleanHost.contains(":") ? "[" + cleanHost + "]" : cleanHost;
+        String scheme = tls ? "wss://" : "ws://";
+        Request request = new Request.Builder().url(scheme + hostPart + ":" + targetPort + "/").build();
+        OkHttpClient client = tls ? getTlsClient() : httpClient;
+        WebSocket ws = client.newWebSocket(request, new SocketListener(gen));
+        webSocket = ws;
     }
 
     public void disconnect() {
@@ -340,6 +403,9 @@ public final class RemoteSession {
             cause = cause.getCause();
         }
         String msg = t.getMessage();
+        if (tlsFallbackTried) {
+            return "网络不可用或连接已断开：请确认电脑已开启被控、手机与电脑在同一网络；若被控端开启了 TLS 加密，请确认手机端已更新到最新版";
+        }
         return "连接失败：" + (msg == null || msg.isEmpty() ? "未知错误" : msg);
     }
 
@@ -1491,7 +1557,7 @@ public final class RemoteSession {
 
         @Override
         public void onOpen(WebSocket webSocket, Response response) {
-            if (gen != generation) {
+            if (gen != generation || webSocket != RemoteSession.this.webSocket) {
                 return;
             }
             synchronized (RemoteSession.this) {
@@ -1505,11 +1571,17 @@ public final class RemoteSession {
 
         @Override
         public void onMessage(WebSocket webSocket, String text) {
+            if (webSocket != RemoteSession.this.webSocket) {
+                return;
+            }
             handleText(webSocket, gen, text);
         }
 
         @Override
         public void onMessage(WebSocket webSocket, ByteString bytes) {
+            if (webSocket != RemoteSession.this.webSocket) {
+                return;
+            }
             handleBinary(gen, bytes);
         }
 
@@ -1526,7 +1598,7 @@ public final class RemoteSession {
 
         @Override
         public void onClosed(WebSocket webSocket, int code, String reason) {
-            if (gen != generation) {
+            if (gen != generation || webSocket != RemoteSession.this.webSocket) {
                 return;
             }
             if (manualClose) {
@@ -1538,11 +1610,22 @@ public final class RemoteSession {
 
         @Override
         public void onFailure(WebSocket webSocket, Throwable t, Response response) {
-            if (gen != generation) {
+            if (gen != generation || webSocket != RemoteSession.this.webSocket) {
                 return;
             }
             if (manualClose) {
                 finish(gen, State.DISCONNECTED, "已断开连接");
+            } else if (!tlsFallbackTried && !(t instanceof UnknownHostException)) {
+                tlsFallbackTried = true;
+                usingTls = true;
+                postState(State.CONNECTING, "正在尝试加密连接…");
+                synchronized (RemoteSession.this) {
+                    if (gen != generation || finished) {
+                        return;
+                    }
+                    RemoteSession.this.webSocket = null;
+                }
+                startSocket(gen, true);
             } else {
                 finish(gen, State.ERROR, friendlyError(t));
             }

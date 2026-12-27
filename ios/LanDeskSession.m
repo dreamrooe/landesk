@@ -10,7 +10,7 @@
 #import <unistd.h>
 
 static NSString *const kLDAppName = @"LanDesk";
-static NSString *const kLDVersion = @"2.1.1";
+static NSString *const kLDVersion = @"2.1.2";
 static NSString *const kLDDiscoveryMagic = @"LANDESK_DISCOVER_V1";
 static const NSInteger kLDDiscoveryPort = 8766;
 static const NSUInteger kLDMaxFrameSize = 8 * 1024 * 1024;
@@ -171,7 +171,7 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
 @implementation LDFrameData
 @end
 
-@interface LanDeskSession () {
+@interface LanDeskSession () <NSURLSessionDelegate> {
     NSInteger _generation;
     BOOL _finished;
     BOOL _manualClose;
@@ -198,6 +198,8 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
     NSInteger _h264Width;
     NSInteger _h264Height;
     CFAbsoluteTime _lastKeyframeRequest;
+    BOOL _tlsFallbackTried;
+    BOOL _usingTLS;
 }
 @property(nonatomic, readwrite) LDSessionState state;
 @property(nonatomic, readwrite, strong, nullable) LDHelloInfo *info;
@@ -208,6 +210,8 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
 @property(nonatomic, copy) NSString *clientName;
 @property(nonatomic, assign) NSInteger requestedFps;
 @property(nonatomic, copy) NSString *requestedCodec;
+@property(nonatomic, copy) NSString *targetHost;
+@property(nonatomic, assign) NSInteger targetPort;
 @end
 
 @implementation LanDeskSession
@@ -300,6 +304,8 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
     self.clientName = name.length > 0 ? name : @"苹果手机";
     self.requestedFps = [LanDeskSession normalizeFps:fps];
     self.requestedCodec = @"h264";
+    _tlsFallbackTried = NO;
+    _usingTLS = NO;
     [self resetH264State];
     _statsFrames = 0;
     _statsBytes = 0;
@@ -310,8 +316,26 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
     if ([cleanHost hasPrefix:@"["] && [cleanHost hasSuffix:@"]"]) {
         cleanHost = [cleanHost substringWithRange:NSMakeRange(1, cleanHost.length - 2)];
     }
+    self.targetHost = cleanHost;
+    self.targetPort = port;
+    [self startWebSocketWithTLS:NO generation:gen];
+}
+
+- (void)startWebSocketWithTLS:(BOOL)useTLS generation:(NSInteger)gen {
+    if (gen != _generation) {
+        return;
+    }
+    NSURLSessionWebSocketTask *oldTask = self.task;
+    self.task = nil;
+    if (oldTask != nil) {
+        [oldTask cancelWithCloseCode:NSURLSessionWebSocketCloseCodeGoingAway reason:nil];
+    }
+    [self.urlSession invalidateAndCancel];
+    self.urlSession = nil;
+    NSString *cleanHost = self.targetHost ?: @"";
     NSString *hostPart = [cleanHost containsString:@":"] ? [NSString stringWithFormat:@"[%@]", cleanHost] : cleanHost;
-    NSString *urlString = [NSString stringWithFormat:@"ws://%@:%ld/", hostPart, (long)port];
+    NSString *scheme = useTLS ? @"wss" : @"ws";
+    NSString *urlString = [NSString stringWithFormat:@"%@://%@:%ld/", scheme, hostPart, (long)self.targetPort];
     NSURL *url = [NSURL URLWithString:urlString];
     if (url == nil) {
         [self finishWithState:LDSessionStateError message:@"地址格式不正确，请检查网络地址和端口"];
@@ -320,11 +344,34 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
     NSURLSessionConfiguration *config = [NSURLSessionConfiguration defaultSessionConfiguration];
     config.timeoutIntervalForRequest = 10.0;
     config.timeoutIntervalForResource = 0.0;
-    self.urlSession = [NSURLSession sessionWithConfiguration:config delegate:nil delegateQueue:nil];
+    self.urlSession = [NSURLSession sessionWithConfiguration:config delegate:self delegateQueue:nil];
     self.task = [self.urlSession webSocketTaskWithURL:url];
     self.task.maximumMessageSize = kLDMaxFrameSize;
     [self.task resume];
     [self receiveNextForGeneration:gen];
+}
+
+- (void)URLSession:(NSURLSession *)session didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential *))completionHandler {
+    if ([challenge.protectionSpace.authenticationMethod isEqualToString:NSURLAuthenticationMethodServerTrust] && challenge.protectionSpace.serverTrust != NULL) {
+        completionHandler(NSURLSessionAuthChallengeUseCredential, [NSURLCredential credentialForTrust:challenge.protectionSpace.serverTrust]);
+    } else {
+        completionHandler(NSURLSessionAuthChallengePerformDefaultHandling, nil);
+    }
+}
+
+- (BOOL)shouldFallbackToTLS:(NSError *)error {
+    switch (error.code) {
+        case NSURLErrorCannotConnectToHost:
+        case NSURLErrorCannotFindHost:
+        case NSURLErrorTimedOut:
+        case NSURLErrorNetworkConnectionLost:
+        case NSURLErrorNotConnectedToInternet:
+        case NSURLErrorSecureConnectionFailed:
+        case NSURLErrorServerCertificateUntrusted:
+            return YES;
+        default:
+            return NO;
+    }
 }
 
 - (void)disconnect {
@@ -352,11 +399,18 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
     __weak typeof(self) weakSelf = self;
     [task receiveMessageWithCompletionHandler:^(NSURLSessionWebSocketMessage *message, NSError *error) {
         typeof(self) strongSelf = weakSelf;
-        if (strongSelf == nil || gen != strongSelf->_generation) {
+        if (strongSelf == nil || gen != strongSelf->_generation || strongSelf.task != task) {
             return;
         }
         if (error != nil) {
             if (strongSelf->_manualClose) {
+                return;
+            }
+            if (!strongSelf->_tlsFallbackTried && [strongSelf shouldFallbackToTLS:error]) {
+                strongSelf->_tlsFallbackTried = YES;
+                strongSelf->_usingTLS = YES;
+                [strongSelf notifyState:LDSessionStateConnecting message:@"正在尝试加密连接…"];
+                [strongSelf startWebSocketWithTLS:YES generation:gen];
                 return;
             }
             [strongSelf finishWithState:LDSessionStateError message:[strongSelf friendlyError:error]];
@@ -380,7 +434,7 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
             return @"连接超时：请检查手机/电视与电脑是否在同一局域网，以及电脑防火墙是否放行";
         case NSURLErrorNotConnectedToInternet:
         case NSURLErrorNetworkConnectionLost:
-            return @"网络不可用或连接已断开";
+            return _tlsFallbackTried ? @"网络不可用或连接已断开：请确认电脑已开启被控、手机与电脑在同一网络；若被控端开启了 TLS 加密，请确认手机端已更新到最新版" : @"网络不可用或连接已断开";
         case NSURLErrorAppTransportSecurityRequiresSecureConnection:
             return @"连接被系统安全策略拦截";
         default:

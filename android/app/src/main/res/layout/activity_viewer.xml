@@ -222,7 +222,7 @@
         android:paddingTop="9dp"
         android:paddingRight="14dp"
         android:paddingBottom="9dp"
-        android:textColor="#CBD5E1"
+        android:textColor="@color/text"
         android:textSize="12sp"
         android:visibility="gone" />
 
