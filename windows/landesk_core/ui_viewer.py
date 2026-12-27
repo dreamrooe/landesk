@@ -449,40 +449,65 @@ class SessionPane:
             pass
 
     def _build_net_panel(self) -> None:
-        self.net_panel = tk.Frame(self.win, bg="#FFFFFF", highlightbackground=T.BORDER, highlightthickness=1)
-        self.net_label = tk.Label(self.net_panel, text="", font=T.font(9), fg="#1C1C1E", bg="#FFFFFF", justify="left")
-        self.net_label.pack(padx=12, pady=(8, 4), anchor="w")
-        self.net_warning = tk.Label(self.net_panel, text="", font=T.font(9, "bold"), fg="#FF3B30", bg="#FFFFFF")
-        self.net_warning.pack(padx=12, pady=(0, 4))
-        self.net_lower_btn = T.make_button(self.net_panel, "降低画质", self._lower_quality_from_panel, kind="primary", small=True, takefocus=0)
-        self.net_lower_btn.pack(padx=10, pady=(0, 8))
-        self.net_warning.pack_forget()
-        self.net_lower_btn.pack_forget()
-
-    def _place_net_panel(self) -> None:
-        if not self._net_panel_visible:
-            return
+        self._net_panel_visible = False
         try:
-            self.net_panel.place(relx=1.0, rely=1.0, anchor="se", x=-12, y=-12 if self._fullscreen else -40)
-            self.net_panel.lift()
+            self.canvas.tag_bind("net_lower", "<Button-1>", self._on_net_lower_click)
         except tk.TclError:
             pass
+
+    def _on_net_lower_click(self, _event=None):
+        self._lower_quality_from_panel()
+        return "break"
+
+    def _place_net_panel(self) -> None:
+        if self._net_panel_visible:
+            self._draw_net_panel()
 
     def _net_panel_text(self) -> str:
         mbps = self._net_kbps * 8.0 / 1024.0
         quality = _QUALITY_SHORT.get(self._net_quality, self._net_quality)
         return f"{self._net_fps:.0f} fps\n{mbps:.1f} Mbps\n{self._latency_ms:.0f} ms\n丢帧 {self._net_dropped}\n画质 {quality}"
 
-    def _show_net_panel(self, duration_ms: Optional[int] = None) -> None:
+    def _draw_net_text(self, x: float, y: float, text: str, fill: str, font, anchor: str = "se", justify: str = "left") -> None:
+        try:
+            self.canvas.create_text(x + 1, y + 1, text=text, fill="#000000", font=font, anchor=anchor, justify=justify, tags=("netinfo", "netinfo_shadow"))
+            tags = ("netinfo", "net_lower") if text == "降低画质" else ("netinfo", "netinfo_text")
+            self.canvas.create_text(x, y, text=text, fill=fill, font=font, anchor=anchor, justify=justify, tags=tags)
+        except tk.TclError:
+            pass
+
+    def _draw_net_panel(self) -> None:
         if self._closed:
             return
         try:
-            self.net_label.configure(text=self._net_panel_text())
-            self.net_panel.place(relx=1.0, rely=1.0, anchor="se", x=-12, y=-12 if self._fullscreen else -40)
-            self.net_panel.lift()
-            self._net_panel_visible = True
+            self.canvas.delete("netinfo")
         except tk.TclError:
             return
+        if not self._net_panel_visible:
+            return
+        cw = self.canvas.winfo_width()
+        ch = self.canvas.winfo_height()
+        if cw <= 1 or ch <= 1:
+            return
+        x = cw - 14
+        y = ch - 14
+        if self._net_unstable_count >= 3:
+            self._draw_net_text(x, y, "降低画质", "#7DD3FC", T.font(9, "bold"))
+            y -= 20
+        if self._net_warning:
+            self._draw_net_text(x, y, self._net_warning, "#FFD60A", T.font(9, "bold"))
+            y -= 22
+        self._draw_net_text(x, y, self._net_panel_text(), "#FFFFFF", T.font(9))
+        try:
+            self.canvas.tag_raise("netinfo")
+        except tk.TclError:
+            pass
+
+    def _show_net_panel(self, duration_ms: Optional[int] = None) -> None:
+        if self._closed:
+            return
+        self._net_panel_visible = True
+        self._draw_net_panel()
         if self._net_panel_after is not None:
             try:
                 self.win.after_cancel(self._net_panel_after)
@@ -503,7 +528,7 @@ class SessionPane:
     def _hide_net_panel(self) -> None:
         self._net_panel_visible = False
         try:
-            self.net_panel.place_forget()
+            self.canvas.delete("netinfo")
         except tk.TclError:
             pass
 
@@ -520,25 +545,11 @@ class SessionPane:
         if unstable:
             self._net_unstable_count += 1
             self._net_warning = "网络不稳定，建议降低画质" if self._net_unstable_count < 3 else "网络持续卡顿，建议降低画质"
-            try:
-                self.net_warning.configure(text=self._net_warning)
-                self.net_warning.pack(padx=10, pady=(0, 4))
-                if self._net_unstable_count >= 3:
-                    self.net_lower_btn.pack(padx=10, pady=(0, 8))
-                else:
-                    self.net_lower_btn.pack_forget()
-            except tk.TclError:
-                pass
             self._show_net_panel()
         else:
             self._net_unstable_count = 0
             self._net_quality_prompted = False
             self._net_warning = ""
-            try:
-                self.net_warning.pack_forget()
-                self.net_lower_btn.pack_forget()
-            except tk.TclError:
-                pass
             if self._net_panel_visible:
                 self._show_net_panel(5000)
 
@@ -979,6 +990,7 @@ class SessionPane:
     def _on_canvas_configure(self, _event=None) -> None:
         if self._closed:
             return
+        self._place_net_panel()
         if self._last_jpeg is None:
             self._draw_placeholder()
             return
@@ -1044,6 +1056,10 @@ class SessionPane:
         ox = (cw - dw) // 2
         oy = (ch - dh) // 2
         self.canvas.create_image(ox, oy, anchor="nw", image=photo, tags="frame")
+        try:
+            self.canvas.tag_raise("netinfo")
+        except tk.TclError:
+            pass
         self._display_rect = (ox, oy, dw, dh)
 
     # ------------------------------------------------------------------ input
