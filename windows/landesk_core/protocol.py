@@ -8,7 +8,7 @@ import struct
 from typing import Optional
 
 APP_NAME = "LanDesk"
-VERSION = "2.2.0"
+VERSION = "2.3.0"
 
 DEFAULT_PORT = 8765
 DISCOVERY_PORT = 8766
