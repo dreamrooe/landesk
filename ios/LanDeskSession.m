@@ -10,7 +10,7 @@
 #import <unistd.h>
 
 static NSString *const kLDAppName = @"LanDesk";
-static NSString *const kLDVersion = @"2.3.0";
+static NSString *const kLDVersion = @"2.4.0";
 static NSString *const kLDDiscoveryMagic = @"LANDESK_DISCOVER_V1";
 static const NSInteger kLDDiscoveryPort = 8766;
 static const NSUInteger kLDMaxFrameSize = 8 * 1024 * 1024;
@@ -562,6 +562,23 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
                 [delegate session:self fileBatchDone:count totalSize:totalSize];
             }
         });
+    } else if ([type isEqualToString:@"video_changed"]) {
+        LDHelloInfo *current = self.info;
+        if (current != nil) {
+            if (message[@"quality"] != nil) current.quality = ld_string(message[@"quality"], current.quality);
+            if (message[@"resolution"] != nil) current.resolution = ld_string(message[@"resolution"], current.resolution);
+            if (message[@"color_mode"] != nil) current.colorMode = ld_string(message[@"color_mode"], current.colorMode);
+            if (message[@"hardware"] != nil) current.hardware = ld_bool(message[@"hardware"], current.hardware);
+            if (message[@"bitrate_kbps"] != nil) current.bitrateKbps = ld_int(message[@"bitrate_kbps"], current.bitrateKbps);
+            if (message[@"custom_crf"] != nil) current.customCrf = ld_int(message[@"custom_crf"], current.customCrf);
+            if (message[@"codec"] != nil) current.codec = ld_string(message[@"codec"], current.codec);
+        }
+    } else if ([type isEqualToString:@"monitor_changed"]) {
+        LDHelloInfo *current = self.info;
+        if (current != nil) {
+            current.monitor = ld_int(message[@"monitor"], current.monitor);
+            current.monitorCount = MAX(1, ld_int(message[@"monitor_count"], current.monitorCount));
+        }
     } else if ([type isEqualToString:@"cursor_state"]) {
         BOOL visible = ld_bool(message[@"visible"], YES);
         BOOL relative = ld_bool(message[@"relative"], !visible);
@@ -644,6 +661,13 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
     hello.gamepadAvailable = ld_bool(message[@"gamepad_available"], NO);
     hello.targetFps = ld_int(message[@"target_fps"], hello.fps);
     hello.quality = ld_string(message[@"quality"], @"high");
+    hello.resolution = ld_string(message[@"resolution"], @"native");
+    hello.colorMode = ld_string(message[@"color_mode"], @"420");
+    hello.hardware = ld_bool(message[@"hardware"], YES);
+    hello.bitrateKbps = ld_int(message[@"bitrate_kbps"], 0);
+    hello.customCrf = ld_int(message[@"custom_crf"], 20);
+    hello.monitor = ld_int(message[@"monitor"], 0);
+    hello.monitorCount = MAX(1, ld_int(message[@"monitor_count"], 1));
     return hello;
 }
 
@@ -1086,10 +1110,38 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
     if (quality.length == 0) {
         return;
     }
+    [self setVideo:@"quality" value:quality];
+}
+
+- (void)setVideo:(NSString *)key value:(id)value {
+    if (key.length == 0 || value == nil) {
+        return;
+    }
+    NSMutableDictionary *payload = [NSMutableDictionary dictionary];
+    payload[@"type"] = @"set_video";
+    payload[key] = value;
+    [self sendJSON:payload];
+    LDHelloInfo *current = self.info;
+    if (current != nil) {
+        if ([key isEqualToString:@"quality"]) current.quality = [value description];
+        else if ([key isEqualToString:@"resolution"]) current.resolution = [value description];
+        else if ([key isEqualToString:@"color_mode"]) current.colorMode = [value description];
+        else if ([key isEqualToString:@"hardware"]) current.hardware = [value boolValue];
+        else if ([key isEqualToString:@"bitrate_kbps"]) current.bitrateKbps = [value integerValue];
+        else if ([key isEqualToString:@"custom_crf"]) current.customCrf = [value integerValue];
+        else if ([key isEqualToString:@"codec"]) current.codec = [value description];
+    }
+}
+
+- (void)setMonitor:(NSInteger)monitor {
     [self sendJSON:@{
-        @"type": @"set_video",
-        @"quality": quality,
+        @"type": @"set_monitor",
+        @"monitor": @(monitor),
     }];
+    LDHelloInfo *current = self.info;
+    if (current != nil) {
+        current.monitor = monitor;
+    }
 }
 
 - (void)sendWheel:(NSInteger)delta {

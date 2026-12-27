@@ -53,7 +53,16 @@ from .security import (
     totp_code,
 )
 from .ui_viewer import ViewerWindow
-from .winapi import ensure_taskbar_window, format_host_port, get_clipboard_text, get_local_ips, get_local_ipv6, set_clipboard_text
+from .winapi import (
+    ensure_taskbar_window,
+    format_host_port,
+    get_clipboard_text,
+    get_local_ips,
+    get_local_ipv6,
+    move_window_native,
+    set_clipboard_text,
+    set_window_corner_preference,
+)
 
 
 def _format_size(size: int) -> str:
@@ -209,6 +218,7 @@ class LanDeskApp:
             self.root.overrideredirect(True)
         except tk.TclError:
             pass
+        set_window_corner_preference(self.root, 1)
         self.root.bind("<Map>", self._on_root_map, add="+")
         try:
             self.root.after(120, lambda: ensure_taskbar_window(self.root))
@@ -306,44 +316,44 @@ class LanDeskApp:
             pass
 
     def _build_topbar(self) -> None:
-        self.topbar = tk.Frame(self.root, bg="#FFFFFF", height=48)
+        self.topbar = tk.Frame(self.root, bg="#FFFFFF", height=44)
         self.topbar.pack(fill="x", side="top")
         self.topbar.pack_propagate(False)
         logo_path = resource_path(os.path.join("assets", "landesk.png"))
         logo_widget = None
         if os.path.exists(logo_path):
             try:
-                logo = Image.open(logo_path).convert("RGBA").resize((28, 28), Image.Resampling.LANCZOS)
+                logo = Image.open(logo_path).convert("RGBA").resize((24, 24), Image.Resampling.LANCZOS)
                 self._header_logo = ImageTk.PhotoImage(logo)
                 logo_widget = tk.Label(self.topbar, image=self._header_logo, bg="#FFFFFF")
                 logo_widget.pack(side="left", padx=(14, 8))
             except Exception:
                 logo_widget = None
         title_col = tk.Frame(self.topbar, bg="#FFFFFF")
-        title_col.pack(side="left", pady=4)
-        title_label = T.make_label(title_col, f"{E.APP_NAME}  {E.APP_SUBTITLE}", size=13, weight="bold", fg=T.TEXT, bg="#FFFFFF")
+        title_col.pack(side="left", pady=3)
+        title_label = T.make_label(title_col, f"{E.APP_NAME}  {E.APP_SUBTITLE}", size=12, weight="bold", fg=T.TEXT, bg="#FFFFFF")
         title_label.pack(anchor="w")
         tagline_label = T.make_label(title_col, E.APP_TAGLINE, size=8, fg=T.MUTED, bg="#FFFFFF")
         tagline_label.pack(anchor="w", pady=(0, 0))
 
         right = tk.Frame(self.topbar, bg="#FFFFFF")
-        right.pack(side="right", fill="y")
+        right.pack(side="right", fill="y", padx=0, pady=0)
         self._topbar_right = right
         self.main_close_btn = self._main_window_button("×", self._on_close, "关闭", hover_bg="#E81123", hover_fg="#FFFFFF")
         self.main_max_btn = self._main_window_button("□", self._toggle_maximize_main, "最大化")
-        self.main_min_btn = self._main_window_button("—", self._minimize_main, "最小化")
+        self.main_min_btn = self._main_window_button("−", self._minimize_main, "最小化")
         self.main_settings_btn = tk.Button(
             right, text="⚙", command=lambda: self._show_page("settings"),
             bg="#FFFFFF", fg=T.MUTED, activebackground="#E5E7EB", activeforeground=T.TEXT,
-            relief="flat", bd=0, highlightthickness=0, font=T.font(12), cursor="hand2",
+            relief="flat", bd=0, highlightthickness=0, font=T.font(11), cursor="hand2",
             padx=8, pady=0, takefocus=0,
         )
-        self.main_settings_btn.pack(side="right", padx=(0, 2), pady=8)
+        self.main_settings_btn.pack(side="right", padx=(0, 2), pady=7)
         self.main_settings_btn.bind("<Enter>", lambda _e: self.main_settings_btn.configure(bg="#E5E7EB"))
         self.main_settings_btn.bind("<Leave>", lambda _e: self.main_settings_btn.configure(bg="#FFFFFF"))
         self._attach_tooltip(self.main_settings_btn, "设置")
         T.make_label(right, f"v{VERSION} · {E.EDITION_LABEL}", size=8, fg=T.MUTED, bg="#FFFFFF").pack(side="right", padx=(0, 10))
-        self.header_pill = tk.Label(right, text="被控未开启", font=T.font(8, "bold"), fg=T.MUTED, bg="#F2F2F7", padx=12, pady=5)
+        self.header_pill = tk.Label(right, text="被控未开启", font=T.font(8, "bold"), fg=T.MUTED, bg="#F2F2F7", padx=10, pady=4)
         self.header_pill.pack(side="right", padx=(0, 10))
 
         for widget in (self.topbar, title_col, title_label, tagline_label, right):
@@ -352,9 +362,9 @@ class LanDeskApp:
             self._bind_main_drag(logo_widget)
         tk.Frame(self.root, bg=T.BORDER, height=1).pack(fill="x", side="top")
 
-    def _main_window_button(self, text: str, command, tooltip: str = "", hover_bg: str = "#E5E7EB", hover_fg: str = T.TEXT) -> tk.Button:
-        holder = tk.Frame(getattr(self, "_topbar_right", self.topbar), bg="#FFFFFF", width=36, height=32)
-        holder.pack(side="right", padx=(0, 4), pady=8)
+    def _main_window_button(self, text: str, command, tooltip: str = "", hover_bg: str = "#D1D5DB", hover_fg: str = T.TEXT) -> tk.Button:
+        holder = tk.Frame(getattr(self, "_topbar_right", self.topbar), bg="#FFFFFF", width=40, height=30)
+        holder.pack(side="right", padx=(0, 4), pady=7)
         holder.pack_propagate(False)
         button = tk.Button(
             holder, text=text, command=command,
@@ -362,7 +372,7 @@ class LanDeskApp:
             relief="flat", bd=0, highlightthickness=0, font=T.font(11), cursor="hand2",
             padx=0, pady=0, takefocus=0,
         )
-        button.pack(fill="both", expand=True)
+        button.place(x=0, y=0, relwidth=1.0, relheight=1.0)
         button.bind("<Enter>", lambda _e: button.configure(bg=hover_bg, fg=hover_fg))
         button.bind("<Leave>", lambda _e: button.configure(bg="#FFFFFF", fg=T.TEXT))
         if tooltip:
@@ -442,9 +452,11 @@ class LanDeskApp:
         w, h, x, y = pending
         try:
             if w is None:
-                self.root.geometry(f"+{x}+{y}")
+                if not move_window_native(self.root, x, y):
+                    self.root.geometry(f"+{x}+{y}")
             else:
-                self.root.geometry(f"{w}x{h}+{x}+{y}")
+                if not move_window_native(self.root, x, y, w, h):
+                    self.root.geometry(f"{w}x{h}+{x}+{y}")
         except tk.TclError:
             pass
 
@@ -467,6 +479,7 @@ class LanDeskApp:
     def _end_main_move(self, _event=None) -> None:
         self._move_offset = None
         self._flush_main_geometry()
+        self._layout_golden()
 
     def _minimize_main(self) -> None:
         try:
@@ -568,9 +581,12 @@ class LanDeskApp:
     def _end_main_resize(self, _event=None) -> None:
         self._resize_start = None
         self._flush_main_geometry()
+        self._layout_golden()
 
     def _on_root_configure(self, event) -> None:
         if event.widget is not self.root:
+            return
+        if self._move_offset is not None or self._resize_start is not None:
             return
         size = (event.width, event.height)
         if size == self._last_root_size:

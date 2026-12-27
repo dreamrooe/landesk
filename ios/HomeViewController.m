@@ -57,7 +57,7 @@ static UIColor *ldColor(uint32_t hex) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = ldColor(0xF2F2F7);
+    self.view.backgroundColor = ldColor(0x000000);
     self.discoveredHosts = @[];
     self.knownHosts = @[];
     self.offlineDevices = @[];
@@ -124,10 +124,10 @@ static UIColor *ldColor(uint32_t hex) {
 
 - (UIView *)cardView {
     UIView *view = [[UIView alloc] init];
-    view.backgroundColor = [UIColor whiteColor];
+    view.backgroundColor = ldColor(0x1C1C1E);
     view.layer.cornerRadius = 18.0;
     view.layer.borderWidth = 1.0;
-    view.layer.borderColor = ldColor(0xE5E5EA).CGColor;
+    view.layer.borderColor = ldColor(0x3A3A3C).CGColor;
     view.translatesAutoresizingMaskIntoConstraints = NO;
     return view;
 }
@@ -146,16 +146,16 @@ static UIColor *ldColor(uint32_t hex) {
 - (UIButton *)pillButtonWithTitle:(NSString *)title image:(NSString *)imageName {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
     [button setTitle:title forState:UIControlStateNormal];
-    [button setTitleColor:ldColor(0x1C1C1E) forState:UIControlStateNormal];
+    [button setTitleColor:ldColor(0xFFFFFF) forState:UIControlStateNormal];
     button.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
-    button.backgroundColor = ldColor(0xE9EBEF);
+    button.backgroundColor = ldColor(0x2C2C2E);
     button.layer.cornerRadius = 17.0;
     button.contentEdgeInsets = UIEdgeInsetsMake(0, 12.0, 0, 12.0);
     button.imageEdgeInsets = UIEdgeInsetsMake(0, -4.0, 0, 4.0);
     UIImage *image = [UIImage systemImageNamed:imageName];
     if (image != nil) {
         [button setImage:image forState:UIControlStateNormal];
-        button.tintColor = ldColor(0x1C1C1E);
+        button.tintColor = ldColor(0xFFFFFF);
     }
     button.translatesAutoresizingMaskIntoConstraints = NO;
     [button.heightAnchor constraintEqualToConstant:34.0].active = YES;
@@ -165,7 +165,7 @@ static UIColor *ldColor(uint32_t hex) {
 - (UIButton *)sectionHeaderButtonWithTitle:(NSString *)title action:(SEL)action {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
     [button setTitle:title forState:UIControlStateNormal];
-    [button setTitleColor:ldColor(0x6E6E73) forState:UIControlStateNormal];
+    [button setTitleColor:ldColor(0x8E8E93) forState:UIControlStateNormal];
     button.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
     button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
     button.translatesAutoresizingMaskIntoConstraints = NO;
@@ -176,15 +176,15 @@ static UIColor *ldColor(uint32_t hex) {
 
 - (UITextField *)fieldWithPlaceholder:(NSString *)placeholder {
     UITextField *field = [[UITextField alloc] init];
-    field.backgroundColor = ldColor(0xF2F2F7);
-    field.textColor = ldColor(0x1C1C1E);
+    field.backgroundColor = ldColor(0x2C2C2E);
+    field.textColor = ldColor(0xFFFFFF);
     field.tintColor = ldColor(0x0A84FF);
     field.font = [UIFont systemFontOfSize:15];
     field.layer.cornerRadius = 12.0;
     field.layer.borderWidth = 1.0;
-    field.layer.borderColor = ldColor(0xE5E5EA).CGColor;
+    field.layer.borderColor = ldColor(0x3A3A3C).CGColor;
     field.attributedPlaceholder = [[NSAttributedString alloc] initWithString:placeholder
-                                                                 attributes:@{NSForegroundColorAttributeName: ldColor(0xC7C7CC)}];
+                                                                 attributes:@{NSForegroundColorAttributeName: ldColor(0x8E8E93)}];
     field.autocorrectionType = UITextAutocorrectionTypeNo;
     field.autocapitalizationType = UITextAutocapitalizationTypeNone;
     field.clearButtonMode = UITextFieldViewModeWhileEditing;
@@ -207,11 +207,11 @@ static UIColor *ldColor(uint32_t hex) {
 
 - (void)buildUI {
     self.tabBar = [[UIView alloc] init];
-    self.tabBar.backgroundColor = [UIColor whiteColor];
+    self.tabBar.backgroundColor = ldColor(0x0B0B0C);
     self.tabBar.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:self.tabBar];
     UIView *tabLine = [[UIView alloc] init];
-    tabLine.backgroundColor = ldColor(0xE5E5EA);
+    tabLine.backgroundColor = ldColor(0x3A3A3C);
     tabLine.translatesAutoresizingMaskIntoConstraints = NO;
     [self.tabBar addSubview:tabLine];
     [NSLayoutConstraint activateConstraints:@[
@@ -271,7 +271,7 @@ static UIColor *ldColor(uint32_t hex) {
     header.axis = UILayoutConstraintAxisHorizontal;
     header.alignment = UIStackViewAlignmentCenter;
     header.spacing = 8.0;
-    UILabel *title = [self labelWithText:@"可控设备" size:28 weight:UIFontWeightHeavy color:ldColor(0x1C1C1E)];
+    UILabel *title = [self labelWithText:@"可控设备" size:28 weight:UIFontWeightHeavy color:ldColor(0xFFFFFF)];
     [header addArrangedSubview:title];
     UIView *spacer = [[UIView alloc] init];
     [spacer setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
@@ -300,7 +300,7 @@ static UIColor *ldColor(uint32_t hex) {
 }
 
 - (void)buildAssistPage {
-    UILabel *title = [self labelWithText:@"远程协助" size:28 weight:UIFontWeightHeavy color:ldColor(0x1C1C1E)];
+    UILabel *title = [self labelWithText:@"远程协助" size:28 weight:UIFontWeightHeavy color:ldColor(0xFFFFFF)];
     [self.assistPage addArrangedSubview:title];
     UILabel *subtitle = [self labelWithText:@"输入电脑的 IP 地址和端口，或从“我的设备”选择设备。" size:13 weight:UIFontWeightRegular color:ldColor(0x8E8E93)];
     [self.assistPage addArrangedSubview:subtitle];
@@ -323,12 +323,12 @@ static UIColor *ldColor(uint32_t hex) {
     topRow.axis = UILayoutConstraintAxisHorizontal;
     topRow.alignment = UIStackViewAlignmentCenter;
     topRow.spacing = 8.0;
-    UILabel *manualTitle = [self labelWithText:@"手动连接" size:18 weight:UIFontWeightBold color:ldColor(0x1C1C1E)];
+    UILabel *manualTitle = [self labelWithText:@"手动连接" size:18 weight:UIFontWeightBold color:ldColor(0xFFFFFF)];
     [topRow addArrangedSubview:manualTitle];
     UIView *spacer = [[UIView alloc] init];
     [spacer setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
     [topRow addArrangedSubview:spacer];
-    self.refreshButton = [self buttonWithTitle:@"刷新" background:ldColor(0xE9EBEF) color:ldColor(0x1C1C1E)];
+    self.refreshButton = [self buttonWithTitle:@"刷新" background:ldColor(0x2C2C2E) color:ldColor(0xFFFFFF)];
     self.refreshButton.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
     self.refreshButton.layer.cornerRadius = 16.0;
     [self.refreshButton.widthAnchor constraintEqualToConstant:64.0].active = YES;
@@ -358,11 +358,11 @@ static UIColor *ldColor(uint32_t hex) {
     [fpsLabel.widthAnchor constraintEqualToConstant:72.0].active = YES;
     [fpsRow addArrangedSubview:fpsLabel];
     self.fpsButton = [UIButton buttonWithType:UIButtonTypeCustom];
-    self.fpsButton.backgroundColor = ldColor(0xF2F2F7);
+    self.fpsButton.backgroundColor = ldColor(0x2C2C2E);
     self.fpsButton.layer.cornerRadius = 12.0;
     self.fpsButton.layer.borderWidth = 1.0;
-    self.fpsButton.layer.borderColor = ldColor(0xE5E5EA).CGColor;
-    [self.fpsButton setTitleColor:ldColor(0x1C1C1E) forState:UIControlStateNormal];
+    self.fpsButton.layer.borderColor = ldColor(0x3A3A3C).CGColor;
+    [self.fpsButton setTitleColor:ldColor(0xFFFFFF) forState:UIControlStateNormal];
     self.fpsButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
     self.fpsButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
     self.fpsButton.contentEdgeInsets = UIEdgeInsetsMake(0, 12.0, 0, 12.0);
@@ -381,16 +381,16 @@ static UIColor *ldColor(uint32_t hex) {
     [form addArrangedSubview:modeLabel];
     self.modeControl = [[UISegmentedControl alloc] initWithItems:@[@"控制模式", @"仅观看模式"]];
     self.modeControl.selectedSegmentIndex = 0;
-    self.modeControl.backgroundColor = ldColor(0xE5E5EA);
-    self.modeControl.selectedSegmentTintColor = [UIColor whiteColor];
+    self.modeControl.backgroundColor = ldColor(0x3A3A3C);
+    self.modeControl.selectedSegmentTintColor = ldColor(0x0A84FF);
     self.modeControl.layer.cornerRadius = 10.0;
     self.modeControl.layer.masksToBounds = YES;
     [self.modeControl setTitleTextAttributes:@{
-        NSForegroundColorAttributeName: ldColor(0x1C1C1E),
+        NSForegroundColorAttributeName: ldColor(0xFFFFFF),
         NSFontAttributeName: [UIFont systemFontOfSize:14 weight:UIFontWeightRegular],
     } forState:UIControlStateNormal];
     [self.modeControl setTitleTextAttributes:@{
-        NSForegroundColorAttributeName: ldColor(0x1C1C1E),
+        NSForegroundColorAttributeName: ldColor(0xFFFFFF),
         NSFontAttributeName: [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold],
     } forState:UIControlStateSelected];
     [self.modeControl addTarget:self action:@selector(modeChanged) forControlEvents:UIControlEventValueChanged];
@@ -415,7 +415,7 @@ static UIColor *ldColor(uint32_t hex) {
 }
 
 - (void)buildMePage {
-    UILabel *title = [self labelWithText:@"我的" size:28 weight:UIFontWeightHeavy color:ldColor(0x1C1C1E)];
+    UILabel *title = [self labelWithText:@"我的" size:28 weight:UIFontWeightHeavy color:ldColor(0xFFFFFF)];
     [self.mePage addArrangedSubview:title];
 
     UIView *card = [self cardView];
@@ -431,12 +431,12 @@ static UIColor *ldColor(uint32_t hex) {
         [stack.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-18.0],
         [stack.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-18.0],
     ]];
-    [stack addArrangedSubview:[self labelWithText:@"蓝桌局域网版" size:20 weight:UIFontWeightBold color:ldColor(0x1C1C1E)]];
-    [stack addArrangedSubview:[self labelWithText:@"v2.3.0 · 苹果手机控制端" size:13 weight:UIFontWeightRegular color:ldColor(0x8E8E93)]];
+    [stack addArrangedSubview:[self labelWithText:@"蓝桌局域网版" size:20 weight:UIFontWeightBold color:ldColor(0xFFFFFF)]];
+    [stack addArrangedSubview:[self labelWithText:@"v2.4.0 · 苹果手机控制端" size:13 weight:UIFontWeightRegular color:ldColor(0x8E8E93)]];
     [stack addArrangedSubview:[self labelWithText:@"仅作为控制端，不能被其他设备控制；支持控制 / 仅观看。" size:13 weight:UIFontWeightRegular color:ldColor(0x8E8E93)]];
-    self.meFpsLabel = [self labelWithText:@"" size:13 weight:UIFontWeightMedium color:ldColor(0x1C1C1E)];
+    self.meFpsLabel = [self labelWithText:@"" size:13 weight:UIFontWeightMedium color:ldColor(0xFFFFFF)];
     [stack addArrangedSubview:self.meFpsLabel];
-    UIButton *clearButton = [self buttonWithTitle:@"清除离线设备" background:ldColor(0xF2F2F7) color:ldColor(0xFF3B30)];
+    UIButton *clearButton = [self buttonWithTitle:@"清除离线设备" background:ldColor(0x2C2C2E) color:ldColor(0xFF3B30)];
     clearButton.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
     [clearButton.heightAnchor constraintEqualToConstant:42.0].active = YES;
     [clearButton addTarget:self action:@selector(clearOfflineDevices) forControlEvents:UIControlEventTouchUpInside];
@@ -669,10 +669,10 @@ static UIColor *ldColor(uint32_t hex) {
 
 - (void)addDeviceCardToStack:(UIStackView *)stack host:(NSDictionary *)host online:(BOOL)online index:(NSInteger)index {
     UIButton *card = [UIButton buttonWithType:UIButtonTypeCustom];
-    card.backgroundColor = [UIColor whiteColor];
+    card.backgroundColor = ldColor(0x1C1C1E);
     card.layer.cornerRadius = 14.0;
     card.layer.borderWidth = 1.0;
-    card.layer.borderColor = ldColor(0xE5E5EA).CGColor;
+    card.layer.borderColor = ldColor(0x3A3A3C).CGColor;
     card.tag = index;
     card.translatesAutoresizingMaskIntoConstraints = NO;
     [card.heightAnchor constraintEqualToConstant:88.0].active = YES;
@@ -712,7 +712,7 @@ static UIColor *ldColor(uint32_t hex) {
         ]];
     }
 
-    UILabel *name = [self labelWithText:[NSString stringWithFormat:@"%@", host[@"name"] ?: @"电脑"] size:16 weight:UIFontWeightSemibold color:(online ? ldColor(0x1C1C1E) : ldColor(0x8E8E93))];
+    UILabel *name = [self labelWithText:[NSString stringWithFormat:@"%@", host[@"name"] ?: @"电脑"] size:16 weight:UIFontWeightSemibold color:(online ? ldColor(0xFFFFFF) : ldColor(0x8E8E93))];
     name.lineBreakMode = NSLineBreakByTruncatingTail;
     name.userInteractionEnabled = NO;
     [card addSubview:name];

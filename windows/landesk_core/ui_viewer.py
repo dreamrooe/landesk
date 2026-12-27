@@ -34,7 +34,16 @@ from .protocol import (
     tk_keysym_to_key,
 )
 from .security import SessionRecorder
-from .winapi import ensure_taskbar_window, get_clipboard_image, get_clipboard_text, set_clipboard_image, set_clipboard_text
+from .winapi import (
+    ensure_taskbar_window,
+    get_clipboard_image,
+    get_clipboard_text,
+    move_window_native,
+    set_clipboard_image,
+    set_clipboard_text,
+    set_window_corner_preference,
+    set_window_topmost,
+)
 
 try:
     from tkinterdnd2 import DND_FILES
@@ -64,11 +73,104 @@ TOP_BLUE = "#007AFF"
 
 CC_BG = "#FFFFFF"
 CC_HEAD = "#F7F8FA"
-CC_HOVER = "#F2F3F5"
+CC_HOVER = "#EAF3FF"
+CC_HOVER_DANGER = "#FFF1F0"
 CC_BORDER = "#E5E7EB"
 CC_TEXT = "#1C1C1E"
 CC_MUTED = "#8E8E93"
 CC_DANGER = "#FF3B30"
+CC_ACCENT = "#007AFF"
+CC_POPUP_KEY = "#010203"
+TOPBAR_H = 38
+TAB_H = 38
+
+
+class _RoundedPopup(tk.Toplevel):
+    """Borderless popup with a real rounded, shadowed card background."""
+
+    def __init__(self, parent, radius: int = 14, bg: str = CC_BG, border: str = CC_BORDER, shadow: int = 5):
+        super().__init__(parent)
+        self.withdraw()
+        self.overrideredirect(True)
+        self.configure(bg=CC_POPUP_KEY)
+        try:
+            self.attributes("-transparentcolor", CC_POPUP_KEY)
+        except tk.TclError:
+            pass
+        self._radius = int(radius)
+        self._bg = bg
+        self._border = border
+        self._shadow = int(shadow)
+        self._shell = None
+        self._visible = False
+        self.canvas = tk.Canvas(self, bg=CC_POPUP_KEY, highlightthickness=0, bd=0)
+        self.canvas.pack(fill="both", expand=True)
+        self.body = tk.Frame(self.canvas, bg=bg)
+        self._body_window = self.canvas.create_window(0, 0, anchor="nw", window=self.body)
+        self.bind("<KeyPress>", self._forward_key_press)
+        self.bind("<KeyRelease>", self._forward_key_release)
+
+    def _forward_key_press(self, event):
+        if self._shell is not None:
+            return self._shell._dispatch_key_press(event)
+        return None
+
+    def _forward_key_release(self, event):
+        if self._shell is not None:
+            return self._shell._dispatch_key_release(event)
+        return None
+
+    def _round_rect(self, x1, y1, x2, y2, radius, **kwargs):
+        r = max(0, min(radius, (x2 - x1) / 2.0, (y2 - y1) / 2.0))
+        points = [
+            x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r,
+            x2, y2 - r, x2, y2, x2 - r, y2, x1 + r, y2,
+            x1, y2, x1, y2 - r, x1, y1 + r, x1, y1,
+        ]
+        self.canvas.create_polygon(points, smooth=True, splinesteps=24, **kwargs)
+
+    def show_at(self, x: int, y: int, content_w: int = None, content_h: int = None) -> None:
+        try:
+            self.body.update_idletasks()
+            cw = max(1, int(content_w or self.body.winfo_reqwidth()))
+            ch = max(1, int(content_h or self.body.winfo_reqheight()))
+            r = self._radius
+            sh = self._shadow
+            pw = cw + 2 * r
+            ph = ch + 2 * r
+            total_w = pw + 2 * sh
+            total_h = ph + 2 * sh
+            self.canvas.configure(width=total_w, height=total_h)
+            self.canvas.delete("bg")
+            for offset, color in ((sh, "#D9D9DE"), (max(1, sh - 2), "#E5E5EA")):
+                self._round_rect(offset, offset + 2, offset + pw, offset + ph + 2, r, fill=color, outline="", tags="bg")
+            self._round_rect(sh, sh, sh + pw, sh + ph, r, fill=self._bg, outline=self._border, tags="bg")
+            self.canvas.tag_lower("bg")
+            self.canvas.itemconfigure(self._body_window, width=cw, height=ch)
+            self.canvas.coords(self._body_window, sh + r, sh + r)
+            self.geometry(f"{total_w}x{total_h}+{int(x)}+{int(y)}")
+            parent = self.master
+            try:
+                shell = self._shell
+                if (parent is not None and bool(parent.attributes("-topmost"))) or (shell is not None and getattr(shell, "_fullscreen", False)):
+                    self.attributes("-topmost", True)
+            except tk.TclError:
+                pass
+            self.deiconify()
+            self.lift()
+            self._visible = True
+        except tk.TclError:
+            pass
+
+    def hide(self) -> None:
+        self._visible = False
+        try:
+            self.withdraw()
+        except tk.TclError:
+            pass
+
+    def is_visible(self) -> bool:
+        return self._visible
 
 
 def _format_size(size: int) -> str:
@@ -195,7 +297,7 @@ class SessionPane:
 
         self._build_control_center()
         self.banner = tk.Label(self.win, text="", font=T.font(9, "bold"), anchor="w", padx=12, pady=6)
-        self.canvas = tk.Canvas(self.win, bg="#000000", highlightthickness=0, bd=0, takefocus=1, cursor="none")
+        self.canvas = tk.Canvas(self.win, bg="#000000", highlightthickness=0, bd=0, takefocus=1, cursor="arrow")
         self.canvas.pack(fill="both", expand=True)
         self.status = tk.Label(self.win, text="", font=T.font(9), fg=T.MUTED, bg=T.CARD, anchor="w", padx=12, pady=4, highlightbackground=T.BORDER, highlightthickness=1)
         self.status.pack(fill="x", side="bottom")
@@ -225,12 +327,12 @@ class SessionPane:
 
     # ------------------------------------------------------------------- UI
     def _build_control_center(self) -> None:
-        self.control_panel = tk.Frame(self.top, bg=CC_BG, highlightbackground=CC_BORDER, highlightthickness=1)
+        self.control_panel = _RoundedPopup(self.top, radius=14, shadow=5)
+        self.control_panel._shell = self.shell
         self._control_open = False
-        self._control_submenus: list[tuple[int, str, tk.Frame, tk.Widget]] = []
+        self._control_submenus: list[tuple[int, str, tk.Widget, tk.Widget]] = []
         self._control_rows: dict[str, tuple] = {}
-        body = tk.Frame(self.control_panel, bg=CC_BG)
-        body.pack(fill="both", expand=True)
+        body = self.control_panel.body
         self._control_body = body
 
         head = tk.Frame(body, bg=CC_HEAD, height=40)
@@ -243,11 +345,13 @@ class SessionPane:
         self.mode_badge.pack(side="left")
         self.control_close_btn = tk.Button(
             head, text="×", command=self._close_control_center,
-            bg=CC_HEAD, fg=CC_MUTED, activebackground=CC_HOVER, activeforeground=CC_TEXT,
+            bg=CC_HEAD, fg=CC_MUTED, activebackground=CC_HOVER, activeforeground=CC_DANGER,
             relief="flat", bd=0, highlightthickness=0, font=T.font(11), cursor="hand2",
             padx=6, pady=0, takefocus=0,
         )
         self.control_close_btn.pack(side="right", padx=(0, 6))
+        self.control_close_btn.bind("<Enter>", lambda _e: self.control_close_btn.configure(bg=CC_HOVER, fg=CC_DANGER))
+        self.control_close_btn.bind("<Leave>", lambda _e: self.control_close_btn.configure(bg=CC_HEAD, fg=CC_MUTED))
         self.stats_label = tk.Label(head, text="已连接", font=T.font(8), fg=CC_MUTED, bg=CC_HEAD)
         self.stats_label.pack(side="right", padx=(0, 6))
         for widget in (head, self.host_label, self.mode_badge, self.stats_label):
@@ -293,19 +397,21 @@ class SessionPane:
         self._refresh_control_center()
 
     def _add_control_row(self, parent, key: str, icon: str, text: str, shortcut: str, command, chevron: bool = False, danger: bool = False) -> tk.Frame:
-        row = tk.Frame(parent, bg=CC_BG, height=34, cursor="hand2")
+        row = tk.Frame(parent, bg=CC_BG, height=36, cursor="hand2")
         row.pack(fill="x")
         row.pack_propagate(False)
+        accent = tk.Frame(row, bg=CC_BG, width=3)
+        accent.pack(side="left", fill="y")
         fg = CC_DANGER if danger else CC_TEXT
         icon_lbl = tk.Label(row, text=icon, font=T.font(11), fg=fg, bg=CC_BG, width=2, anchor="center")
-        icon_lbl.pack(side="left", padx=(10, 4), fill="y")
+        icon_lbl.pack(side="left", padx=(8, 4), fill="y")
         text_lbl = tk.Label(row, text=text, font=T.font(10), fg=fg, bg=CC_BG, anchor="w")
         text_lbl.pack(side="left", fill="y")
         chev_lbl = tk.Label(row, text="›" if chevron else "", font=T.font(11), fg=CC_MUTED, bg=CC_BG, width=2, anchor="e")
         chev_lbl.pack(side="right", padx=(0, 6), fill="y")
         short_lbl = tk.Label(row, text=shortcut, font=T.font(8), fg=CC_MUTED, bg=CC_BG, anchor="e")
         short_lbl.pack(side="right", padx=(0, 2), fill="y")
-        widgets = [row, icon_lbl, text_lbl, short_lbl, chev_lbl]
+        widgets = [row, accent, icon_lbl, text_lbl, short_lbl, chev_lbl]
         for widget in widgets:
             widget.bind("<Button-1>", lambda _e, cmd=command: self._run_control_action(cmd))
             widget.bind("<Enter>", lambda _e, ws=widgets, d=danger: self._set_control_row_hover(ws, True, d))
@@ -318,10 +424,20 @@ class SessionPane:
         sep.pack(fill="x", padx=10, pady=2)
 
     def _set_control_row_hover(self, widgets, hover: bool, danger: bool = False) -> None:
-        bg = ("#FFF1F0" if danger else CC_HOVER) if hover else CC_BG
-        for widget in widgets:
+        bg = (CC_HOVER_DANGER if danger else CC_HOVER) if hover else CC_BG
+        fg = (CC_DANGER if danger else CC_ACCENT) if hover else (CC_DANGER if danger else CC_TEXT)
+        muted = (CC_DANGER if danger else CC_ACCENT) if hover else CC_MUTED
+        accent = (CC_DANGER if danger else CC_ACCENT) if hover else CC_BG
+        for index, widget in enumerate(widgets):
             try:
-                widget.configure(bg=bg)
+                if index == 1:
+                    widget.configure(bg=accent)
+                elif index in (2, 3):
+                    widget.configure(bg=bg, fg=fg)
+                elif index in (4, 5):
+                    widget.configure(bg=bg, fg=muted)
+                else:
+                    widget.configure(bg=bg)
             except tk.TclError:
                 pass
 
@@ -398,33 +514,41 @@ class SessionPane:
         if anchor is None:
             row = self._control_rows.get(key)
             anchor = row[0] if row is not None else self.control_panel
-        panel = tk.Frame(self.top, bg=CC_BG, highlightbackground=CC_BORDER, highlightthickness=1)
+        panel = _RoundedPopup(self.top, radius=10, shadow=3)
+        panel._shell = self.shell
+        body = panel.body
         for item in items:
             if item.get("separator"):
-                sep = tk.Frame(panel, bg=CC_BORDER, height=1)
+                sep = tk.Frame(body, bg=CC_BORDER, height=1)
                 sep.pack(fill="x", padx=8, pady=2)
                 continue
             if item.get("header"):
-                lbl = tk.Label(panel, text=str(item.get("label") or ""), font=T.font(8), fg=CC_MUTED, bg=CC_BG, anchor="w")
+                lbl = tk.Label(body, text=str(item.get("label") or ""), font=T.font(8), fg=CC_MUTED, bg=CC_BG, anchor="w")
                 lbl.pack(fill="x", padx=12, pady=(6, 2))
                 continue
-            self._build_submenu_row(panel, item, level)
+            self._build_submenu_row(body, item, level)
         try:
-            panel.update_idletasks()
-            pw = max(190, panel.winfo_reqwidth())
-            ph = max(20, panel.winfo_reqheight())
+            body.update_idletasks()
+            pw = max(190, body.winfo_reqwidth())
+            ph = max(20, body.winfo_reqheight())
+            top_x = self.top.winfo_rootx()
+            top_y = self.top.winfo_rooty()
             tw = max(1, self.top.winfo_width())
             th = max(1, self.top.winfo_height())
-            ax = anchor.winfo_rootx() - self.top.winfo_rootx()
-            ay = anchor.winfo_rooty() - self.top.winfo_rooty()
-            aw = max(1, anchor.winfo_width())
-            x = ax + aw + 2
-            if x + pw > tw - 6:
-                x = ax - pw - 2
-            x = max(6, min(max(6, tw - pw - 6), x))
-            y = max(6, min(max(6, th - ph - 6), ay - 6))
-            panel.place(x=x, y=y, width=pw)
-            panel.lift()
+            total_w = pw + 2 * panel._radius + 2 * panel._shadow
+            total_h = ph + 2 * panel._radius + 2 * panel._shadow
+            if level == 1:
+                left_edge = self.control_panel.winfo_rootx()
+                right_edge = left_edge + self.control_panel.winfo_width()
+            else:
+                left_edge = anchor.winfo_rootx()
+                right_edge = left_edge + max(1, anchor.winfo_width())
+            x = right_edge + 2
+            if x + total_w > top_x + tw - 6:
+                x = left_edge - total_w - 2
+            x = max(top_x + 6, min(top_x + tw - total_w - 6, x))
+            y = max(top_y + 6, min(top_y + th - total_h - 6, anchor.winfo_rooty() - 6))
+            panel.show_at(x, y, pw, ph)
             self._control_submenus.append((level, key, panel, anchor))
         except tk.TclError:
             try:
@@ -435,9 +559,11 @@ class SessionPane:
     def _build_submenu_row(self, panel, item: dict, level: int) -> None:
         disabled = bool(item.get("disabled"))
         danger = bool(item.get("danger"))
-        row = tk.Frame(panel, bg=CC_BG, height=32, cursor="arrow" if disabled else "hand2")
+        row = tk.Frame(panel, bg=CC_BG, height=34, cursor="arrow" if disabled else "hand2")
         row.pack(fill="x")
         row.pack_propagate(False)
+        accent = tk.Frame(row, bg=CC_BG, width=3)
+        accent.pack(side="left", fill="y")
         fg = CC_DANGER if danger else (CC_MUTED if disabled else CC_TEXT)
         check_lbl = tk.Label(row, text="✓" if item.get("check") else "", font=T.font(10, "bold"), fg=TOP_BLUE, bg=CC_BG, width=2, anchor="center")
         check_lbl.pack(side="left", padx=(6, 0), fill="y")
@@ -447,12 +573,12 @@ class SessionPane:
         chev_lbl.pack(side="right", padx=(0, 6), fill="y")
         short_lbl = tk.Label(row, text=str(item.get("shortcut") or ""), font=T.font(8), fg=CC_MUTED, bg=CC_BG, anchor="e")
         short_lbl.pack(side="right", padx=(0, 2), fill="y")
-        widgets = [row, check_lbl, text_lbl, short_lbl, chev_lbl]
+        widgets = [row, accent, check_lbl, text_lbl, short_lbl, chev_lbl]
         if not disabled:
             for widget in widgets:
                 widget.bind("<Button-1>", lambda _e, it=item, lv=level, r=row: self._on_submenu_click(it, lv, r))
-                widget.bind("<Enter>", lambda _e, ws=widgets: self._set_control_row_hover(ws, True))
-                widget.bind("<Leave>", lambda _e, ws=widgets: self._set_control_row_hover(ws, False))
+                widget.bind("<Enter>", lambda _e, ws=widgets, d=danger: self._set_control_row_hover(ws, True, d))
+                widget.bind("<Leave>", lambda _e, ws=widgets, d=danger: self._set_control_row_hover(ws, False, d))
 
     def _on_submenu_click(self, item: dict, level: int, row) -> None:
         submenu = item.get("submenu")
@@ -616,27 +742,31 @@ class SessionPane:
         try:
             self._close_control_submenus(1)
             self._refresh_control_center()
-            self.control_panel.update_idletasks()
-            pw = max(300, self.control_panel.winfo_reqwidth())
-            ph = max(120, self.control_panel.winfo_reqheight())
+            body = self.control_panel.body
+            body.update_idletasks()
+            pw = max(300, body.winfo_reqwidth())
+            ph = max(120, body.winfo_reqheight())
+            total_w = pw + 2 * self.control_panel._radius + 2 * self.control_panel._shadow
+            total_h = ph + 2 * self.control_panel._radius + 2 * self.control_panel._shadow
+            top_x = self.top.winfo_rootx()
+            top_y = self.top.winfo_rooty()
             w = max(1, self.top.winfo_width())
             h = max(1, self.top.winfo_height())
             if self._fullscreen:
                 if self._control_free_pos is not None:
                     x, y = self._control_free_pos
                 else:
-                    fx = self.fs_btn.winfo_rootx() - self.top.winfo_rootx()
-                    fy = self.fs_btn.winfo_rooty() - self.top.winfo_rooty()
-                    x = fx - pw - 10 if fx >= pw + 18 else fx + 50
+                    fx = self.fs_btn.winfo_rootx()
+                    fy = self.fs_btn.winfo_rooty()
+                    x = fx - total_w - 10 if fx - top_x >= total_w + 18 else fx + 58
                     y = fy + 20 - ph // 2
             else:
                 btn = self.shell.control_btn
-                x = btn.winfo_rootx() - self.top.winfo_rootx() + btn.winfo_width() - pw
-                y = self.shell.toolbar.winfo_height() + 4
-            x = max(8, min(max(8, w - pw - 8), x))
-            y = max(8, min(max(8, h - ph - 8), y))
-            self.control_panel.place(x=x, y=y, width=pw)
-            self.control_panel.lift()
+                x = btn.winfo_rootx() + btn.winfo_width() - total_w
+                y = top_y + self.shell.toolbar.winfo_height() + 4
+            x = max(top_x + 8, min(top_x + w - total_w - 8, x))
+            y = max(top_y + 8, min(top_y + h - total_h - 8, y))
+            self.control_panel.show_at(x, y, pw, ph)
             self._control_open = True
         except tk.TclError:
             pass
@@ -654,17 +784,18 @@ class SessionPane:
         if not self._fullscreen or self._control_drag_offset is None:
             return
         try:
+            top_x = self.top.winfo_rootx()
+            top_y = self.top.winfo_rooty()
             w = max(1, self.top.winfo_width())
             h = max(1, self.top.winfo_height())
             pw = max(1, self.control_panel.winfo_width())
             ph = max(1, self.control_panel.winfo_height())
-            x = event.x_root - self.top.winfo_rootx() - self._control_drag_offset[0]
-            y = event.y_root - self.top.winfo_rooty() - self._control_drag_offset[1]
-            x = max(8, min(max(8, w - pw - 8), x))
-            y = max(8, min(max(8, h - ph - 8), y))
+            x = event.x_root - self._control_drag_offset[0]
+            y = event.y_root - self._control_drag_offset[1]
+            x = max(top_x + 8, min(top_x + w - pw - 8, x))
+            y = max(top_y + 8, min(top_y + h - ph - 8, y))
             self._control_free_pos = (x, y)
-            self.control_panel.place(x=x, y=y, width=pw)
-            self.control_panel.lift()
+            self.control_panel.geometry(f"+{int(x)}+{int(y)}")
         except tk.TclError:
             pass
 
@@ -675,7 +806,7 @@ class SessionPane:
         self._control_open = False
         self._close_control_submenus(1)
         try:
-            self.control_panel.place_forget()
+            self.control_panel.hide()
         except tk.TclError:
             pass
 
@@ -857,7 +988,7 @@ class SessionPane:
         if cw <= 1 or ch <= 1:
             return
         x = cw - 14
-        y = ch - 14
+        y = max(72, ch - 68)
         if self._net_unstable_count >= 3:
             self._draw_net_text(x, y, "降低画质", "#7DD3FC", T.font(9, "bold"))
             y -= 20
@@ -956,8 +1087,9 @@ class SessionPane:
 
     def _set_cursor_state(self, visible: bool, relative: bool) -> None:
         visible = bool(visible)
-        relative = bool(relative)
+        relative = bool(relative) and not visible
         if visible == self._cursor_visible and relative == self._cursor_relative:
+            self._apply_canvas_cursor()
             return
         self._cursor_visible = visible
         self._cursor_relative = relative
@@ -965,6 +1097,19 @@ class SessionPane:
         if relative and self.mode == "control":
             self._recenter_pointer()
         self._refresh_cursor_label()
+        self._apply_canvas_cursor()
+
+    def _apply_canvas_cursor(self) -> None:
+        try:
+            if self._annotating:
+                cursor = "crosshair"
+            elif self._cursor_relative:
+                cursor = "none"
+            else:
+                cursor = "arrow"
+            self.canvas.configure(cursor=cursor)
+        except tk.TclError:
+            pass
 
     def _recenter_pointer(self) -> None:
         if self._closed:
@@ -1087,10 +1232,7 @@ class SessionPane:
                 self.banner.pack(fill="x", before=self.canvas)
         else:
             self.banner.pack_forget()
-        try:
-            self.canvas.configure(cursor="crosshair" if self._annotating else "none")
-        except tk.TclError:
-            pass
+        self._apply_canvas_cursor()
         if not self._closed:
             if E.SUPPORTS_PUBLIC_IPV6 and self.ipv6 and self.encrypted:
                 self._set_status("已通过公网 IPv6 地址加密连接，数据传输已加密。", T.GREEN)
@@ -1250,7 +1392,8 @@ class SessionPane:
             payload = args[0] if args else {}
             if isinstance(payload, dict):
                 self.codec = str(payload.get("codec") or self.codec)
-                self.quality = str(payload.get("quality") or self.quality)
+                self.quality = normalize_quality(payload.get("quality"), self.quality)
+                self._net_quality = self.quality
                 self.resolution = str(payload.get("resolution") or self.resolution)
                 self.color_mode = str(payload.get("color_mode") or self.color_mode)
                 self.hardware = bool(payload.get("hardware", self.hardware))
@@ -1358,6 +1501,8 @@ class SessionPane:
     # --------------------------------------------------------------- rendering
     def _on_canvas_configure(self, _event=None) -> None:
         if self._closed:
+            return
+        if getattr(self.shell, "_moving", False) or getattr(self.shell, "_resizing", False):
             return
         self._place_net_panel()
         if self._last_jpeg is None:
@@ -1469,11 +1614,7 @@ class SessionPane:
 
     def _on_canvas_enter(self, event) -> None:
         self._pointer_inside = True
-        if not self._annotating:
-            try:
-                self.canvas.configure(cursor="none")
-            except tk.TclError:
-                pass
+        self._apply_canvas_cursor()
         if not self._input_allowed():
             return
         if self._cursor_relative:
@@ -1484,11 +1625,7 @@ class SessionPane:
 
     def _on_canvas_leave(self, event) -> None:
         self._pointer_inside = False
-        if not self._annotating:
-            try:
-                self.canvas.configure(cursor="arrow")
-            except tk.TclError:
-                pass
+        self._apply_canvas_cursor()
         if self._cursor_relative:
             self._relative_center = None
 
@@ -1746,10 +1883,11 @@ class SessionPane:
             self._open_custom_quality_dialog()
             return
         self.quality = quality
+        self._net_quality = quality
         self.quality_var.set(_QUALITY_SHORT.get(quality, quality))
         if hasattr(self.client, "set_video"):
             self.client.set_video(quality=quality)
-        self._show_toast(f"已请求画质：{_QUALITY_SHORT.get(quality, quality)}（{QUALITY_LABELS.get(quality, '')}）")
+        self._show_toast(f"已切换画质：{_QUALITY_SHORT.get(quality, quality)}（{QUALITY_LABELS.get(quality, '')}）")
         self._refresh_control_center()
         self._focus_canvas()
 
@@ -2089,10 +2227,7 @@ class SessionPane:
             self._show_toast("仅观看模式无法批注")
             return
         self._annotating = not self._annotating
-        try:
-            self.canvas.configure(cursor="crosshair" if self._annotating else "none")
-        except tk.TclError:
-            pass
+        self._apply_canvas_cursor()
         self._show_toast("批注已开启：在画面上拖动绘制" if self._annotating else "批注已关闭")
         self._refresh_control_center()
         self._focus_canvas()
@@ -2208,24 +2343,26 @@ class SessionPane:
             return
         self._fs_controls_created = True
         self.fs_btn = tk.Button(
-            self.win,
+            self.top,
             text="☰",
             command=None,
-            bg=T.ACCENT,
+            bg=CC_ACCENT,
             fg=T.WHITE,
-            activebackground=T.ACCENT_DARK,
+            activebackground="#0062CC",
             activeforeground=T.WHITE,
             relief="flat",
             bd=0,
-            highlightthickness=0,
-            font=T.font(12, "bold"),
+            highlightthickness=2,
+            highlightbackground="#FFFFFF",
+            highlightcolor="#FFFFFF",
+            font=T.font(14, "bold"),
             cursor="hand2",
             padx=0,
             pady=0,
             takefocus=0,
         )
-        self.fs_exit_btn = T.make_button(self.win, "退出全屏", self._toggle_fullscreen, kind="primary", small=True, takefocus=0)
-        self.fs_menu = self._build_more_menu(self.win, include_fullscreen=True)
+        self.fs_exit_btn = T.make_button(self.top, "退出全屏", self._toggle_fullscreen, kind="primary", small=True, takefocus=0)
+        self.fs_menu = self._build_more_menu(self.top, include_fullscreen=True)
         self.fs_menu.bind("<Unmap>", lambda _e: self._on_fs_menu_unmap())
         self.fs_btn.bind("<Enter>", self._on_fs_enter)
         self.fs_btn.bind("<Leave>", self._on_fs_leave)
@@ -2264,23 +2401,26 @@ class SessionPane:
         try:
             self.fs_exit_btn.place_forget()
             self.fs_btn.configure(text="☰")
+            size = 46
             if self._fs_docked is None:
-                w = max(1, self.win.winfo_width())
-                h = max(1, self.win.winfo_height())
-                x = max(0, min(w - 40, self._fs_free_x))
-                y = max(0, min(h - 40, self._fs_free_y))
+                w = max(1, self.top.winfo_width())
+                h = max(1, self.top.winfo_height())
+                x = max(0, min(w - size, self._fs_free_x))
+                y = max(0, min(h - size, self._fs_free_y))
                 self._fs_free_x, self._fs_free_y = x, y
-                self.fs_btn.place(x=x, y=y, width=40, height=40)
+                self.fs_btn.place(x=x, y=y, width=size, height=size)
+                self.fs_btn.lift()
                 return
             edge = self._fs_docked
             if edge == "right":
-                self.fs_btn.place(relx=1.0, rely=0.5, anchor="e", x=-10, y=0, width=40, height=40)
+                self.fs_btn.place(relx=1.0, rely=0.5, anchor="e", x=-12, y=0, width=size, height=size)
             elif edge == "left":
-                self.fs_btn.place(relx=0.0, rely=0.5, anchor="w", x=10, y=0, width=40, height=40)
+                self.fs_btn.place(relx=0.0, rely=0.5, anchor="w", x=12, y=0, width=size, height=size)
             elif edge == "top":
-                self.fs_btn.place(relx=0.5, rely=0.0, anchor="n", x=0, y=10, width=40, height=40)
+                self.fs_btn.place(relx=0.5, rely=0.0, anchor="n", x=0, y=12, width=size, height=size)
             else:
-                self.fs_btn.place(relx=0.5, rely=1.0, anchor="s", x=0, y=-10, width=40, height=40)
+                self.fs_btn.place(relx=0.5, rely=1.0, anchor="s", x=0, y=-12, width=size, height=size)
+            self.fs_btn.lift()
         except tk.TclError:
             pass
 
@@ -2324,12 +2464,12 @@ class SessionPane:
         self._fs_dragging = True
         self._fs_docked = None
         self._fs_expanded = True
-        w = max(1, self.win.winfo_width())
-        h = max(1, self.win.winfo_height())
-        x = event.x_root - self.win.winfo_rootx() - self._fs_drag_offset[0]
-        y = event.y_root - self.win.winfo_rooty() - self._fs_drag_offset[1]
-        self._fs_free_x = max(0, min(w - 40, x))
-        self._fs_free_y = max(0, min(h - 40, y))
+        w = max(1, self.top.winfo_width())
+        h = max(1, self.top.winfo_height())
+        x = event.x_root - self.top.winfo_rootx() - self._fs_drag_offset[0]
+        y = event.y_root - self.top.winfo_rooty() - self._fs_drag_offset[1]
+        self._fs_free_x = max(0, min(w - 46, x))
+        self._fs_free_y = max(0, min(h - 46, y))
         self._place_fs_controls()
 
     def _on_fs_release(self, _event=None) -> None:
@@ -2339,10 +2479,10 @@ class SessionPane:
             return
         self._fs_dragging = False
         self._fs_drag_offset = None
-        w = max(1, self.win.winfo_width())
-        h = max(1, self.win.winfo_height())
-        cx = self._fs_free_x + 20
-        cy = self._fs_free_y + 20
+        w = max(1, self.top.winfo_width())
+        h = max(1, self.top.winfo_height())
+        cx = self._fs_free_x + 23
+        cy = self._fs_free_y + 23
         dists = {"left": cx, "right": w - cx, "top": cy, "bottom": h - cy}
         edge = min(dists, key=dists.get)
         if dists[edge] <= 48:
@@ -2483,7 +2623,7 @@ class _DisplayTab(tk.Canvas):
     def __init__(self, parent, shell):
         self.shell = shell
         self._text = "显示屏 1"
-        super().__init__(parent, width=176, height=46, bg=TOP_STRIP, highlightthickness=0, bd=0, cursor="hand2")
+        super().__init__(parent, width=176, height=TAB_H, bg=TOP_STRIP, highlightthickness=0, bd=0, cursor="hand2")
         self.bind("<Button-1>", lambda _e: self.shell._on_display_tab_click())
         self.bind("<Configure>", lambda _e: self.refresh())
         self.refresh()
@@ -2499,17 +2639,17 @@ class _DisplayTab(tk.Canvas):
         except tk.TclError:
             return
         w = max(120, self.winfo_width())
-        h = 46
-        r = 10
-        pts = [r, 7, w - r, 7, w - 4, 7, w - 4, 7 + r, w - 4, h - 7 - r, w - 4, h - 7, w - r, h - 7, r, h - 7, 4, h - 7, 4, h - 7 - r, 4, 7 + r, 4, 7, r, 7]
+        h = TAB_H
+        r = 9
+        pts = [r, 4, w - r, 4, w - 4, 4, w - 4, 4 + r, w - 4, h - 4 - r, w - 4, h - 4, w - r, h - 4, r, h - 4, 4, h - 4, 4, h - 4 - r, 4, 4 + r, 4, 4, r, 4]
         self.create_polygon(pts, smooth=True, splinesteps=18, fill="#FFFFFF", outline=TOP_BORDER)
-        self.create_rectangle(12, 16, 26, 28, outline=TOP_BLUE, width=1)
-        self.create_line(19, 28, 19, 32, fill=TOP_BLUE)
-        self.create_line(14, 32, 24, 32, fill=TOP_BLUE)
+        self.create_rectangle(12, 12, 26, 24, outline=TOP_BLUE, width=1)
+        self.create_line(19, 24, 19, 28, fill=TOP_BLUE)
+        self.create_line(14, 28, 24, 28, fill=TOP_BLUE)
         text = self._text
         if len(text) > 20:
             text = text[:19] + "…"
-        self.create_text(34, 23, text=text, anchor="w", fill=TOP_TEXT, font=T.font(9))
+        self.create_text(34, 19, text=text, anchor="w", fill=TOP_TEXT, font=T.font(9))
 
 
 class _TabWidget(tk.Canvas):
@@ -2519,7 +2659,7 @@ class _TabWidget(tk.Canvas):
         self._active = False
         self._hover = False
         self._width = 150
-        super().__init__(parent, width=self._width, height=46, bg=TOP_STRIP, highlightthickness=0, bd=0, cursor="hand2")
+        super().__init__(parent, width=self._width, height=TAB_H, bg=TOP_STRIP, highlightthickness=0, bd=0, cursor="hand2")
         self.bind("<Button-1>", self._on_click)
         self.bind("<Enter>", self._on_enter)
         self.bind("<Leave>", self._on_leave)
@@ -2554,22 +2694,22 @@ class _TabWidget(tk.Canvas):
         except tk.TclError:
             pass
         fill = "#FFFFFF" if self._active else ("#E9EBEF" if self._hover else TOP_STRIP)
-        h = 46
-        top = 6
-        bottom = h - 6
-        r = 10
+        h = TAB_H
+        top = 4
+        bottom = h - 4
+        r = 9
         pts = [r, top, width - r, top, width, top, width, top + r, width, bottom - r, width, bottom, width - r, bottom, r, bottom, 0, bottom, 0, bottom - r, 0, top + r, 0, top]
         self.create_polygon(pts, smooth=True, splinesteps=18, fill=fill, outline=TOP_BORDER if self._active else "")
         icon = TOP_BLUE if self._active else "#8E8E93"
-        self.create_rectangle(11, 17, 23, 26, outline=icon, width=1)
-        self.create_line(17, 26, 17, 29, fill=icon)
-        self.create_line(13, 29, 21, 29, fill=icon)
-        self.create_text(30, 23, text=title, anchor="w", fill=TOP_BLUE if self._active else "#3A3A3C", font=font)
+        self.create_rectangle(11, 12, 23, 21, outline=icon, width=1)
+        self.create_line(17, 21, 17, 24, fill=icon)
+        self.create_line(13, 24, 21, 24, fill=icon)
+        self.create_text(30, 19, text=title, anchor="w", fill=TOP_BLUE if self._active else "#3A3A3C", font=font)
         dot_x = 30 + text_w + 7
         mode = str(getattr(self.pane, "mode", "control"))
         dot = TOP_GREEN if mode == "control" else TOP_BLUE
-        self.create_oval(dot_x, 20, dot_x + 6, 26, fill=dot, outline="")
-        self.create_text(width - 13, 23, text="×", anchor="e", fill=TOP_BLUE if self._active else "#8E8E93", font=T.font(11))
+        self.create_oval(dot_x, 16, dot_x + 6, 22, fill=dot, outline="")
+        self.create_text(width - 13, 19, text="×", anchor="e", fill=TOP_BLUE if self._active else "#8E8E93", font=T.font(11))
 
     def _on_click(self, event) -> None:
         if event.x >= self._width - 26:
@@ -2696,6 +2836,7 @@ class ViewerWindow:
         self._configure_after = None
         self._maximized = False
         self._normal_geometry = None
+        self._normal_topmost = False
         self._move_offset = None
         self._resize_start = None
         self._restore_borderless = False
@@ -2720,6 +2861,7 @@ class ViewerWindow:
             self.win.overrideredirect(True)
         except tk.TclError:
             pass
+        set_window_corner_preference(self.win, 1)
 
         self._build_topbar()
         self.content = tk.Frame(self.win, bg="#000000")
@@ -2742,7 +2884,7 @@ class ViewerWindow:
 
     # --------------------------------------------------------------- top bar
     def _build_topbar(self) -> None:
-        self.toolbar = tk.Frame(self.win, bg=TOP_STRIP, height=46)
+        self.toolbar = tk.Frame(self.win, bg=TOP_STRIP, height=TOPBAR_H, bd=0, highlightthickness=0)
         self.toolbar.pack(fill="x", side="top")
         self.toolbar.pack_propagate(False)
         self.top_border = tk.Frame(self.win, bg=TOP_BORDER, height=1)
@@ -2763,9 +2905,9 @@ class ViewerWindow:
             relief="flat",
             bd=0,
             highlightthickness=0,
-            font=T.font(16),
+            font=T.font(14),
             cursor="hand2",
-            padx=10,
+            padx=9,
             pady=0,
             takefocus=0,
         )
@@ -2774,12 +2916,12 @@ class ViewerWindow:
         self.add_btn.bind("<Leave>", lambda _e: self.add_btn.configure(bg=TOP_STRIP))
 
         right = tk.Frame(self.toolbar, bg=TOP_STRIP)
-        right.pack(side="right", fill="y")
+        right.pack(side="right", fill="y", padx=0, pady=0)
         self._topbar_right = right
         self.signal_canvas = tk.Canvas(right, width=22, height=16, bg=TOP_STRIP, highlightthickness=0, bd=0)
         self.signal_canvas.pack(side="left", padx=(8, 4))
         self.timer_label = tk.Label(right, text="00:00:00", font=T.font(9), fg=TOP_MUTED, bg=TOP_STRIP)
-        self.timer_label.pack(side="left", padx=(4, 10))
+        self.timer_label.pack(side="left", padx=(4, 8))
         self.top_mic_btn = tk.Button(
             right,
             text="🎤",
@@ -2791,40 +2933,42 @@ class ViewerWindow:
             relief="flat",
             bd=0,
             highlightthickness=0,
-            font=T.font(11),
+            font=T.font(10),
             cursor="hand2",
-            padx=8,
+            padx=7,
             pady=0,
             takefocus=0,
         )
-        self.top_mic_btn.pack(side="left", padx=(2, 6))
+        self.top_mic_btn.pack(side="left", padx=(2, 4))
         self.top_mic_btn.bind("<Enter>", lambda _e: self.top_mic_btn.configure(bg="#E9EBEF"))
         self.top_mic_btn.bind("<Leave>", lambda _e: self.top_mic_btn.configure(bg=TOP_STRIP))
         self.control_btn = tk.Button(
             right,
-            text="控制中心",
+            text="☰ 控制中心",
             command=self._toggle_control_center,
-            bg="#EAF3FF",
-            fg=TOP_BLUE,
-            activebackground="#DBEAFE",
-            activeforeground=TOP_BLUE,
+            bg=CC_ACCENT,
+            fg="#FFFFFF",
+            activebackground="#0062CC",
+            activeforeground="#FFFFFF",
             relief="flat",
             bd=0,
             highlightthickness=0,
-            highlightbackground="#EAF3FF",
-            font=T.font(9),
+            highlightbackground=CC_ACCENT,
+            font=T.font(9, "bold"),
             cursor="hand2",
             padx=12,
-            pady=6,
+            pady=4,
             takefocus=0,
         )
-        self.control_btn.pack(side="left", padx=(4, 8), pady=8)
+        self.control_btn.pack(side="left", padx=(4, 8), pady=6)
+        self.control_btn.bind("<Enter>", lambda _e: self.control_btn.configure(bg="#0062CC"))
+        self.control_btn.bind("<Leave>", lambda _e: self.control_btn.configure(bg=CC_ACCENT))
         sep = tk.Frame(right, bg=TOP_BORDER, width=1)
-        sep.pack(side="left", fill="y", pady=10)
-        self.min_btn = self._window_button("—", self._minimize)
+        sep.pack(side="left", fill="y", pady=8)
+        self.min_btn = self._window_button("−", self._minimize)
         self.max_btn = self._window_button("□", self._toggle_maximize)
         self.close_btn = self._window_button("×", self.close)
-        self.close_btn.bind("<Enter>", lambda _e: self.close_btn.configure(bg="#FF3B30", fg="#FFFFFF"))
+        self.close_btn.bind("<Enter>", lambda _e: self.close_btn.configure(bg="#E81123", fg="#FFFFFF"))
         self.close_btn.bind("<Leave>", lambda _e: self.close_btn.configure(bg=TOP_STRIP, fg=TOP_TEXT))
 
         for widget in (self.toolbar, self.tabs_host, self.timer_label, self.signal_canvas):
@@ -2840,7 +2984,7 @@ class ViewerWindow:
             command=command,
             bg=TOP_STRIP,
             fg=TOP_TEXT,
-            activebackground="#E5E7EB",
+            activebackground="#D1D5DB",
             activeforeground=TOP_TEXT,
             relief="flat",
             bd=0,
@@ -2851,9 +2995,9 @@ class ViewerWindow:
             pady=0,
             takefocus=0,
         )
-        button.pack(side="left", fill="y")
-        button.bind("<Enter>", lambda _e: button.configure(bg="#E5E7EB"))
-        button.bind("<Leave>", lambda _e: button.configure(bg=TOP_STRIP))
+        button.pack(side="left", fill="y", padx=0, pady=0)
+        button.bind("<Enter>", lambda _e: button.configure(bg="#D1D5DB", fg="#111827"))
+        button.bind("<Leave>", lambda _e: button.configure(bg=TOP_STRIP, fg=TOP_TEXT))
         return button
 
     def _build_resize_grip(self) -> None:
@@ -2917,9 +3061,11 @@ class ViewerWindow:
         w, h, x, y = pending
         try:
             if w is None:
-                self.win.geometry(f"+{x}+{y}")
+                if not move_window_native(self.win, x, y):
+                    self.win.geometry(f"+{x}+{y}")
             else:
-                self.win.geometry(f"{w}x{h}+{x}+{y}")
+                if not move_window_native(self.win, x, y, w, h):
+                    self.win.geometry(f"{w}x{h}+{x}+{y}")
         except tk.TclError:
             pass
 
@@ -2962,6 +3108,9 @@ class ViewerWindow:
         self._resize_start = None
         self._resizing = False
         self._flush_geometry()
+        self._after_window_configure()
+        if self._active is not None:
+            self._active._rerender_last()
 
     def _start_resize(self, event) -> None:
         self._resizing = True
@@ -2992,6 +3141,9 @@ class ViewerWindow:
         self._move_offset = None
         self._moving = False
         self._flush_geometry()
+        self._after_window_configure()
+        if self._active is not None:
+            self._active._rerender_last()
 
     def _minimize(self) -> None:
         if self._fullscreen:
@@ -3243,6 +3395,8 @@ class ViewerWindow:
     def _on_window_configure(self, event) -> None:
         if event.widget is not self.win:
             return
+        if self._moving or self._resizing:
+            return
         size = (event.width, event.height)
         if size == self._last_window_size:
             return
@@ -3298,11 +3452,33 @@ class ViewerWindow:
         if self._closed:
             return "break"
         self._fullscreen = not self._fullscreen
-        try:
-            self.win.attributes("-fullscreen", self._fullscreen)
-        except tk.TclError:
-            pass
         if self._fullscreen:
+            try:
+                self._normal_geometry = self.win.geometry()
+                self._normal_topmost = bool(self.win.attributes("-topmost"))
+            except tk.TclError:
+                self._normal_geometry = None
+                self._normal_topmost = False
+            try:
+                self.win.overrideredirect(True)
+                self.win.attributes("-fullscreen", True)
+            except tk.TclError:
+                pass
+            try:
+                sw = self.win.winfo_screenwidth()
+                sh = self.win.winfo_screenheight()
+                self.win.geometry(f"{sw}x{sh}+0+0")
+                self.win.update_idletasks()
+                move_window_native(self.win, 0, 0, sw, sh)
+            except tk.TclError:
+                pass
+            set_window_topmost(self.win, True)
+            try:
+                self.win.attributes("-topmost", True)
+                self.win.lift()
+                self.win.focus_force()
+            except tk.TclError:
+                pass
             try:
                 self.toolbar.pack_forget()
                 self.top_border.pack_forget()
@@ -3316,7 +3492,23 @@ class ViewerWindow:
             if self._active is not None:
                 self._active._show_fs_controls()
                 self._active._place_fs_controls()
+                try:
+                    self.win.after(80, self._active._place_fs_controls)
+                except tk.TclError:
+                    pass
         else:
+            try:
+                self.win.attributes("-fullscreen", False)
+            except tk.TclError:
+                pass
+            set_window_topmost(self.win, bool(self._normal_topmost))
+            try:
+                self.win.attributes("-topmost", bool(self._normal_topmost))
+                if self._normal_geometry:
+                    self.win.geometry(self._normal_geometry)
+                self.win.overrideredirect(True)
+            except tk.TclError:
+                pass
             try:
                 self.toolbar.pack(fill="x", side="top", before=self.content)
                 self.top_border.pack(fill="x", side="top", before=self.content)
@@ -3329,6 +3521,11 @@ class ViewerWindow:
             if self._active is not None:
                 self._active._hide_fs_controls()
                 self._active._place_net_panel()
+            try:
+                self.win.lift()
+                self.win.focus_force()
+            except tk.TclError:
+                pass
         self.refresh_top_controls()
         return "break"
 

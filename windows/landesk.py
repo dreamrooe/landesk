@@ -61,7 +61,7 @@ def _run_selftest() -> None:
     except Exception as exc:
         result["opus_error"] = repr(exc)
     try:
-        cap = ScreenCapturer(quality=90, subsampling=2)
+        cap = ScreenCapturer(quality=90, subsampling=2, draw_cursor=False)
         raw = cap.capture_raw()
         if raw is not None:
             frame, width, height = raw
