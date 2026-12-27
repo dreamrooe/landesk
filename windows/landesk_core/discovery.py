@@ -87,6 +87,20 @@ def _broadcast_targets() -> list[str]:
     return list(dict.fromkeys(targets))
 
 
+def _unicast_targets() -> list[str]:
+    targets: list[str] = []
+    for ip in get_local_ips():
+        parts = ip.split(".")
+        if len(parts) != 4:
+            continue
+        prefix = ".".join(parts[:3])
+        for host in range(1, 255):
+            candidate = f"{prefix}.{host}"
+            if candidate != ip:
+                targets.append(candidate)
+    return list(dict.fromkeys(targets))
+
+
 def discover_hosts(timeout: float = 1.2, port: int = DISCOVERY_PORT) -> list[dict]:
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
@@ -101,10 +115,21 @@ def discover_hosts(timeout: float = 1.2, port: int = DISCOVERY_PORT) -> list[dic
             except OSError:
                 pass
         deadline = time.monotonic() + timeout
+        unicast_sent = False
         while time.monotonic() < deadline:
+            has_lan_host = any(not key[0].startswith("127.") for key in found)
+            if not unicast_sent and not has_lan_host and time.monotonic() >= deadline - timeout * 0.55:
+                unicast_sent = True
+                for target in _unicast_targets():
+                    try:
+                        sock.sendto(probe, (target, port))
+                    except OSError:
+                        pass
             try:
                 data, addr = sock.recvfrom(4096)
             except socket.timeout:
+                continue
+            except ConnectionResetError:
                 continue
             except OSError:
                 break

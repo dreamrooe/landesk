@@ -74,29 +74,29 @@ static NSString *ldFormatSize(int64_t size) {
     [self.view addSubview:backdrop];
 
     UIView *panel = [[UIView alloc] init];
-    panel.backgroundColor = ldColor(0x0B1220);
+    panel.backgroundColor = ldColor(0xF2F2F7);
     panel.layer.cornerRadius = 18.0;
     panel.layer.masksToBounds = YES;
     panel.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:panel];
 
     UIView *topBar = [[UIView alloc] init];
-    topBar.backgroundColor = ldColor(0x0F1A2B);
+    topBar.backgroundColor = ldColor(0xFFFFFF);
     topBar.translatesAutoresizingMaskIntoConstraints = NO;
     [panel addSubview:topBar];
 
     UILabel *title = [[UILabel alloc] init];
     title.text = @"电脑键盘";
-    title.textColor = ldColor(0xE2E8F0);
+    title.textColor = ldColor(0x1C1C1E);
     title.font = [UIFont systemFontOfSize:17 weight:UIFontWeightBold];
     title.translatesAutoresizingMaskIntoConstraints = NO;
     [topBar addSubview:title];
 
     UIButton *phone = [UIButton buttonWithType:UIButtonTypeCustom];
     [phone setTitle:@"手机键盘" forState:UIControlStateNormal];
-    [phone setTitleColor:ldColor(0x052E16) forState:UIControlStateNormal];
+    [phone setTitleColor:ldColor(0xFFFFFF) forState:UIControlStateNormal];
     phone.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
-    phone.backgroundColor = ldColor(0x38BDF8);
+    phone.backgroundColor = ldColor(0x0A84FF);
     phone.layer.cornerRadius = 8.0;
     phone.translatesAutoresizingMaskIntoConstraints = NO;
     [phone addTarget:self action:@selector(phoneTapped) forControlEvents:UIControlEventTouchUpInside];
@@ -104,9 +104,9 @@ static NSString *ldFormatSize(int64_t size) {
 
     UIButton *close = [UIButton buttonWithType:UIButtonTypeCustom];
     [close setTitle:@"收起" forState:UIControlStateNormal];
-    [close setTitleColor:ldColor(0xE2E8F0) forState:UIControlStateNormal];
+    [close setTitleColor:ldColor(0x1C1C1E) forState:UIControlStateNormal];
     close.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
-    close.backgroundColor = ldColor(0x1E293B);
+    close.backgroundColor = ldColor(0xF2F2F7);
     close.layer.cornerRadius = 8.0;
     close.translatesAutoresizingMaskIntoConstraints = NO;
     [close addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
@@ -160,7 +160,7 @@ static NSString *ldFormatSize(int64_t size) {
 
     _statusLabel = [[UILabel alloc] init];
     _statusLabel.text = @"点击按键发送到电脑；先点控制键 / 切换键 / 上档键 / 开始键再点按键可发送组合键。";
-    _statusLabel.textColor = ldColor(0x38BDF8);
+    _statusLabel.textColor = ldColor(0x0A84FF);
     _statusLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
     _statusLabel.numberOfLines = 0;
     [stack addArrangedSubview:_statusLabel];
@@ -204,14 +204,14 @@ static NSString *ldFormatSize(int64_t size) {
         button.keyName = keys[i];
         button.modifierKey = modifier;
         [button setTitle:titles[i] forState:UIControlStateNormal];
-        [button setTitleColor:ldColor(0xE2E8F0) forState:UIControlStateNormal];
+        [button setTitleColor:ldColor(0x1C1C1E) forState:UIControlStateNormal];
         button.titleLabel.font = [UIFont systemFontOfSize:(modifier ? 13.0 : 11.0) weight:UIFontWeightSemibold];
         button.titleLabel.adjustsFontSizeToFitWidth = YES;
         button.titleLabel.minimumScaleFactor = 0.55;
-        button.backgroundColor = ldColor(0x1E293B);
+        button.backgroundColor = ldColor(0xF2F2F7);
         button.layer.cornerRadius = 6.0;
         button.layer.borderWidth = 1.0;
-        button.layer.borderColor = ldColor(0x334155).CGColor;
+        button.layer.borderColor = ldColor(0xE5E5EA).CGColor;
         [button.heightAnchor constraintEqualToConstant:38.0].active = YES;
         [button addTarget:self action:@selector(keyTapped:) forControlEvents:UIControlEventTouchUpInside];
         if (modifier) {
@@ -242,9 +242,9 @@ static NSString *ldFormatSize(int64_t size) {
     for (NSString *key in _modifierButtons) {
         UIButton *button = _modifierButtons[key];
         BOOL active = [_activeModifiers containsObject:key];
-        button.backgroundColor = active ? ldColor(0x38BDF8) : ldColor(0x1E293B);
-        [button setTitleColor:active ? ldColor(0x052E16) : ldColor(0xE2E8F0) forState:UIControlStateNormal];
-        button.layer.borderColor = (active ? ldColor(0x7DD3FC) : ldColor(0x334155)).CGColor;
+        button.backgroundColor = active ? ldColor(0x0A84FF) : ldColor(0xF2F2F7);
+        [button setTitleColor:active ? ldColor(0xFFFFFF) : ldColor(0x1C1C1E) forState:UIControlStateNormal];
+        button.layer.borderColor = (active ? ldColor(0x409CFF) : ldColor(0xE5E5EA)).CGColor;
     }
 }
 
@@ -620,9 +620,9 @@ static NSString *ldFormatSize(int64_t size) {
 - (UIButton *)overlayButtonWithTitle:(NSString *)title {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
     [button setTitle:title forState:UIControlStateNormal];
-    [button setTitleColor:ldColor(0xE2E8F0) forState:UIControlStateNormal];
+    [button setTitleColor:ldColor(0x1C1C1E) forState:UIControlStateNormal];
     button.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
-    button.backgroundColor = ldColor(0x1E293B);
+    button.backgroundColor = ldColor(0xF2F2F7);
     button.layer.cornerRadius = 8.0;
     button.translatesAutoresizingMaskIntoConstraints = NO;
     [button.heightAnchor constraintEqualToConstant:34.0].active = YES;
@@ -647,7 +647,7 @@ static NSString *ldFormatSize(int64_t size) {
     ]];
 
     self.topBar = [[UIView alloc] init];
-    self.topBar.backgroundColor = [UIColor colorWithRed:0.06 green:0.10 blue:0.17 alpha:0.92];
+    self.topBar.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.96];
     self.topBar.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:self.topBar];
     [NSLayoutConstraint activateConstraints:@[
@@ -675,7 +675,7 @@ static NSString *ldFormatSize(int64_t size) {
     row1.spacing = 8.0;
     self.hostTitleLabel = [[UILabel alloc] init];
     self.hostTitleLabel.text = @"电脑";
-    self.hostTitleLabel.textColor = ldColor(0xE2E8F0);
+    self.hostTitleLabel.textColor = ldColor(0x1C1C1E);
     self.hostTitleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightBold];
     self.hostTitleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     [self.hostTitleLabel setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
@@ -698,7 +698,7 @@ static NSString *ldFormatSize(int64_t size) {
     [rows addArrangedSubview:row1];
 
     self.disconnectButton = [self overlayButtonWithTitle:@"退出远控"];
-    self.disconnectButton.backgroundColor = ldColor(0xDC2626);
+    self.disconnectButton.backgroundColor = ldColor(0xFF3B30);
     [self.disconnectButton.widthAnchor constraintEqualToConstant:84.0].active = YES;
     [self.disconnectButton addTarget:self action:@selector(disconnectAndFinish) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:self.disconnectButton];
@@ -708,7 +708,7 @@ static NSString *ldFormatSize(int64_t size) {
     ]];
 
     self.expandButton = [self overlayButtonWithTitle:@"展开"];
-    self.expandButton.backgroundColor = [UIColor colorWithRed:0.06 green:0.10 blue:0.17 alpha:0.9];
+    self.expandButton.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.94];
     self.expandButton.hidden = YES;
     [self.expandButton.widthAnchor constraintEqualToConstant:58.0].active = YES;
     [self.expandButton addTarget:self action:@selector(expandTopBar) forControlEvents:UIControlEventTouchUpInside];
@@ -724,7 +724,7 @@ static NSString *ldFormatSize(int64_t size) {
     row2.spacing = 8.0;
     self.statsLabel = [[UILabel alloc] init];
     self.statsLabel.text = @"已连接";
-    self.statsLabel.textColor = ldColor(0x94A3B8);
+    self.statsLabel.textColor = ldColor(0x8E8E93);
     self.statsLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightRegular];
     self.statsLabel.adjustsFontSizeToFitWidth = YES;
     self.statsLabel.minimumScaleFactor = 0.7;
@@ -748,14 +748,14 @@ static NSString *ldFormatSize(int64_t size) {
     [rows addArrangedSubview:row2];
 
     self.hintContainer = [[UIView alloc] init];
-    self.hintContainer.backgroundColor = [UIColor colorWithRed:0.06 green:0.10 blue:0.17 alpha:0.92];
+    self.hintContainer.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.96];
     self.hintContainer.layer.cornerRadius = 12.0;
     self.hintContainer.translatesAutoresizingMaskIntoConstraints = NO;
     self.hintContainer.hidden = YES;
     self.hintContainer.userInteractionEnabled = NO;
     [self.view addSubview:self.hintContainer];
     self.hintLabel = [[UILabel alloc] init];
-    self.hintLabel.textColor = ldColor(0xE2E8F0);
+    self.hintLabel.textColor = ldColor(0x1C1C1E);
     self.hintLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
     self.hintLabel.numberOfLines = 0;
     self.hintLabel.textAlignment = NSTextAlignmentCenter;
@@ -803,21 +803,21 @@ static NSString *ldFormatSize(int64_t size) {
 
 - (void)buildNetPanel {
     self.netPanel = [[UIView alloc] init];
-    self.netPanel.backgroundColor = [UIColor colorWithRed:0.06 green:0.09 blue:0.16 alpha:0.94];
+    self.netPanel.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.96];
     self.netPanel.layer.cornerRadius = 10.0;
     self.netPanel.layer.borderWidth = 1.0;
-    self.netPanel.layer.borderColor = ldColor(0x38BDF8).CGColor;
+    self.netPanel.layer.borderColor = ldColor(0x0A84FF).CGColor;
     self.netPanel.translatesAutoresizingMaskIntoConstraints = NO;
     self.netPanel.hidden = YES;
     [self.view addSubview:self.netPanel];
     self.netLabel = [[UILabel alloc] init];
-    self.netLabel.textColor = ldColor(0xE2E8F0);
+    self.netLabel.textColor = ldColor(0x1C1C1E);
     self.netLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightRegular];
     self.netLabel.numberOfLines = 0;
     self.netLabel.translatesAutoresizingMaskIntoConstraints = NO;
     [self.netPanel addSubview:self.netLabel];
     self.netWarnLabel = [[UILabel alloc] init];
-    self.netWarnLabel.textColor = ldColor(0xF59E0B);
+    self.netWarnLabel.textColor = ldColor(0xFF9F0A);
     self.netWarnLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightBold];
     self.netWarnLabel.numberOfLines = 0;
     self.netWarnLabel.hidden = YES;
@@ -825,9 +825,9 @@ static NSString *ldFormatSize(int64_t size) {
     [self.netPanel addSubview:self.netWarnLabel];
     self.netLowerButton = [UIButton buttonWithType:UIButtonTypeCustom];
     [self.netLowerButton setTitle:@"降低画质" forState:UIControlStateNormal];
-    [self.netLowerButton setTitleColor:ldColor(0x052E16) forState:UIControlStateNormal];
+    [self.netLowerButton setTitleColor:ldColor(0xFFFFFF) forState:UIControlStateNormal];
     self.netLowerButton.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
-    self.netLowerButton.backgroundColor = ldColor(0x38BDF8);
+    self.netLowerButton.backgroundColor = ldColor(0x0A84FF);
     self.netLowerButton.layer.cornerRadius = 7.0;
     self.netLowerButton.hidden = YES;
     self.netLowerButton.translatesAutoresizingMaskIntoConstraints = NO;
@@ -924,9 +924,9 @@ static NSString *ldFormatSize(int64_t size) {
 - (UIButton *)keyboardBarButtonWithTitle:(NSString *)title primary:(BOOL)primary {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
     [button setTitle:title forState:UIControlStateNormal];
-    [button setTitleColor:primary ? ldColor(0x052E16) : ldColor(0xE2E8F0) forState:UIControlStateNormal];
+    [button setTitleColor:primary ? ldColor(0xFFFFFF) : ldColor(0x1C1C1E) forState:UIControlStateNormal];
     button.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
-    button.backgroundColor = primary ? ldColor(0x38BDF8) : ldColor(0x1E293B);
+    button.backgroundColor = primary ? ldColor(0x0A84FF) : ldColor(0xF2F2F7);
     button.layer.cornerRadius = 8.0;
     button.translatesAutoresizingMaskIntoConstraints = NO;
     [button.heightAnchor constraintEqualToConstant:34.0].active = YES;
@@ -938,14 +938,14 @@ static NSString *ldFormatSize(int64_t size) {
     button.keyName = key;
     button.modifierKey = NO;
     [button setTitle:title forState:UIControlStateNormal];
-    [button setTitleColor:ldColor(0xE2E8F0) forState:UIControlStateNormal];
+    [button setTitleColor:ldColor(0x1C1C1E) forState:UIControlStateNormal];
     button.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
     button.titleLabel.adjustsFontSizeToFitWidth = YES;
     button.titleLabel.minimumScaleFactor = 0.6;
-    button.backgroundColor = ldColor(0x1E293B);
+    button.backgroundColor = ldColor(0xF2F2F7);
     button.layer.cornerRadius = 7.0;
     button.layer.borderWidth = 1.0;
-    button.layer.borderColor = ldColor(0x334155).CGColor;
+    button.layer.borderColor = ldColor(0xE5E5EA).CGColor;
     button.translatesAutoresizingMaskIntoConstraints = NO;
     [button.heightAnchor constraintEqualToConstant:34.0].active = YES;
     [button.widthAnchor constraintGreaterThanOrEqualToConstant:46.0].active = YES;
@@ -955,7 +955,7 @@ static NSString *ldFormatSize(int64_t size) {
 
 - (void)buildKeyboardBar {
     self.keyboardBar = [[UIView alloc] init];
-    self.keyboardBar.backgroundColor = [UIColor colorWithRed:0.06 green:0.10 blue:0.17 alpha:0.96];
+    self.keyboardBar.backgroundColor = [UIColor colorWithWhite:0.97 alpha:0.98];
     self.keyboardBar.translatesAutoresizingMaskIntoConstraints = NO;
     self.keyboardBar.hidden = YES;
     [self.view addSubview:self.keyboardBar];
@@ -1111,12 +1111,12 @@ static NSString *ldFormatSize(int64_t size) {
 - (void)updateModeBadge {
     if ([self.mode isEqualToString:@"control"]) {
         self.modeBadgeLabel.text = @"控制模式";
-        self.modeBadgeLabel.backgroundColor = ldColor(0x22C55E);
-        self.modeBadgeLabel.textColor = ldColor(0x052E16);
+        self.modeBadgeLabel.backgroundColor = ldColor(0x34C759);
+        self.modeBadgeLabel.textColor = ldColor(0xFFFFFF);
     } else {
         self.modeBadgeLabel.text = @"仅观看模式";
-        self.modeBadgeLabel.backgroundColor = ldColor(0x38BDF8);
-        self.modeBadgeLabel.textColor = ldColor(0x0B2233);
+        self.modeBadgeLabel.backgroundColor = ldColor(0x0A84FF);
+        self.modeBadgeLabel.textColor = ldColor(0xFFFFFF);
     }
 }
 

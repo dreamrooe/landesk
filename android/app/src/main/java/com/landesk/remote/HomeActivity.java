@@ -394,7 +394,7 @@ public class HomeActivity extends Activity implements RemoteSession.Listener {
         if (targetIp.contains(":")) {
             new AlertDialog.Builder(this)
                     .setTitle("公网连接安全提醒")
-                    .setMessage("你正在使用公网 IPv6 地址连接，手机端当前未提供TLS 加密，画面、键盘和文件可能被网络中的其他人截获。\n\n建议仅在可信网络使用，或改用电脑客户端开启TLS 加密。\n\n仍要继续连接吗？")
+                    .setMessage("你正在使用公网 IPv6 地址连接。手机端会自动尝试 TLS 加密连接（自签证书，不校验证书指纹）；如果被控端未开启 TLS 加密，画面、键盘和文件可能被网络中的其他人截获。\n\n建议在电脑端开启 TLS 加密后再连接。\n\n仍要继续连接吗？")
                     .setPositiveButton("继续连接", (dialog, which) -> startConnect(targetIp, targetPort))
                     .setNegativeButton("取消", null)
                     .show();

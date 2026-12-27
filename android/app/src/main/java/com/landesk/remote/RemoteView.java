@@ -126,7 +126,7 @@ public class RemoteView extends View {
         longPressTimeout = ViewConfiguration.getLongPressTimeout();
         bitmapPaint.setFilterBitmap(true);
         bitmapPaint.setAntiAlias(true);
-        textPaint.setColor(0xFF64748B);
+        textPaint.setColor(0xFF8E8E93);
         textPaint.setTextSize(dp(16));
         textPaint.setTextAlign(Paint.Align.CENTER);
         cursorFillPaint.setColor(0xF2FFFFFF);

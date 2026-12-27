@@ -40,7 +40,7 @@ done
 echo "[link] $NAME"
 "$TCB/clang.exe" -target arm64-apple-ios14.0 -isysroot "$SDK_WIN" \
   "$BUILD_WIN"/*.o \
-  -framework UIKit -framework Foundation -framework CoreGraphics -framework UniformTypeIdentifiers \
+  -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -framework UniformTypeIdentifiers \
   -framework AVFoundation -framework CoreMedia -framework VideoToolbox -framework CoreVideo -framework GameController \
   -o "$BUILD_WIN/$NAME"
 
