@@ -88,6 +88,9 @@ class LanDeskApp:
         self.server: Optional[HostServer] = None
         self.client: Optional[RemoteClient] = None
         self.viewer: Optional[ViewerWindow] = None
+        self._pending_clients: dict = {}
+        self._client_panes: dict = {}
+        self._pending_frames: dict = {}
         self.host_running = False
         self._connecting = False
         self._closing = False
@@ -211,9 +214,9 @@ class LanDeskApp:
         self._build_nav_sidebar(sidebar)
         page_meta: list[tuple[str, str, str]] = []
         if E.SUPPORTS_PUBLIC_IPV6:
-            page_meta.append(("public", "公网远控", "通过 IPv6 地址直接连接另一台电脑；未开启 TLS 加密时会提醒确认。"))
+            page_meta.append(("public", "公网远控", "通过 IPv6 地址直接连接另一台电脑；支持同时连接多台电脑，在标签页切换；未开启 TLS 加密时会提醒确认。"))
         page_meta.extend([
-            ("lan", "局域网远控", "发现并连接同一局域网内的电脑，使用 IPv4 地址直连。"),
+            ("lan", "局域网远控", "发现并连接同一局域网内的电脑，使用 IPv4 地址直连；支持同时连接多台电脑，在标签页切换。"),
             ("history", "远控历史", "最近连接、收藏和设备别名/备注；按设备名识别同一台设备。"),
             ("settings", "功能设置", "本机被控端、已连接设备、安全与连接参数。"),
         ])
@@ -1130,9 +1133,9 @@ class LanDeskApp:
         mode = normalize_mode(self.mode_var.get())
         if mode == "control":
             if E.SUPPORTS_PUBLIC_IPV6:
-                text = "可操作远端鼠标键盘、拖拽发送文件，剪贴板自动双向同步；若已有其他控制端，会自动降为仅观看。使用公网 IPv6 地址连接时会提醒开启 TLS 加密。"
+                text = "可操作远端鼠标键盘、拖拽发送文件，剪贴板自动双向同步；支持同时连接多台电脑，在标签页间切换；若已有其他控制端，会自动降为仅观看。使用公网 IPv6 地址连接时会提醒开启 TLS 加密。"
             else:
-                text = "可操作远端鼠标键盘、拖拽发送文件，剪贴板自动双向同步；若已有其他控制端，会自动降为仅观看。局域网版仅支持局域网 IPv4 地址。"
+                text = "可操作远端鼠标键盘、拖拽发送文件，剪贴板自动双向同步；支持同时连接多台电脑，在标签页间切换；若已有其他控制端，会自动降为仅观看。局域网版仅支持局域网 IPv4 地址。"
         else:
             text = "只接收远端画面和剪贴板，不向远端发送任何鼠标、键盘、文件或剪贴板操作。"
         for label in getattr(self, "_mode_desc_labels", []):
@@ -1179,8 +1182,6 @@ class LanDeskApp:
                 pass
 
     def _on_connect(self) -> None:
-        if self._connecting or self.viewer is not None:
-            return
         ip = self.ip_var.get().strip()
         if ip.startswith("[") and ip.endswith("]"):
             ip = ip[1:-1].strip()
@@ -1196,12 +1197,30 @@ class LanDeskApp:
         if not (1 <= port <= 65535):
             self._set_connect_status("端口必须是 1-65535 的数字。", T.RED)
             return
+        mode = normalize_mode(self.mode_var.get())
+        self.connect_to(ip, port, mode)
+
+    def connect_to(self, ip: str, port, mode: str = "control", tls_confirmed: bool = False) -> None:
+        ip = str(ip or "").strip()
+        if ip.startswith("[") and ip.endswith("]"):
+            ip = ip[1:-1].strip()
+        if not ip:
+            self._set_connect_status("请输入电脑的网络地址，或从“局域网远控”列表选择发现的电脑。", T.RED)
+            return
+        try:
+            port = int(port)
+        except (TypeError, ValueError):
+            self._set_connect_status("端口必须是 1-65535 的数字。", T.RED)
+            return
+        if not (1 <= port <= 65535):
+            self._set_connect_status("端口必须是 1-65535 的数字。", T.RED)
+            return
         is_ipv6 = ":" in ip
         if is_ipv6 and not E.SUPPORTS_PUBLIC_IPV6:
             self._set_connect_status("局域网版仅支持局域网 IPv4 地址，公网直连请使用公网版。", T.AMBER)
             return
         tls_enabled = bool(self.cfg.get("tls", False))
-        if is_ipv6 and not tls_enabled:
+        if is_ipv6 and not tls_enabled and not tls_confirmed:
             confirmed = messagebox.askyesno(
                 "公网连接安全提醒",
                 "你正在通过公网 IPv6 地址连接，但当前没有开启 TLS 加密。\n\n"
@@ -1213,7 +1232,7 @@ class LanDeskApp:
             if not confirmed:
                 self._set_connect_status("已取消连接。建议先在“连接设置”中开启 TLS 加密。", T.AMBER)
                 return
-        mode = normalize_mode(self.mode_var.get())
+        mode = normalize_mode(mode)
         fps = normalize_fps(self.cfg.get("last_fps", DEFAULT_FPS), DEFAULT_FPS)
         self.cfg["last_host"] = ip
         self.cfg["last_port"] = port
@@ -1221,9 +1240,12 @@ class LanDeskApp:
         self._last_connect_target = (ip, port)
         self._record_history(ip, port)
         save_config(self.cfg)
-        self._connecting = True
-        self._set_connect_enabled(False, "正在连接…")
+        self._start_connection(ip, port, mode, fps)
+
+    def _start_connection(self, ip: str, port: int, mode: str, fps: int) -> None:
+        tls_enabled = bool(self.cfg.get("tls", False))
         display = format_host_port(ip, port)
+        is_ipv6 = ":" in ip
         if is_ipv6 and E.SUPPORTS_PUBLIC_IPV6:
             if tls_enabled:
                 self._set_connect_status(f"正在通过公网 IPv6 地址 TLS 加密连接 {display}…", T.ACCENT)
@@ -1232,32 +1254,35 @@ class LanDeskApp:
         else:
             self._set_connect_status(f"正在连接 {display}…", T.ACCENT)
         client = RemoteClient(
-            on_frame=self._on_client_frame,
-            on_image=self._on_client_image,
-            on_state=lambda state, message: self._client_events.put(("state", state, message)),
-            on_stats=lambda fps, kbps: self._client_events.put(("stats", fps, kbps)),
-            on_clipboard=lambda text: self._client_events.put(("clipboard", text)),
-            on_toast=lambda text: self._client_events.put(("toast", text)),
-            on_mode_changed=lambda mode, reason: self._client_events.put(("mode_changed", mode, reason)),
-            on_file_event=lambda event, payload: self._client_events.put(("file", event, payload)),
-            on_clipboard_image=lambda data: self._client_events.put(("clipboard_image", data)),
-            on_chat=lambda payload: self._client_events.put(("chat", payload)),
-            on_annotation=lambda payload: self._client_events.put(("annotation", payload)),
-            on_terminal=lambda payload: self._client_events.put(("terminal", payload)),
-            on_power=lambda payload: self._client_events.put(("power", payload)),
-            on_wol=lambda payload: self._client_events.put(("wol", payload)),
-            on_video_changed=lambda payload: self._client_events.put(("video_changed", payload)),
-            on_monitor_changed=lambda monitor: self._client_events.put(("monitor_changed", monitor)),
-            on_audio_changed=lambda enabled: self._client_events.put(("audio_changed", enabled)),
-            on_mic_changed=lambda enabled: self._client_events.put(("mic_changed", enabled)),
-            on_file_list=lambda payload: self._client_events.put(("file_list", payload)),
-            on_latency=lambda ms: self._client_events.put(("latency", ms)),
-            on_approval_pending=lambda message: self._client_events.put(("approval_pending", message)),
-            on_cursor_state=lambda visible, relative: self._client_events.put(("cursor_state", visible, relative)),
-            on_game_mode_changed=lambda payload: self._client_events.put(("game_mode_changed", payload)),
-            on_host_stats=lambda payload: self._client_events.put(("host_stats", payload)),
+            on_frame=lambda jpeg, width, height, seq: self._on_client_frame(client, jpeg, width, height, seq),
+            on_image=lambda image, width, height, seq: self._on_client_image(client, image, width, height, seq),
+            on_state=lambda state, message: self._client_events.put(("state", client, state, message)),
+            on_stats=lambda fps, kbps: self._client_events.put(("stats", client, fps, kbps)),
+            on_clipboard=lambda text: self._client_events.put(("clipboard", client, text)),
+            on_toast=lambda text: self._client_events.put(("toast", client, text)),
+            on_mode_changed=lambda mode, reason: self._client_events.put(("mode_changed", client, mode, reason)),
+            on_file_event=lambda event, payload: self._client_events.put(("file", client, event, payload)),
+            on_clipboard_image=lambda data: self._client_events.put(("clipboard_image", client, data)),
+            on_chat=lambda payload: self._client_events.put(("chat", client, payload)),
+            on_annotation=lambda payload: self._client_events.put(("annotation", client, payload)),
+            on_terminal=lambda payload: self._client_events.put(("terminal", client, payload)),
+            on_power=lambda payload: self._client_events.put(("power", client, payload)),
+            on_wol=lambda payload: self._client_events.put(("wol", client, payload)),
+            on_video_changed=lambda payload: self._client_events.put(("video_changed", client, payload)),
+            on_monitor_changed=lambda monitor: self._client_events.put(("monitor_changed", client, monitor)),
+            on_audio_changed=lambda enabled: self._client_events.put(("audio_changed", client, enabled)),
+            on_mic_changed=lambda enabled: self._client_events.put(("mic_changed", client, enabled)),
+            on_file_list=lambda payload: self._client_events.put(("file_list", client, payload)),
+            on_latency=lambda ms: self._client_events.put(("latency", client, ms)),
+            on_approval_pending=lambda message: self._client_events.put(("approval_pending", client, message)),
+            on_cursor_state=lambda visible, relative: self._client_events.put(("cursor_state", client, visible, relative)),
+            on_game_mode_changed=lambda payload: self._client_events.put(("game_mode_changed", client, payload)),
+            on_host_stats=lambda payload: self._client_events.put(("host_stats", client, payload)),
         )
+        self._pending_clients[client] = (ip, port, mode)
+        self._connecting = True
         self.client = client
+        self._set_connect_enabled(True, "连接")
         threading.Thread(
             target=self._connect_worker,
             args=(client, ip, port, mode, fps),
@@ -1294,24 +1319,51 @@ class LanDeskApp:
         except Exception as exc:
             self._client_events.put(("connect_error", client, str(exc)))
 
-    def _on_client_frame(self, jpeg: bytes, width: int, height: int, seq: int) -> None:
-        viewer = self.viewer
-        if viewer is not None:
-            viewer.push_frame(jpeg, width, height, seq)
+    def _on_client_frame(self, client, jpeg: bytes, width: int, height: int, seq: int) -> None:
+        pane = self._client_panes.get(client)
+        if pane is not None and not getattr(pane, "_closed", False):
+            pane.push_frame(jpeg, width, height, seq)
+        else:
+            self._pending_frames[client] = (jpeg, width, height, seq)
 
-    def _on_client_image(self, image, width: int, height: int, seq: int) -> None:
-        viewer = self.viewer
-        if viewer is not None:
-            viewer.push_image(image, width, height, seq)
+    def _on_client_image(self, client, image, width: int, height: int, seq: int) -> None:
+        pane = self._client_panes.get(client)
+        if pane is not None and not getattr(pane, "_closed", False):
+            pane.push_image(image, width, height, seq)
+        else:
+            self._pending_frames[client] = (image, width, height, seq)
+
+    def on_active_session_changed(self, pane) -> None:
+        if pane is not None:
+            self.client = pane.client
+
+    def on_session_closed(self, pane) -> None:
+        for client, mapped in list(self._client_panes.items()):
+            if mapped is pane:
+                self._client_panes.pop(client, None)
+                self._pending_frames.pop(client, None)
+        if self.client is getattr(pane, "client", None):
+            self.client = None
+            if self.viewer is not None and getattr(self.viewer, "_active", None) is not None:
+                self.client = self.viewer._active.client
+        if self.viewer is not None:
+            count = len(getattr(self.viewer, "_panes", []))
+            if count > 0:
+                self._set_connect_status(f"已断开与 {getattr(pane, 'host_name', '远端电脑')} 的连接，剩余 {count} 个会话。", T.MUTED)
 
     def on_viewer_closed(self, viewer: ViewerWindow) -> None:
         if self.viewer is not viewer:
             return
         self.viewer = None
         self.client = None
-        self._connecting = False
+        self._client_panes.clear()
+        self._pending_frames.clear()
+        self._connecting = bool(self._pending_clients)
         self._set_connect_enabled(True, "连接")
-        self._set_connect_status("已断开连接。", T.MUTED)
+        if self._pending_clients:
+            self._set_connect_status(f"正在连接 {len(self._pending_clients)} 个会话…", T.ACCENT)
+        else:
+            self._set_connect_status("已断开连接。", T.MUTED)
         try:
             self.root.lift()
         except tk.TclError:
@@ -1377,24 +1429,41 @@ class LanDeskApp:
 
     def _handle_client_event(self, event: tuple) -> None:
         kind = event[0]
+        client = event[1] if len(event) > 1 else None
         if kind == "connected":
             _, client, info = event
-            if client is not self.client:
+            if client not in self._pending_clients:
                 return
-            self._connecting = False
+            self._pending_clients.pop(client, None)
+            self._connecting = bool(self._pending_clients)
             is_new, device = self._remember_device(info)
             display_name = str(device.get("alias") or device.get("name") or info.get("host_name") or "远端电脑")
-            self.viewer = ViewerWindow(self, client, info)
-            self._set_connect_enabled(False, "已连接")
+            if self.viewer is None:
+                self.viewer = ViewerWindow(self, client, info)
+                pane = self.viewer._active
+            else:
+                pane = self.viewer.add_session(client, info)
+            self._client_panes[client] = pane
+            self.client = client
+            pending = self._pending_frames.pop(client, None)
+            if pending is not None:
+                payload, width, height, seq = pending
+                if isinstance(payload, (bytes, bytearray)):
+                    pane.push_frame(payload, width, height, seq)
+                else:
+                    pane.push_image(payload, width, height, seq)
+            self._set_connect_enabled(True, "连接")
+            count = len(getattr(self.viewer, "_panes", []))
             mode_text = "控制模式" if normalize_mode(info.get("mode")) == "control" else "仅观看模式"
             device_text = "新设备" if is_new else "已连接过"
+            suffix = f" · 当前共 {count} 个会话" if count > 1 else ""
             if info.get("ipv6") and E.SUPPORTS_PUBLIC_IPV6:
                 if info.get("encrypted"):
-                    self._set_connect_status(f"已通过公网 IPv6 地址 TLS 加密连接到 {display_name}（{mode_text}，{device_text}）。", T.GREEN)
+                    self._set_connect_status(f"已通过公网 IPv6 地址 TLS 加密连接到 {display_name}（{mode_text}，{device_text}）{suffix}。", T.GREEN)
                 else:
-                    self._set_connect_status(f"已通过公网 IPv6 地址连接到 {display_name}（{mode_text}，{device_text}，未加密，请注意网络安全）。", T.AMBER)
+                    self._set_connect_status(f"已通过公网 IPv6 地址连接到 {display_name}（{mode_text}，{device_text}，未加密，请注意网络安全）{suffix}。", T.AMBER)
             else:
-                self._set_connect_status(f"已连接到 {display_name}（{mode_text}，{device_text}）。", T.GREEN)
+                self._set_connect_status(f"已连接到 {display_name}（{mode_text}，{device_text}）{suffix}。", T.GREEN)
             try:
                 self.viewer.win.lift()
                 self.viewer.win.focus_force()
@@ -1402,41 +1471,51 @@ class LanDeskApp:
                 pass
         elif kind == "connect_error":
             _, client, message = event
-            if client is not self.client:
-                return
-            self._connecting = False
-            self.client = None
+            self._pending_clients.pop(client, None)
+            self._pending_frames.pop(client, None)
+            self._connecting = bool(self._pending_clients)
+            if self.client is client:
+                self.client = None
+                if self.viewer is not None and getattr(self.viewer, "_active", None) is not None:
+                    self.client = self.viewer._active.client
             self._set_connect_enabled(True, "连接")
             self._set_connect_status(f"连接失败：{message}", T.RED)
-        elif kind == "state":
-            _, state, message = event
-            if state == "closed" and self.viewer is not None:
-                self.viewer.push_event("closed", message)
-        elif kind == "stats":
-            if self.viewer is not None:
-                self.viewer.push_event("stats", event[1], event[2])
-        elif kind == "clipboard":
-            if self.viewer is not None:
-                self.viewer.push_event("clipboard", event[1])
-        elif kind == "toast":
-            if self.viewer is not None:
-                self.viewer.push_event("toast", event[1])
-        elif kind == "mode_changed":
-            if self.viewer is not None:
-                self.viewer.push_event("mode_changed", event[1], event[2])
-        elif kind == "file":
-            if self.viewer is not None:
-                self.viewer.push_event("file", event[1], event[2])
-        elif kind == "clipboard_image":
-            data = event[1]
-            if self.viewer is not None:
-                self.viewer.push_event("clipboard_image", data)
-        elif kind in (
-            "chat", "annotation", "terminal", "power", "wol", "video_changed",
-            "monitor_changed", "audio_changed", "mic_changed", "file_list", "latency", "approval_pending",
-        ):
-            if self.viewer is not None:
-                self.viewer.push_event(kind, event[1])
+        else:
+            pane = self._client_panes.get(client)
+            if pane is None:
+                if kind == "state" and len(event) > 2 and event[2] == "closed":
+                    self._pending_clients.pop(client, None)
+                    self._pending_frames.pop(client, None)
+                    self._connecting = bool(self._pending_clients)
+                return
+            if kind == "state":
+                state = event[2] if len(event) > 2 else ""
+                message = event[3] if len(event) > 3 else ""
+                if state == "closed":
+                    pane.push_event("closed", message)
+            elif kind == "stats":
+                pane.push_event("stats", event[2], event[3])
+            elif kind == "clipboard":
+                pane.push_event("clipboard", event[2])
+            elif kind == "toast":
+                pane.push_event("toast", event[2])
+            elif kind == "mode_changed":
+                pane.push_event("mode_changed", event[2], event[3])
+            elif kind == "file":
+                pane.push_event("file", event[2], event[3])
+            elif kind == "clipboard_image":
+                pane.push_event("clipboard_image", event[2])
+            elif kind == "cursor_state":
+                pane.push_event("cursor_state", event[2], event[3])
+            elif kind == "game_mode_changed":
+                pane.push_event("game_mode_changed", event[2])
+            elif kind == "host_stats":
+                pane.push_event("host_stats", event[2])
+            elif kind in (
+                "chat", "annotation", "terminal", "power", "wol", "video_changed",
+                "monitor_changed", "audio_changed", "mic_changed", "file_list", "latency", "approval_pending",
+            ):
+                pane.push_event(kind, event[2] if len(event) > 2 else None)
 
     def _discovery_loop(self) -> None:
         while not self._discovery_stop.is_set():
@@ -2166,6 +2245,12 @@ class LanDeskApp:
                 viewer.close()
             except Exception:
                 pass
+        for pending in list(self._pending_clients):
+            try:
+                pending.disconnect()
+            except Exception:
+                pass
+        self._pending_clients.clear()
         client = self.client
         if client is not None:
             try:
