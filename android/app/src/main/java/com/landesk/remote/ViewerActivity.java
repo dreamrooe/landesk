@@ -537,7 +537,7 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         netPanel = new LinearLayout(this);
         netPanel.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable background = new GradientDrawable();
-        background.setColor(0xE60F172A);
+        background.setColor(0xF2FFFFFF);
         background.setCornerRadius(dp(10));
         background.setStroke(dp(1), getColor(R.color.accent));
         netPanel.setBackground(background);

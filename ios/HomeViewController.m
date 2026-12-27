@@ -1,6 +1,7 @@
 #import "HomeViewController.h"
 #import "LanDeskSession.h"
 #import "ViewerViewController.h"
+#import <QuartzCore/QuartzCore.h>
 
 static UIColor *ldColor(uint32_t hex) {
     return [UIColor colorWithRed:((hex >> 16) & 0xFF) / 255.0
@@ -8,6 +9,34 @@ static UIColor *ldColor(uint32_t hex) {
                             blue:(hex & 0xFF) / 255.0
                            alpha:1.0];
 }
+
+@interface LDGradientView : UIView
+@property(nonatomic, strong) CAGradientLayer *gradientLayer;
+@end
+
+@implementation LDGradientView
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _gradientLayer = [CAGradientLayer layer];
+        _gradientLayer.colors = @[
+            (id)ldColor(0x0A84FF).CGColor,
+            (id)ldColor(0x32ADE6).CGColor,
+        ];
+        _gradientLayer.startPoint = CGPointMake(0.0, 0.0);
+        _gradientLayer.endPoint = CGPointMake(1.0, 1.0);
+        [self.layer addSublayer:_gradientLayer];
+    }
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    self.gradientLayer.frame = self.bounds;
+}
+
+@end
 
 @interface HomeViewController () <LDSessionDelegate, UITextFieldDelegate>
 @property(nonatomic, strong) UIScrollView *scrollView;
@@ -38,7 +67,7 @@ static UIColor *ldColor(uint32_t hex) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = ldColor(0x0B1220);
+    self.view.backgroundColor = ldColor(0xF2F2F7);
     self.discoveredHosts = @[];
     self.selectedFps = [LanDeskSession defaultFps];
     [self buildUI];
@@ -53,7 +82,7 @@ static UIColor *ldColor(uint32_t hex) {
 }
 
 - (UIStatusBarStyle)preferredStatusBarStyle {
-    return UIStatusBarStyleLightContent;
+    return UIStatusBarStyleDarkContent;
 }
 
 - (BOOL)shouldAutorotate {
@@ -72,7 +101,7 @@ static UIColor *ldColor(uint32_t hex) {
     if (self.launchingViewer) {
         self.launchingViewer = NO;
         [self setConnectingUI:NO];
-        [self setStatus:@"已断开连接。" color:ldColor(0x94A3B8)];
+        [self setStatus:@"已断开连接。" color:ldColor(0x8E8E93)];
     } else {
         LDSessionState state = [LanDeskSession sharedSession].state;
         if (state == LDSessionStateConnected || state == LDSessionStateConnecting || state == LDSessionStateAuthenticating) {
@@ -99,10 +128,14 @@ static UIColor *ldColor(uint32_t hex) {
 
 - (UIView *)cardView {
     UIView *view = [[UIView alloc] init];
-    view.backgroundColor = ldColor(0x111C2E);
-    view.layer.cornerRadius = 14.0;
+    view.backgroundColor = [UIColor whiteColor];
+    view.layer.cornerRadius = 18.0;
     view.layer.borderWidth = 1.0;
-    view.layer.borderColor = ldColor(0x1E293B).CGColor;
+    view.layer.borderColor = ldColor(0xE5E5EA).CGColor;
+    view.layer.shadowColor = [UIColor blackColor].CGColor;
+    view.layer.shadowOpacity = 0.06;
+    view.layer.shadowRadius = 12.0;
+    view.layer.shadowOffset = CGSizeMake(0.0, 4.0);
     view.translatesAutoresizingMaskIntoConstraints = NO;
     return view;
 }
@@ -113,26 +146,26 @@ static UIColor *ldColor(uint32_t hex) {
     [button setTitleColor:color forState:UIControlStateNormal];
     button.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
     button.backgroundColor = background;
-    button.layer.cornerRadius = 10.0;
+    button.layer.cornerRadius = 14.0;
     button.translatesAutoresizingMaskIntoConstraints = NO;
     return button;
 }
 
 - (UITextField *)fieldWithPlaceholder:(NSString *)placeholder {
     UITextField *field = [[UITextField alloc] init];
-    field.backgroundColor = ldColor(0x0F1A2B);
-    field.textColor = ldColor(0xE2E8F0);
-    field.tintColor = ldColor(0x38BDF8);
+    field.backgroundColor = ldColor(0xF2F2F7);
+    field.textColor = ldColor(0x1C1C1E);
+    field.tintColor = ldColor(0x0A84FF);
     field.font = [UIFont systemFontOfSize:15];
-    field.layer.cornerRadius = 8.0;
+    field.layer.cornerRadius = 12.0;
     field.layer.borderWidth = 1.0;
-    field.layer.borderColor = ldColor(0x1E293B).CGColor;
+    field.layer.borderColor = ldColor(0xE5E5EA).CGColor;
     field.attributedPlaceholder = [[NSAttributedString alloc] initWithString:placeholder
-                                                                 attributes:@{NSForegroundColorAttributeName: ldColor(0x64748B)}];
+                                                                 attributes:@{NSForegroundColorAttributeName: ldColor(0xC7C7CC)}];
     field.autocorrectionType = UITextAutocorrectionTypeNo;
     field.autocapitalizationType = UITextAutocapitalizationTypeNone;
     field.clearButtonMode = UITextFieldViewModeWhileEditing;
-    field.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 10, 1)];
+    field.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 12, 1)];
     field.leftViewMode = UITextFieldViewModeAlways;
     field.translatesAutoresizingMaskIntoConstraints = NO;
     field.delegate = self;
@@ -158,40 +191,63 @@ static UIColor *ldColor(uint32_t hex) {
     self.stackView.translatesAutoresizingMaskIntoConstraints = NO;
     [self.scrollView addSubview:self.stackView];
     [NSLayoutConstraint activateConstraints:@[
-        [self.stackView.topAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.topAnchor constant:16.0],
-        [self.stackView.leadingAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.leadingAnchor constant:20.0],
-        [self.stackView.trailingAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.trailingAnchor constant:-20.0],
+        [self.stackView.topAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.topAnchor constant:12.0],
+        [self.stackView.leadingAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.leadingAnchor constant:18.0],
+        [self.stackView.trailingAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.trailingAnchor constant:-18.0],
         [self.stackView.bottomAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.bottomAnchor constant:-24.0],
-        [self.stackView.widthAnchor constraintEqualToAnchor:self.scrollView.frameLayoutGuide.widthAnchor constant:-40.0],
+        [self.stackView.widthAnchor constraintEqualToAnchor:self.scrollView.frameLayoutGuide.widthAnchor constant:-36.0],
     ]];
 
-    UILabel *title = [self labelWithText:@"蓝桌局域网版" size:32 weight:UIFontWeightHeavy color:ldColor(0x38BDF8)];
-    [self.stackView addArrangedSubview:title];
-    UILabel *subtitle = [self labelWithText:@"局域网版 · 苹果手机控制端" size:16 weight:UIFontWeightSemibold color:ldColor(0xE2E8F0)];
-    [self.stackView addArrangedSubview:subtitle];
-    UILabel *note = [self labelWithText:@"仅作为控制端，不能被其他设备控制 · 支持控制 / 仅观看" size:12 weight:UIFontWeightRegular color:ldColor(0x94A3B8)];
-    [self.stackView addArrangedSubview:note];
+    LDGradientView *hero = [[LDGradientView alloc] init];
+    hero.layer.cornerRadius = 24.0;
+    hero.layer.masksToBounds = YES;
+    hero.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.stackView addArrangedSubview:hero];
 
-    self.statusLabel = [self labelWithText:@"未连接" size:14 weight:UIFontWeightSemibold color:ldColor(0x94A3B8)];
+    UIStackView *heroStack = [[UIStackView alloc] init];
+    heroStack.axis = UILayoutConstraintAxisVertical;
+    heroStack.spacing = 4.0;
+    heroStack.translatesAutoresizingMaskIntoConstraints = NO;
+    [hero addSubview:heroStack];
+    [NSLayoutConstraint activateConstraints:@[
+        [heroStack.topAnchor constraintEqualToAnchor:hero.topAnchor constant:20.0],
+        [heroStack.leadingAnchor constraintEqualToAnchor:hero.leadingAnchor constant:20.0],
+        [heroStack.trailingAnchor constraintEqualToAnchor:hero.trailingAnchor constant:-20.0],
+        [heroStack.bottomAnchor constraintEqualToAnchor:hero.bottomAnchor constant:-20.0],
+    ]];
+
+    UILabel *title = [self labelWithText:@"蓝桌局域网版" size:30 weight:UIFontWeightHeavy color:[UIColor whiteColor]];
+    [heroStack addArrangedSubview:title];
+    UILabel *subtitle = [self labelWithText:@"局域网版 · 苹果手机控制端" size:15 weight:UIFontWeightSemibold color:[UIColor colorWithWhite:1.0 alpha:0.96]];
+    [heroStack addArrangedSubview:subtitle];
+    UILabel *note = [self labelWithText:@"仅作为控制端，不能被其他设备控制 · 支持控制 / 仅观看" size:12 weight:UIFontWeightRegular color:[UIColor colorWithWhite:1.0 alpha:0.82]];
+    [heroStack addArrangedSubview:note];
+    UILabel *version = [self labelWithText:@"v2.1.2 · 控制端" size:11 weight:UIFontWeightSemibold color:[UIColor colorWithWhite:1.0 alpha:0.72]];
+    [heroStack addArrangedSubview:version];
+
+    self.statusLabel = [self labelWithText:@"未连接" size:14 weight:UIFontWeightSemibold color:ldColor(0x8E8E93)];
     self.statusLabel.textAlignment = NSTextAlignmentCenter;
-    self.statusLabel.backgroundColor = ldColor(0x111C2E);
-    self.statusLabel.layer.cornerRadius = 10.0;
+    self.statusLabel.backgroundColor = [UIColor whiteColor];
+    self.statusLabel.layer.cornerRadius = 14.0;
     self.statusLabel.layer.masksToBounds = YES;
-    [self.statusLabel.heightAnchor constraintEqualToConstant:38.0].active = YES;
+    self.statusLabel.layer.borderWidth = 1.0;
+    self.statusLabel.layer.borderColor = ldColor(0xE5E5EA).CGColor;
+    [self.statusLabel.heightAnchor constraintEqualToConstant:42.0].active = YES;
     [self.stackView addArrangedSubview:self.statusLabel];
 
     UIStackView *hostsHeader = [[UIStackView alloc] init];
     hostsHeader.axis = UILayoutConstraintAxisHorizontal;
     hostsHeader.alignment = UIStackViewAlignmentCenter;
     hostsHeader.spacing = 8.0;
-    UILabel *hostsTitle = [self labelWithText:@"发现的电脑" size:17 weight:UIFontWeightBold color:ldColor(0xE2E8F0)];
+    UILabel *hostsTitle = [self labelWithText:@"发现的电脑" size:18 weight:UIFontWeightBold color:ldColor(0x1C1C1E)];
     [hostsHeader addArrangedSubview:hostsTitle];
     UIView *spacer = [[UIView alloc] init];
     [spacer setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
     [hostsHeader addArrangedSubview:spacer];
-    self.refreshButton = [self buttonWithTitle:@"刷新" background:ldColor(0x1E293B) color:ldColor(0xE2E8F0)];
+    self.refreshButton = [self buttonWithTitle:@"刷新" background:ldColor(0xE5E5EA) color:ldColor(0x1C1C1E)];
     self.refreshButton.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
-    [self.refreshButton.widthAnchor constraintEqualToConstant:64.0].active = YES;
+    self.refreshButton.layer.cornerRadius = 17.0;
+    [self.refreshButton.widthAnchor constraintEqualToConstant:68.0].active = YES;
     [self.refreshButton.heightAnchor constraintEqualToConstant:34.0].active = YES;
     [self.refreshButton addTarget:self action:@selector(refreshTapped) forControlEvents:UIControlEventTouchUpInside];
     [hostsHeader addArrangedSubview:self.refreshButton];
@@ -199,26 +255,26 @@ static UIColor *ldColor(uint32_t hex) {
 
     self.hostsStack = [[UIStackView alloc] init];
     self.hostsStack.axis = UILayoutConstraintAxisVertical;
-    self.hostsStack.spacing = 8.0;
+    self.hostsStack.spacing = 10.0;
     [self.stackView addArrangedSubview:self.hostsStack];
-    self.discoveryStatusLabel = [self labelWithText:@"正在搜索局域网内的电脑…" size:12 weight:UIFontWeightRegular color:ldColor(0x94A3B8)];
+    self.discoveryStatusLabel = [self labelWithText:@"正在搜索局域网内的电脑…" size:12 weight:UIFontWeightRegular color:ldColor(0x8E8E93)];
     [self.stackView addArrangedSubview:self.discoveryStatusLabel];
 
     UIView *card = [self cardView];
     [self.stackView addArrangedSubview:card];
     UIStackView *form = [[UIStackView alloc] init];
     form.axis = UILayoutConstraintAxisVertical;
-    form.spacing = 10.0;
+    form.spacing = 12.0;
     form.translatesAutoresizingMaskIntoConstraints = NO;
     [card addSubview:form];
     [NSLayoutConstraint activateConstraints:@[
-        [form.topAnchor constraintEqualToAnchor:card.topAnchor constant:16.0],
-        [form.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16.0],
-        [form.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16.0],
-        [form.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-16.0],
+        [form.topAnchor constraintEqualToAnchor:card.topAnchor constant:18.0],
+        [form.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:18.0],
+        [form.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-18.0],
+        [form.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-18.0],
     ]];
 
-    UILabel *manualTitle = [self labelWithText:@"手动连接" size:17 weight:UIFontWeightBold color:ldColor(0xE2E8F0)];
+    UILabel *manualTitle = [self labelWithText:@"手动连接" size:18 weight:UIFontWeightBold color:ldColor(0x1C1C1E)];
     [form addArrangedSubview:manualTitle];
 
     [form addArrangedSubview:[self rowWithLabel:@"网络地址" field:({
@@ -233,53 +289,64 @@ static UIColor *ldColor(uint32_t hex) {
         self.portField.text = @"8765";
         self.portField;
     })]];
+
     UIStackView *fpsRow = [[UIStackView alloc] init];
     fpsRow.axis = UILayoutConstraintAxisHorizontal;
     fpsRow.alignment = UIStackViewAlignmentCenter;
     fpsRow.spacing = 10.0;
-    UILabel *fpsLabel = [self labelWithText:@"刷新率" size:13 weight:UIFontWeightRegular color:ldColor(0x94A3B8)];
+    UILabel *fpsLabel = [self labelWithText:@"刷新率" size:13 weight:UIFontWeightRegular color:ldColor(0x8E8E93)];
     [fpsLabel.widthAnchor constraintEqualToConstant:72.0].active = YES;
     [fpsRow addArrangedSubview:fpsLabel];
     self.fpsButton = [UIButton buttonWithType:UIButtonTypeCustom];
-    self.fpsButton.backgroundColor = ldColor(0x0F1A2B);
-    self.fpsButton.layer.cornerRadius = 8.0;
+    self.fpsButton.backgroundColor = ldColor(0xF2F2F7);
+    self.fpsButton.layer.cornerRadius = 12.0;
     self.fpsButton.layer.borderWidth = 1.0;
-    self.fpsButton.layer.borderColor = ldColor(0x1E293B).CGColor;
-    [self.fpsButton setTitleColor:ldColor(0xE2E8F0) forState:UIControlStateNormal];
+    self.fpsButton.layer.borderColor = ldColor(0xE5E5EA).CGColor;
+    [self.fpsButton setTitleColor:ldColor(0x1C1C1E) forState:UIControlStateNormal];
     self.fpsButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
     self.fpsButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
     self.fpsButton.contentEdgeInsets = UIEdgeInsetsMake(0, 12.0, 0, 12.0);
-    [self.fpsButton.heightAnchor constraintEqualToConstant:40.0].active = YES;
+    [self.fpsButton.heightAnchor constraintEqualToConstant:42.0].active = YES;
     [self.fpsButton addTarget:self action:@selector(showFpsPicker) forControlEvents:UIControlEventTouchUpInside];
     [self.fpsButton setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
     [fpsRow addArrangedSubview:self.fpsButton];
     [form addArrangedSubview:fpsRow];
-    UILabel *fpsNote = [self labelWithText:@"刷新率由控制端选择，默认 120 FPS；带宽不足时自动降低码率并跳帧，分辨率不变。" size:12 weight:UIFontWeightRegular color:ldColor(0x94A3B8)];
+
+    UILabel *fpsNote = [self labelWithText:@"刷新率由控制端选择，默认 120 FPS；带宽不足时自动降低码率并跳帧，分辨率不变。" size:12 weight:UIFontWeightRegular color:ldColor(0x8E8E93)];
     [form addArrangedSubview:fpsNote];
-    UILabel *noPasswordLabel = [self labelWithText:@"无需密码：输入网络地址和端口即可直接连接；局域网版仅支持同一局域网内连接。" size:12 weight:UIFontWeightRegular color:ldColor(0x94A3B8)];
+    UILabel *noPasswordLabel = [self labelWithText:@"无需密码：输入网络地址和端口即可直接连接；局域网版仅支持同一局域网内连接。" size:12 weight:UIFontWeightRegular color:ldColor(0x8E8E93)];
     [form addArrangedSubview:noPasswordLabel];
 
-    UILabel *modeLabel = [self labelWithText:@"连接模式" size:12 weight:UIFontWeightRegular color:ldColor(0x94A3B8)];
+    UILabel *modeLabel = [self labelWithText:@"连接模式" size:12 weight:UIFontWeightRegular color:ldColor(0x8E8E93)];
     [form addArrangedSubview:modeLabel];
     self.modeControl = [[UISegmentedControl alloc] initWithItems:@[@"控制模式", @"仅观看模式"]];
     self.modeControl.selectedSegmentIndex = 0;
-    self.modeControl.backgroundColor = ldColor(0x0F1A2B);
-    self.modeControl.selectedSegmentTintColor = ldColor(0x38BDF8);
-    [self.modeControl setTitleTextAttributes:@{NSForegroundColorAttributeName: ldColor(0xE2E8F0)} forState:UIControlStateNormal];
-    [self.modeControl setTitleTextAttributes:@{NSForegroundColorAttributeName: ldColor(0x052E16)} forState:UIControlStateSelected];
+    self.modeControl.backgroundColor = ldColor(0xE5E5EA);
+    self.modeControl.selectedSegmentTintColor = [UIColor whiteColor];
+    self.modeControl.layer.cornerRadius = 10.0;
+    self.modeControl.layer.masksToBounds = YES;
+    [self.modeControl setTitleTextAttributes:@{
+        NSForegroundColorAttributeName: ldColor(0x1C1C1E),
+        NSFontAttributeName: [UIFont systemFontOfSize:14 weight:UIFontWeightRegular],
+    } forState:UIControlStateNormal];
+    [self.modeControl setTitleTextAttributes:@{
+        NSForegroundColorAttributeName: ldColor(0x1C1C1E),
+        NSFontAttributeName: [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold],
+    } forState:UIControlStateSelected];
     [self.modeControl addTarget:self action:@selector(modeChanged) forControlEvents:UIControlEventValueChanged];
-    [self.modeControl.heightAnchor constraintEqualToConstant:36.0].active = YES;
+    [self.modeControl.heightAnchor constraintEqualToConstant:38.0].active = YES;
     [form addArrangedSubview:self.modeControl];
-    self.modeDescLabel = [self labelWithText:@"" size:12 weight:UIFontWeightRegular color:ldColor(0x94A3B8)];
+    self.modeDescLabel = [self labelWithText:@"" size:12 weight:UIFontWeightRegular color:ldColor(0x8E8E93)];
     [form addArrangedSubview:self.modeDescLabel];
 
-    self.connectButton = [self buttonWithTitle:@"连接" background:ldColor(0x38BDF8) color:ldColor(0x052E16)];
+    self.connectButton = [self buttonWithTitle:@"连接" background:ldColor(0x0A84FF) color:[UIColor whiteColor]];
     self.connectButton.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightBold];
-    [self.connectButton.heightAnchor constraintEqualToConstant:48.0].active = YES;
+    self.connectButton.layer.cornerRadius = 14.0;
+    [self.connectButton.heightAnchor constraintEqualToConstant:50.0].active = YES;
     [self.connectButton addTarget:self action:@selector(connectTapped) forControlEvents:UIControlEventTouchUpInside];
     [form addArrangedSubview:self.connectButton];
 
-    UILabel *footer = [self labelWithText:@"苹果手机端只包含控制端功能，不监听端口，也没有被控服务。" size:12 weight:UIFontWeightRegular color:ldColor(0x64748B)];
+    UILabel *footer = [self labelWithText:@"苹果手机端只包含控制端功能，不监听端口，也没有被控服务。" size:12 weight:UIFontWeightRegular color:ldColor(0x8E8E93)];
     [self.stackView addArrangedSubview:footer];
 
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(dismissKeyboard)];
@@ -292,12 +359,12 @@ static UIColor *ldColor(uint32_t hex) {
     row.axis = UILayoutConstraintAxisHorizontal;
     row.alignment = UIStackViewAlignmentCenter;
     row.spacing = 10.0;
-    UILabel *label = [self labelWithText:text size:13 weight:UIFontWeightRegular color:ldColor(0x94A3B8)];
+    UILabel *label = [self labelWithText:text size:13 weight:UIFontWeightRegular color:ldColor(0x8E8E93)];
     [label.widthAnchor constraintEqualToConstant:72.0].active = YES;
     [row addArrangedSubview:label];
     [row addArrangedSubview:field];
     [field setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
-    [field.heightAnchor constraintEqualToConstant:40.0].active = YES;
+    [field.heightAnchor constraintEqualToConstant:42.0].active = YES;
     return row;
 }
 
@@ -374,7 +441,7 @@ static UIColor *ldColor(uint32_t hex) {
     }
     self.discovering = YES;
     self.discoveryStatusLabel.text = @"正在搜索局域网内的电脑…";
-    self.discoveryStatusLabel.textColor = ldColor(0x38BDF8);
+    self.discoveryStatusLabel.textColor = ldColor(0x0A84FF);
     __weak typeof(self) weakSelf = self;
     [LDDiscovery discoverWithCompletion:^(NSArray<NSDictionary *> *hosts) {
         typeof(self) strongSelf = weakSelf;
@@ -386,10 +453,10 @@ static UIColor *ldColor(uint32_t hex) {
         [strongSelf updateHosts:hosts];
         if (hosts.count > 0) {
             strongSelf.discoveryStatusLabel.text = [NSString stringWithFormat:@"发现 %lu 台电脑，点击列表项自动填入地址。", (unsigned long)hosts.count];
-            strongSelf.discoveryStatusLabel.textColor = ldColor(0x94A3B8);
+            strongSelf.discoveryStatusLabel.textColor = ldColor(0x8E8E93);
         } else {
             strongSelf.discoveryStatusLabel.text = @"未发现电脑，可手动输入网络地址或点击刷新。";
-            strongSelf.discoveryStatusLabel.textColor = ldColor(0x94A3B8);
+            strongSelf.discoveryStatusLabel.textColor = ldColor(0x8E8E93);
         }
     }];
 }
@@ -400,35 +467,49 @@ static UIColor *ldColor(uint32_t hex) {
         [view removeFromSuperview];
     }
     if (hosts.count == 0) {
-        UILabel *empty = [self labelWithText:@"暂未发现电脑" size:13 weight:UIFontWeightRegular color:ldColor(0x64748B)];
+        UILabel *empty = [self labelWithText:@"暂未发现电脑" size:13 weight:UIFontWeightRegular color:ldColor(0x8E8E93)];
         [self.hostsStack addArrangedSubview:empty];
         return;
     }
     for (NSInteger i = 0; i < (NSInteger)hosts.count; i++) {
         NSDictionary *host = hosts[i];
         UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
-        button.backgroundColor = ldColor(0x111C2E);
-        button.layer.cornerRadius = 12.0;
+        button.backgroundColor = [UIColor whiteColor];
+        button.layer.cornerRadius = 16.0;
         button.layer.borderWidth = 1.0;
-        button.layer.borderColor = ldColor(0x1E293B).CGColor;
+        button.layer.borderColor = ldColor(0xE5E5EA).CGColor;
+        button.layer.shadowColor = [UIColor blackColor].CGColor;
+        button.layer.shadowOpacity = 0.05;
+        button.layer.shadowRadius = 10.0;
+        button.layer.shadowOffset = CGSizeMake(0.0, 3.0);
         button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
         button.titleLabel.numberOfLines = 0;
-        button.contentEdgeInsets = UIEdgeInsetsMake(12.0, 14.0, 12.0, 14.0);
+        button.contentEdgeInsets = UIEdgeInsetsMake(14.0, 16.0, 14.0, 16.0);
         button.tag = i;
         BOOL allow = [host[@"allow_control"] boolValue];
         NSInteger sw = [host[@"screen_w"] integerValue];
         NSInteger sh = [host[@"screen_h"] integerValue];
         NSString *screen = (sw > 0 && sh > 0) ? [NSString stringWithFormat:@" · %ld×%ld", (long)sw, (long)sh] : @"";
         NSString *subtitle = [NSString stringWithFormat:@"%@:%@ · %@%@", host[@"ip"], host[@"port"], allow ? @"可控制" : @"仅观看", screen];
-        NSMutableAttributedString *title = [[NSMutableAttributedString alloc] initWithString:[NSString stringWithFormat:@"%@\n", host[@"name"]]
+        NSMutableAttributedString *title = [[NSMutableAttributedString alloc] initWithString:@"● "
                                                                                  attributes:@{
-                                                                                     NSFontAttributeName: [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold],
-                                                                                     NSForegroundColorAttributeName: ldColor(0xE2E8F0),
+                                                                                     NSFontAttributeName: [UIFont systemFontOfSize:10 weight:UIFontWeightBold],
+                                                                                     NSForegroundColorAttributeName: ldColor(0x34C759),
                                                                                  }];
+        [title appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@"%@\n", host[@"name"]]
+                                                                      attributes:@{
+                                                                          NSFontAttributeName: [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold],
+                                                                          NSForegroundColorAttributeName: ldColor(0x1C1C1E),
+                                                                      }]];
         [title appendAttributedString:[[NSAttributedString alloc] initWithString:subtitle
                                                                       attributes:@{
                                                                           NSFontAttributeName: [UIFont systemFontOfSize:12 weight:UIFontWeightRegular],
-                                                                          NSForegroundColorAttributeName: ldColor(0x94A3B8),
+                                                                          NSForegroundColorAttributeName: ldColor(0x8E8E93),
+                                                                      }]];
+        [title appendAttributedString:[[NSAttributedString alloc] initWithString:@"  ›"
+                                                                      attributes:@{
+                                                                          NSFontAttributeName: [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold],
+                                                                          NSForegroundColorAttributeName: ldColor(0x0A84FF),
                                                                       }]];
         [button setAttributedTitle:title forState:UIControlStateNormal];
         [button addTarget:self action:@selector(hostTapped:) forControlEvents:UIControlEventTouchUpInside];
@@ -444,7 +525,7 @@ static UIColor *ldColor(uint32_t hex) {
     NSDictionary *host = self.discoveredHosts[index];
     self.ipField.text = host[@"ip"];
     self.portField.text = [NSString stringWithFormat:@"%@", host[@"port"]];
-    [self setStatus:[NSString stringWithFormat:@"已选择 %@，点击连接即可。", host[@"name"]] color:ldColor(0x38BDF8)];
+    [self setStatus:[NSString stringWithFormat:@"已选择 %@，点击连接即可。", host[@"name"]] color:ldColor(0x0A84FF)];
     [self.view endEditing:YES];
 }
 
@@ -481,19 +562,24 @@ static UIColor *ldColor(uint32_t hex) {
     }
     NSString *portText = [self.portField.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (ip.length == 0) {
-        [self setStatus:@"请输入电脑的网络地址，或从上方列表选择发现的电脑。" color:ldColor(0xEF4444)];
+        [self setStatus:@"请输入电脑的网络地址，或从上方列表选择发现的电脑。" color:ldColor(0xFF3B30)];
         [self.ipField becomeFirstResponder];
         return;
     }
     NSInteger port = portText.integerValue;
     if (port < 1 || port > 65535) {
-        [self setStatus:@"端口必须是 1-65535 的数字。" color:ldColor(0xEF4444)];
+        [self setStatus:@"端口必须是 1-65535 的数字。" color:ldColor(0xFF3B30)];
         [self.portField becomeFirstResponder];
         return;
     }
     if ([ip containsString:@":"]) {
-        [self setStatus:@"局域网版仅支持局域网 IPv4 地址，公网直连请使用公网版。" color:ldColor(0xEF4444)];
+        [self setStatus:@"局域网版仅支持局域网 IPv4 地址，公网直连请使用公网版。" color:ldColor(0xFF3B30)];
         [self.ipField becomeFirstResponder];
+        return;
+    }
+    [self startConnectWithIP:ip port:port];
+        }]];
+        [self presentViewController:alert animated:YES completion:nil];
         return;
     }
     [self startConnectWithIP:ip port:port];
@@ -504,7 +590,7 @@ static UIColor *ldColor(uint32_t hex) {
     [self savePrefs];
     [self setConnectingUI:YES];
     NSString *display = [ip containsString:@":"] ? [NSString stringWithFormat:@"[%@]:%ld", ip, (long)port] : [NSString stringWithFormat:@"%@:%ld", ip, (long)port];
-    [self setStatus:[NSString stringWithFormat:@"正在连接 %@…", display] color:ldColor(0x38BDF8)];
+    [self setStatus:[NSString stringWithFormat:@"正在连接 %@…", display] color:ldColor(0x0A84FF)];
     NSString *name = [UIDevice currentDevice].name;
     if (name.length == 0) {
         name = @"苹果手机";
@@ -535,24 +621,24 @@ static UIColor *ldColor(uint32_t hex) {
     switch (state) {
         case LDSessionStateConnecting:
             [self setConnectingUI:YES];
-            [self setStatus:@"正在连接…" color:ldColor(0x38BDF8)];
+            [self setStatus:message.length > 0 ? message : @"正在连接…" color:ldColor(0x0A84FF)];
             break;
         case LDSessionStateAuthenticating:
             [self setConnectingUI:YES];
-            [self setStatus:@"正在连接…" color:ldColor(0x38BDF8)];
+            [self setStatus:@"正在连接…" color:ldColor(0x0A84FF)];
             break;
         case LDSessionStateConnected:
-            [self setStatus:@"已连接，正在打开画面…" color:ldColor(0x22C55E)];
+            [self setStatus:@"已连接，正在打开画面…" color:ldColor(0x34C759)];
             break;
         case LDSessionStateError:
             self.launchingViewer = NO;
             [self setConnectingUI:NO];
-            [self setStatus:[NSString stringWithFormat:@"连接失败：%@", message.length > 0 ? message : @"未知错误"] color:ldColor(0xEF4444)];
+            [self setStatus:[NSString stringWithFormat:@"连接失败：%@", message.length > 0 ? message : @"未知错误"] color:ldColor(0xFF3B30)];
             break;
         case LDSessionStateDisconnected:
             if (!self.launchingViewer) {
                 [self setConnectingUI:NO];
-                [self setStatus:message.length > 0 ? message : @"已断开连接。" color:ldColor(0x94A3B8)];
+                [self setStatus:message.length > 0 ? message : @"已断开连接。" color:ldColor(0x8E8E93)];
             }
             break;
         default:
@@ -565,7 +651,7 @@ static UIColor *ldColor(uint32_t hex) {
         return;
     }
     self.launchingViewer = YES;
-    [self setStatus:@"已连接，正在打开画面…" color:ldColor(0x22C55E)];
+    [self setStatus:@"已连接，正在打开画面…" color:ldColor(0x34C759)];
     ViewerViewController *viewer = [[ViewerViewController alloc] init];
     [self.navigationController pushViewController:viewer animated:YES];
 }

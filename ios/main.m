@@ -28,7 +28,7 @@
     LDNavigationController *navigation = [[LDNavigationController alloc] initWithRootViewController:home];
     navigation.navigationBarHidden = YES;
     self.window.rootViewController = navigation;
-    self.window.backgroundColor = [UIColor blackColor];
+    self.window.backgroundColor = [UIColor colorWithRed:242.0/255.0 green:242.0/255.0 blue:247.0/255.0 alpha:1.0];
     [self.window makeKeyAndVisible];
     return YES;
 }
