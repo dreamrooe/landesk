@@ -115,7 +115,7 @@ def main():
         viewer = app.viewer
         assert pump(lambda: bool(viewer.canvas.find_withtag("frame")), 5), "first frame missing"
         assert viewer.toolbar.cget("bg") == "#F2F3F5", "viewer chrome is not UU light strip style"
-        assert viewer.control_btn.cget("bg") == "#EAF3FF", "control center button is not iOS light style"
+        assert viewer.control_btn.cget("bg") == "#007AFF", "control center button is not prominent blue style"
 
         app.connect_to("127.0.0.1", ports[1], "control")
         assert pump(lambda: len(viewer._panes) == 2, 8), "second session did not open"

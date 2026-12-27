@@ -56,6 +56,7 @@ public class RemoteView extends View {
     private float cursorY = 0.5f;
     private boolean cursorVisible = true;
     private boolean cursorRelative = false;
+    private boolean pointerMode = true;
     private Listener listener;
 
     private int activePointerId = INVALID_POINTER;
@@ -247,6 +248,23 @@ public class RemoteView extends View {
 
     public float getCursorY() {
         return cursorY;
+    }
+
+    public void setPointerMode(boolean enabled) {
+        pointerMode = enabled;
+    }
+
+    public boolean isPointerMode() {
+        return pointerMode;
+    }
+
+    private void updateCursorFromTouch(float x, float y) {
+        float left = dstRect.isEmpty() ? 0f : dstRect.left;
+        float top = dstRect.isEmpty() ? 0f : dstRect.top;
+        float width = dstRect.isEmpty() ? Math.max(1f, getWidth()) : Math.max(1f, dstRect.width());
+        float height = dstRect.isEmpty() ? Math.max(1f, getHeight()) : Math.max(1f, dstRect.height());
+        cursorX = clamp01((x - left) / width);
+        cursorY = clamp01((y - top) / height);
     }
 
     public void setCursorState(boolean visible, boolean relative) {
@@ -688,6 +706,11 @@ public class RemoteView extends View {
                         && Math.hypot(downX - lastTapX, downY - lastTapY) < touchSlop * 2f;
                 cancelPendingLongPress();
                 if (controlMode) {
+                    if (!pointerMode) {
+                        updateCursorFromTouch(downX, downY);
+                        RemoteSession.getInstance().sendMouseMove(cursorX, cursorY);
+                        invalidate();
+                    }
                     handler.postDelayed(longPressRunnable, longPressTimeout);
                 }
                 return true;
@@ -737,17 +760,23 @@ public class RemoteView extends View {
                         dragging = true;
                         sendMouseButton("down", "left");
                     }
-                    float sensitivity = 1.25f;
-                    if (cursorRelative) {
-                        RemoteSession.getInstance().sendMouseMoveRelative(dx * sensitivity, dy * sensitivity);
-                    } else {
-                        float width = dstRect.isEmpty() ? getWidth() : dstRect.width();
-                        float height = dstRect.isEmpty() ? getHeight() : dstRect.height();
-                        cursorX = clamp01(cursorX + dx * sensitivity / Math.max(1f, width));
-                        cursorY = clamp01(cursorY + dy * sensitivity / Math.max(1f, height));
+                    if (!pointerMode) {
+                        updateCursorFromTouch(x, y);
                         RemoteSession.getInstance().sendMouseMove(cursorX, cursorY);
-                        ensureCursorVisible();
                         invalidate();
+                    } else {
+                        float sensitivity = 1.25f;
+                        if (cursorRelative) {
+                            RemoteSession.getInstance().sendMouseMoveRelative(dx * sensitivity, dy * sensitivity);
+                        } else {
+                            float width = dstRect.isEmpty() ? getWidth() : dstRect.width();
+                            float height = dstRect.isEmpty() ? getHeight() : dstRect.height();
+                            cursorX = clamp01(cursorX + dx * sensitivity / Math.max(1f, width));
+                            cursorY = clamp01(cursorY + dy * sensitivity / Math.max(1f, height));
+                            RemoteSession.getInstance().sendMouseMove(cursorX, cursorY);
+                            ensureCursorVisible();
+                            invalidate();
+                        }
                     }
                 }
                 lastX = x;

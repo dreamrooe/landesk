@@ -368,3 +368,64 @@ def ensure_taskbar_window(win) -> Optional[int]:
         return hwnd
     except Exception:
         return None
+
+
+def get_toplevel_hwnd(win) -> Optional[int]:
+    try:
+        import win32con
+        import win32gui
+
+        return win32gui.GetAncestor(win.winfo_id(), win32con.GA_ROOT)
+    except Exception:
+        return None
+
+
+def set_window_corner_preference(win, preference: int = 1) -> None:
+    """Ask DWM to keep borderless windows square (1 = don't round)."""
+    try:
+        hwnd = get_toplevel_hwnd(win)
+        if not hwnd:
+            return
+        dwmapi = ctypes.WinDLL("dwmapi")
+        value = ctypes.c_int(int(preference))
+        dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(value), ctypes.sizeof(value))
+    except Exception:
+        pass
+
+
+def move_window_native(win, x: int, y: int, width: Optional[int] = None, height: Optional[int] = None) -> bool:
+    """Move/resize a Tk toplevel with SetWindowPos to keep drags smooth."""
+    try:
+        import win32con
+        import win32gui
+
+        hwnd = get_toplevel_hwnd(win)
+        if not hwnd:
+            return False
+        flags = win32con.SWP_NOZORDER | win32con.SWP_NOACTIVATE
+        if width is None or height is None:
+            flags |= win32con.SWP_NOSIZE
+            width = 0
+            height = 0
+        win32gui.SetWindowPos(hwnd, 0, int(x), int(y), int(width), int(height), flags)
+        return True
+    except Exception:
+        return False
+
+
+def set_window_topmost(win, topmost: bool) -> None:
+    try:
+        import win32con
+        import win32gui
+
+        hwnd = get_toplevel_hwnd(win)
+        if not hwnd:
+            return
+        win32gui.SetWindowPos(
+            hwnd,
+            win32con.HWND_TOPMOST if topmost else win32con.HWND_NOTOPMOST,
+            0, 0, 0, 0,
+            win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE,
+        )
+    except Exception:
+        pass

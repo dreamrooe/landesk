@@ -44,6 +44,13 @@ static const CGFloat kLDZoomStep = 1.25;
 @property(nonatomic, assign) CGFloat pinchAnchorX;
 @property(nonatomic, assign) CGFloat pinchAnchorY;
 @property(nonatomic, assign) CGFloat scrollAccum;
+@property(nonatomic, assign) BOOL absoluteActive;
+@property(nonatomic, assign) BOOL absoluteMoved;
+@property(nonatomic, assign) BOOL absoluteTwoActive;
+@property(nonatomic, assign) BOOL absoluteTwoMoved;
+@property(nonatomic, assign) CGPoint absoluteStart;
+@property(nonatomic, assign) CGPoint absoluteTwoStart;
+@property(nonatomic, assign) CGFloat absoluteScrollAccum;
 @end
 
 @implementation RemoteView
@@ -65,6 +72,7 @@ static const CGFloat kLDZoomStep = 1.25;
         _cursorY = 0.5;
         _cursorVisible = YES;
         _cursorRelative = NO;
+        _pointerMode = YES;
         _zoom = 1.0;
         self.centerX = 0.5;
         self.centerY = 0.5;
@@ -292,6 +300,10 @@ static const CGFloat kLDZoomStep = 1.25;
 }
 
 - (void)resetGestureState {
+    self.absoluteActive = NO;
+    self.absoluteMoved = NO;
+    self.absoluteTwoActive = NO;
+    self.absoluteTwoMoved = NO;
     [self cancelLongPress];
     self.singleActive = NO;
     self.twoActive = NO;
@@ -422,8 +434,47 @@ static const CGFloat kLDZoomStep = 1.25;
     self.ignoreUntilUp = YES;
 }
 
+- (void)updateAbsoluteCursor:(CGPoint)point {
+    CGRect rect = CGRectIsEmpty(self.displayRect) ? self.bounds : self.displayRect;
+    if (rect.size.width <= 0.0 || rect.size.height <= 0.0) {
+        return;
+    }
+    CGFloat nx = MAX(0.0, MIN(1.0, (point.x - rect.origin.x) / rect.size.width));
+    CGFloat ny = MAX(0.0, MIN(1.0, (point.y - rect.origin.y) / rect.size.height));
+    self.cursorX = nx;
+    self.cursorY = ny;
+    if (self.controlEnabled) {
+        id<RemoteViewDelegate> delegate = self.delegate;
+        if ([delegate respondsToSelector:@selector(remoteView:didMoveDragToX:y:)]) {
+            [delegate remoteView:self didMoveDragToX:nx y:ny];
+        }
+    }
+}
+
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     NSArray<UITouch *> *active = [self activeTouchesForEvent:event];
+    if (!self.pointerMode) {
+        [self cancelLongPress];
+        if (active.count == 1) {
+            self.absoluteActive = YES;
+            self.absoluteMoved = NO;
+            self.absoluteTwoActive = NO;
+            self.absoluteStart = [active[0] locationInView:self];
+            [self updateAbsoluteCursor:self.absoluteStart];
+            return;
+        }
+        if (active.count == 2) {
+            self.absoluteTwoActive = YES;
+            self.absoluteTwoMoved = NO;
+            self.absoluteActive = NO;
+            CGPoint a = [active[0] locationInView:self];
+            CGPoint b = [active[1] locationInView:self];
+            self.absoluteTwoStart = CGPointMake((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+            self.absoluteScrollAccum = 0.0;
+            return;
+        }
+        return;
+    }
     if (active.count == 1) {
         self.ignoreUntilUp = NO;
         self.threeActive = NO;
@@ -452,6 +503,48 @@ static const CGFloat kLDZoomStep = 1.25;
 
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     NSArray<UITouch *> *active = [self activeTouchesForEvent:event];
+    if (!self.pointerMode) {
+        if (self.absoluteActive && active.count == 1) {
+            CGPoint point = [active[0] locationInView:self];
+            CGFloat dx = point.x - self.absoluteStart.x;
+            CGFloat dy = point.y - self.absoluteStart.y;
+            if (dx * dx + dy * dy > 16.0) {
+                self.absoluteMoved = YES;
+            }
+            [self updateAbsoluteCursor:point];
+            return;
+        }
+        if (self.absoluteTwoActive && active.count == 2) {
+            CGPoint a = [active[0] locationInView:self];
+            CGPoint b = [active[1] locationInView:self];
+            CGPoint mid = CGPointMake((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+            CGFloat dx = mid.x - self.absoluteTwoStart.x;
+            CGFloat dy = mid.y - self.absoluteTwoStart.y;
+            if (dx * dx + dy * dy > 64.0) {
+                self.absoluteTwoMoved = YES;
+            }
+            if (self.absoluteTwoMoved && self.controlEnabled) {
+                self.absoluteScrollAccum += (mid.y - self.absoluteTwoStart.y);
+                self.absoluteTwoStart = mid;
+                while (self.absoluteScrollAccum > 40.0) {
+                    self.absoluteScrollAccum -= 40.0;
+                    id<RemoteViewDelegate> delegate = self.delegate;
+                    if ([delegate respondsToSelector:@selector(remoteView:didScrollWheel:)]) {
+                        [delegate remoteView:self didScrollWheel:120];
+                    }
+                }
+                while (self.absoluteScrollAccum < -40.0) {
+                    self.absoluteScrollAccum += 40.0;
+                    id<RemoteViewDelegate> delegate = self.delegate;
+                    if ([delegate respondsToSelector:@selector(remoteView:didScrollWheel:)]) {
+                        [delegate remoteView:self didScrollWheel:-120];
+                    }
+                }
+            }
+            return;
+        }
+        return;
+    }
     if (self.threeActive && active.count >= 3) {
         CGFloat avgY = [self averageYForTouches:active count:3];
         CGFloat dy = avgY - self.threeLastY;
@@ -599,6 +692,35 @@ static const CGFloat kLDZoomStep = 1.25;
 
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     NSArray<UITouch *> *active = [self activeTouchesForEvent:event];
+    if (!self.pointerMode) {
+        if (active.count > 0) {
+            return;
+        }
+        id<RemoteViewDelegate> delegate = self.delegate;
+        if (self.absoluteTwoActive) {
+            BOOL moved = self.absoluteTwoMoved;
+            self.absoluteTwoActive = NO;
+            self.absoluteTwoMoved = NO;
+            if (!moved && self.controlEnabled) {
+                if ([delegate respondsToSelector:@selector(remoteView:didRightClickAtX:y:)]) {
+                    [delegate remoteView:self didRightClickAtX:self.cursorX y:self.cursorY];
+                }
+            }
+            return;
+        }
+        if (self.absoluteActive) {
+            BOOL moved = self.absoluteMoved;
+            self.absoluteActive = NO;
+            self.absoluteMoved = NO;
+            if (!moved && self.controlEnabled) {
+                if ([delegate respondsToSelector:@selector(remoteView:didTapAtX:y:)]) {
+                    [delegate remoteView:self didTapAtX:self.cursorX y:self.cursorY];
+                }
+            }
+            return;
+        }
+        return;
+    }
     if (active.count > 0) {
         if (self.threeActive) {
             self.threeActive = NO;

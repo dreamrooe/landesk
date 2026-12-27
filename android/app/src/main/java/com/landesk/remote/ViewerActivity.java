@@ -9,6 +9,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
+import android.content.pm.PackageInfo;
+import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Color;
@@ -24,6 +26,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.text.Editable;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.text.style.UnderlineSpan;
 import android.view.DisplayCutout;
@@ -43,10 +46,14 @@ import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
+import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -92,6 +99,20 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
     private boolean toolsDialogShowing = false;
     private boolean textDialogShowing = false;
     private boolean pcKeyboardShowing = false;
+    private LinearLayout mouseButtonsBar;
+    private boolean pointerMode = true;
+    private boolean mouseButtonsVisible = false;
+    private boolean clipboardSyncEnabled = true;
+    private String currentQuality = "high";
+    private String currentResolution = "native";
+    private String currentCodec = "h264";
+    private String currentColorMode = "420";
+    private int currentMonitor = 0;
+    private int monitorCount = 1;
+    private LinearLayout controlSheetContent;
+    private LinearLayout controlHeader;
+    private String controlPage = "root";
+    private boolean hardwareEncoding = true;
     private EditText keyboardSink;
     private boolean resettingKeyboardSink = false;
     private static final String KEYBOARD_SENTINEL = "\u200B";
@@ -201,6 +222,13 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         btnKbClose = findViewById(R.id.btnKbClose);
         keyboardShortcutRow = findViewById(R.id.keyboardShortcutRow);
         keyboardSink = findViewById(R.id.keyboardSink);
+        mouseButtonsBar = findViewById(R.id.mouseButtonsBar);
+        Button mouseLeft = findViewById(R.id.btnMouseLeft);
+        Button mouseRight = findViewById(R.id.btnMouseRight);
+        Button mouseMiddle = findViewById(R.id.btnMouseMiddle);
+        mouseLeft.setOnClickListener(v -> sendMouseClick("left"));
+        mouseRight.setOnClickListener(v -> sendMouseClick("right"));
+        mouseMiddle.setOnClickListener(v -> sendMouseClick("middle"));
         buildNetworkPanel();
         applyOrientationLayout();
         setupKeyboardSink();
@@ -262,7 +290,7 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
 
         clipboardManager = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         clipboardListener = () -> {
-            if (finishing) {
+            if (finishing || !clipboardSyncEnabled) {
                 return;
             }
             String text = readClipboardText();
@@ -768,11 +796,27 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
+    private void sendMouseClick(String button) {
+        if (!"control".equals(mode)) {
+            showHint("仅观看模式无法操作远端");
+            return;
+        }
+        session.sendMouseButton("click", button, remoteView.getCursorX(), remoteView.getCursorY());
+    }
+
     private void applyInfo(RemoteSession.HelloInfo info) {
         mode = "control".equals(info.mode) ? "control" : "view";
         currentFps = Protocol.isValidFps(info.fps) ? info.fps : Protocol.DEFAULT_FPS;
+        currentQuality = info.qualityPreset != null && !info.qualityPreset.isEmpty() ? info.qualityPreset : "high";
+        currentResolution = info.resolution != null && !info.resolution.isEmpty() ? info.resolution : "native";
+        currentCodec = "jpeg".equals(info.codec) ? "jpeg" : "h264";
+        currentColorMode = "444".equals(info.colorMode) ? "444" : "420";
+        hardwareEncoding = info.hardware;
+        currentMonitor = Math.max(0, info.monitor);
+        monitorCount = Math.max(1, info.monitorCount);
         tvHostTitle.setText(info.hostName);
         remoteView.setControlMode("control".equals(mode));
+        remoteView.setPointerMode(pointerMode);
         if ("h264".equals(info.codec) && info.frameW > 0 && info.frameH > 0) {
             remoteView.setVideoActive(info.frameW, info.frameH);
         } else if (!"h264".equals(info.codec)) {
@@ -803,12 +847,12 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
     private void updateModeBadge() {
         if ("control".equals(mode)) {
             tvModeBadge.setText("控制模式");
-            tvModeBadge.setBackgroundResource(R.drawable.bg_badge_green);
-            tvModeBadge.setTextColor(getColor(R.color.green_dark));
+            tvModeBadge.setBackgroundResource(R.drawable.bg_badge_green_dark);
+            tvModeBadge.setTextColor(0xFFFFFFFF);
         } else {
             tvModeBadge.setText("仅观看模式");
-            tvModeBadge.setBackgroundResource(R.drawable.bg_badge_blue);
-            tvModeBadge.setTextColor(getColor(R.color.blue_dark));
+            tvModeBadge.setBackgroundResource(R.drawable.bg_badge_blue_dark);
+            tvModeBadge.setTextColor(0xFFFFFFFF);
         }
     }
 
@@ -923,6 +967,7 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         } else {
             showHint("已切换为控制模式");
         }
+        refreshControlPage();
     }
 
     @Override
@@ -964,6 +1009,7 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
             gamepadAxes.clear();
         }
         showHint(enabled ? "游戏模式已开启：低延迟 + 全画质 + 手柄输入" : "游戏模式已关闭");
+        refreshControlPage();
     }
 
     @Override
@@ -1161,6 +1207,7 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
             if (keyboardHeight <= dp(120) && keyboardBar.getVisibility() == View.VISIBLE) {
                 phoneKeyboardActive = false;
                 keyboardBar.setVisibility(View.GONE);
+                updateMouseButtonsVisibility();
             }
         });
     }
@@ -1304,6 +1351,14 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         session.sendKeyTap("enter");
     }
 
+    private void updateMouseButtonsVisibility() {
+        if (mouseButtonsBar == null) {
+            return;
+        }
+        boolean show = mouseButtonsVisible && (keyboardBar == null || keyboardBar.getVisibility() != View.VISIBLE);
+        mouseButtonsBar.setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
     private void showKeyboardInput() {
         if (!"control".equals(mode)) {
             showHint("当前为仅观看模式，无法发送文字");
@@ -1314,6 +1369,7 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
             return;
         }
         keyboardBar.setVisibility(View.VISIBLE);
+        updateMouseButtonsVisibility();
         updateKeyboardModeButtons(true);
         phoneKeyboardActive = true;
         phoneKeyboardRequestTime = SystemClock.uptimeMillis();
@@ -1337,6 +1393,7 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         if (keyboardBar != null) {
             keyboardBar.setVisibility(View.GONE);
         }
+        updateMouseButtonsVisibility();
         if (keyboardSink == null) {
             return;
         }
@@ -1400,8 +1457,8 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         button.setText(text);
         button.setAllCaps(false);
         button.setTextSize(12);
-        button.setTextColor(getColor(R.color.btn_secondary_text));
-        button.setBackgroundResource(R.drawable.bg_button_secondary);
+        button.setTextColor(Color.WHITE);
+        button.setBackgroundResource(R.drawable.bg_pill_dark);
         button.setMinWidth(0);
         button.setMinHeight(0);
         button.setPadding(dp(12), 0, dp(12), 0);
@@ -1416,8 +1473,8 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         button.setText(label);
         button.setAllCaps(false);
         button.setTextSize(modifier ? 13 : 11);
-        button.setTextColor(getColor(R.color.btn_tool_text));
-        button.setBackgroundResource(R.drawable.bg_tool_button);
+        button.setTextColor(Color.WHITE);
+        button.setBackgroundResource(R.drawable.bg_key_dark);
         button.setGravity(Gravity.CENTER);
         button.setPadding(0, 0, 0, 0);
         button.setMinWidth(0);
@@ -1469,8 +1526,8 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         for (Map.Entry<String, Button> entry : modifierButtons.entrySet()) {
             boolean active = activeModifiers.contains(entry.getKey());
             Button button = entry.getValue();
-            button.setBackgroundResource(active ? R.drawable.bg_button_primary : R.drawable.bg_tool_button);
-            button.setTextColor(getColor(active ? R.color.btn_primary_text : R.color.btn_tool_text));
+            button.setBackgroundResource(active ? R.drawable.bg_button_primary : R.drawable.bg_tool_button_dark);
+            button.setTextColor(Color.WHITE);
         }
     }
 
@@ -1542,7 +1599,7 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundResource(R.drawable.bg_bottom_panel);
+        scroll.setBackgroundResource(R.drawable.bg_sheet_dark);
         scroll.setFillViewport(true);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -1555,7 +1612,7 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         topRow.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = new TextView(this);
         title.setText("电脑键盘");
-        title.setTextColor(getColor(R.color.text));
+        title.setTextColor(Color.WHITE);
         title.setTextSize(18);
         title.setTypeface(null, Typeface.BOLD);
         LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -1579,7 +1636,7 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
 
         TextView subtitle = new TextView(this);
         subtitle.setText("点击按键发送到电脑；先点控制键 / 切换键 / 上档键 / 开始键再点按键可发送组合键。");
-        subtitle.setTextColor(getColor(R.color.muted));
+        subtitle.setTextColor(0xFFB3B3B8);
         subtitle.setTextSize(12);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         subLp.topMargin = dp(3);
@@ -1587,7 +1644,7 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
 
         final TextView status = new TextView(this);
         status.setText("未选择修饰键");
-        status.setTextColor(getColor(R.color.accent));
+        status.setTextColor(0xFF4DA3FF);
         status.setTextSize(12);
         LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         statusLp.topMargin = dp(6);
@@ -1651,29 +1708,29 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundResource(R.drawable.bg_dialog);
+        root.setBackgroundResource(R.drawable.bg_dialog_dark);
         int pad = dp(20);
         root.setPadding(pad, pad, pad, pad);
 
         TextView title = new TextView(this);
         title.setText("发送文字到电脑");
-        title.setTextColor(getColor(R.color.text));
+        title.setTextColor(Color.WHITE);
         title.setTextSize(18);
         title.setTypeface(null, Typeface.BOLD);
         root.addView(title);
 
         TextView subtitle = new TextView(this);
         subtitle.setText("支持中文、英文和换行，将直接输入到电脑当前焦点窗口。");
-        subtitle.setTextColor(getColor(R.color.muted));
+        subtitle.setTextColor(0xFFB3B3B8);
         subtitle.setTextSize(12);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         subLp.topMargin = dp(4);
         root.addView(subtitle, subLp);
 
         final EditText edit = new EditText(this);
-        edit.setBackgroundResource(R.drawable.bg_input);
-        edit.setTextColor(getColor(R.color.text));
-        edit.setHintTextColor(0xFF64748B);
+        edit.setBackgroundResource(R.drawable.bg_input_dark);
+        edit.setTextColor(Color.WHITE);
+        edit.setHintTextColor(0xFF8E8E93);
         edit.setHint("输入要发送的文字");
         edit.setTextSize(15);
         edit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
@@ -1692,8 +1749,8 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         rowLp.topMargin = dp(14);
         root.addView(row, rowLp);
 
-        Button cancel = makeDialogButton("取消", R.drawable.bg_button_secondary, R.color.btn_secondary_text);
-        Button send = makeDialogButton("发送", R.drawable.bg_button_primary, R.color.btn_primary_text);
+        Button cancel = makeDialogButton("取消", R.drawable.bg_button_secondary_dark, R.color.white);
+        Button send = makeDialogButton("发送", R.drawable.bg_button_primary, R.color.white);
         LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44));
         btnLp.leftMargin = dp(10);
         row.addView(cancel, btnLp);
@@ -1735,20 +1792,12 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
     }
 
     private void showZoomDialog() {
-        final String[] items = new String[]{"放大 (+25%)", "缩小 (-25%)", "还原 100%"};
-        new AlertDialog.Builder(this)
-                .setTitle(String.format(Locale.US, "画面缩放 · 当前 %d%%", Math.round(remoteView.getZoom() * 100)))
-                .setItems(items, (dialog, which) -> {
-                    if (which == 0) {
-                        remoteView.zoomIn();
-                    } else if (which == 1) {
-                        remoteView.zoomOut();
-                    } else {
-                        remoteView.resetZoom();
-                    }
-                    showHint(String.format(Locale.US, "画面缩放 %d%%", Math.round(remoteView.getZoom() * 100)));
-                })
-                .show();
+        if (!toolsDialogShowing) {
+            showToolsDialog();
+        }
+        if (toolsDialogShowing && controlHeader != null) {
+            renderControlPage(controlHeader, "screen");
+        }
     }
 
     private void addToolSection(LinearLayout parent, String text) {
@@ -1762,6 +1811,27 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         parent.addView(section, lp);
     }
 
+    private interface IntCallback {
+        void run(int index);
+    }
+
+    private interface StringCallback {
+        void run(String value);
+    }
+
+    private void dismissTools() {
+        Dialog d = toolsDialog;
+        if (d != null) {
+            d.dismiss();
+        }
+    }
+
+    private void refreshControlPage() {
+        if (toolsDialogShowing && controlHeader != null) {
+            renderControlPage(controlHeader, controlPage);
+        }
+    }
+
     private void showToolsDialog() {
         if (toolsDialogShowing) {
             return;
@@ -1769,87 +1839,39 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         final Dialog dialog = new Dialog(this);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundResource(R.drawable.bg_bottom_panel);
-        scroll.setFillViewport(false);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(18);
-        root.setPadding(pad, pad, pad, pad);
-        scroll.addView(root, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundResource(R.drawable.bg_sheet_dark);
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        root.addView(column, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        TextView title = new TextView(this);
-        title.setText("远程工具");
-        title.setTextColor(getColor(R.color.text));
-        title.setTextSize(18);
-        title.setTypeface(null, Typeface.BOLD);
-        root.addView(title);
+        View handle = new View(this);
+        handle.setBackgroundResource(R.drawable.bg_sheet_handle);
+        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(dp(38), dp(4));
+        handleLp.gravity = Gravity.CENTER_HORIZONTAL;
+        handleLp.topMargin = dp(10);
+        handleLp.bottomMargin = dp(4);
+        column.addView(handle, handleLp);
 
-        TextView subtitle = new TextView(this);
-        subtitle.setText("选择要执行的操作");
-        subtitle.setTextColor(getColor(R.color.muted));
-        subtitle.setTextSize(12);
-        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        subLp.topMargin = dp(2);
-        subLp.bottomMargin = dp(4);
-        root.addView(subtitle, subLp);
+        controlHeader = new LinearLayout(this);
+        controlHeader.setOrientation(LinearLayout.HORIZONTAL);
+        controlHeader.setGravity(Gravity.CENTER_VERTICAL);
+        controlHeader.setPadding(dp(12), dp(2), dp(8), dp(6));
+        column.addView(controlHeader, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
 
-        final boolean canControl = "control".equals(mode);
+        controlSheetContent = new LinearLayout(this);
+        controlSheetContent.setOrientation(LinearLayout.VERTICAL);
+        column.addView(controlSheetContent, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        addToolSection(root, "键盘与快捷键");
-        addToolButton(root, "键盘", canControl, this::showKeyboardInput);
-        addToolButton(root, "刷新率（当前 " + currentFps + " FPS）", true, this::showFpsDialog);
-        addToolButton(root, "复制", canControl, () -> session.sendCombo("ctrl", "c"));
-        addToolButton(root, "粘贴", canControl, () -> session.sendCombo("ctrl", "v"));
-        addToolButton(root, "剪切", canControl, () -> session.sendCombo("ctrl", "x"));
-        addToolButton(root, "撤销", canControl, () -> session.sendCombo("ctrl", "z"));
-        addToolButton(root, "全选", canControl, () -> session.sendCombo("ctrl", "a"));
-        addToolButton(root, "保存", canControl, () -> session.sendCombo("ctrl", "s"));
-        addToolButton(root, "显示桌面", canControl, () -> session.sendCombo("win", "d"));
-        addToolButton(root, "文件资源管理器", canControl, () -> session.sendCombo("win", "e"));
-        addToolButton(root, "运行", canControl, () -> session.sendCombo("win", "r"));
-        addToolButton(root, "锁定电脑", canControl, () -> session.sendCombo("win", "l"));
-        addToolButton(root, "切换输入法", canControl, () -> session.sendCombo("win", "space"));
-        addToolButton(root, "关闭窗口", canControl, () -> session.sendCombo("alt", "f4"));
-        addToolButton(root, "截图", canControl, () -> session.sendKeyTap("printscreen"));
-        addToolButton(root, "任务管理器", canControl, () -> session.sendCombo("ctrl", "shift", "esc"));
-        addToolButton(root, "切换窗口", canControl, () -> session.sendCombo("alt", "tab"));
-        addToolButton(root, "发送开始键", canControl, () -> {
-            session.sendKeyTap("win");
-            showHint("已发送开始键");
-        });
-        addToolButton(root, "退出键", canControl, () -> session.sendKeyTap("esc"));
-        addToolButton(root, "制表键", canControl, () -> session.sendKeyTap("tab"));
-        addToolButton(root, "回车", canControl, () -> session.sendKeyTap("enter"));
-        addToolButton(root, "退格", canControl, () -> session.sendKeyTap("backspace"));
+        controlPage = "root";
+        renderControlPage(controlHeader, "root");
 
-        addToolSection(root, "鼠标与画面");
-        addToolButton(root, "右键单击", canControl, () -> session.sendMouseButton("click", "right", remoteView.getCursorX(), remoteView.getCursorY()));
-        addToolButton(root, "画面缩放", true, this::showZoomDialog);
-
-        addToolSection(root, "屏幕与旋转");
-        addToolButton(root, "屏幕旋转（当前：" + rotationModeLabel() + "）", true, this::showRotationDialog);
-
-        addToolSection(root, "游戏与手柄");
-        addToolButton(root, "游戏模式：" + (gameMode ? "开" : "关"), true, this::toggleGameMode);
-
-        addToolSection(root, "文件与连接");
-        addToolButton(root, "发送文件到电脑", canControl, this::pickFilesToSend);
-        addToolButton(root, "手动发送本机剪贴板", canControl, () -> {
-            String text = readClipboardText();
-            if (text.isEmpty()) {
-                showHint("本机剪贴板为空");
-            } else {
-                session.sendClipboard(text);
-                showHint("已发送剪贴板到电脑");
-            }
-        });
-        addToolButton(root, "断开连接", true, this::disconnectAndFinish);
-
-        dialog.setContentView(scroll);
+        dialog.setContentView(root);
         dialog.setOnDismissListener(d -> {
             toolsDialogShowing = false;
             toolsDialog = null;
+            controlHeader = null;
+            controlSheetContent = null;
             if (!keyboardSink.hasFocus() && !pcKeyboardShowing && !textDialogShowing) {
                 remoteView.requestFocus();
             }
@@ -1861,31 +1883,642 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             window.setGravity(Gravity.BOTTOM);
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            window.setDimAmount(0.45f);
+            window.setWindowAnimations(R.style.SheetAnimation);
             int width = getResources().getDisplayMetrics().widthPixels;
-            int height = (int) (getResources().getDisplayMetrics().heightPixels * 0.62f);
+            int height = (int) (getResources().getDisplayMetrics().heightPixels * 0.86f);
             window.setLayout(width, height);
-        }
-        for (int i = 0; i < root.getChildCount(); i++) {
-            View child = root.getChildAt(i);
-            if (child instanceof Button && child.isEnabled()) {
-                child.requestFocus();
-                break;
-            }
         }
     }
 
-    private Button addToolButton(LinearLayout parent, String text, boolean enabled, Runnable action) {
-        Button button = makeToolButton(text, enabled);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
-        lp.topMargin = dp(8);
-        button.setOnClickListener(v -> {
-            Dialog d = toolsDialog;
-            if (d != null) {
-                d.dismiss();
+    private String pageTitle(String page) {
+        switch (page) {
+            case "quality": return "画质";
+            case "screen": return "屏幕";
+            case "peripheral": return "外设";
+            case "security": return "安全";
+            case "tools": return "工具";
+            case "more": return "更多";
+            default: return "操作";
+        }
+    }
+
+    private void renderControlPage(LinearLayout header, String page) {
+        controlHeader = header;
+        controlPage = page;
+        header.removeAllViews();
+        controlSheetContent.removeAllViews();
+
+        if (!"root".equals(page)) {
+            TextView back = new TextView(this);
+            back.setText("‹");
+            back.setTextColor(Color.WHITE);
+            back.setTextSize(28);
+            back.setGravity(Gravity.CENTER);
+            back.setClickable(true);
+            back.setOnClickListener(v -> renderControlPage(header, "root"));
+            header.addView(back, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        } else {
+            View spacer = new View(this);
+            header.addView(spacer, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        }
+
+        TextView title = new TextView(this);
+        title.setText(pageTitle(page));
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(18);
+        title.setTypeface(null, Typeface.BOLD);
+        title.setGravity("root".equals(page) ? Gravity.START : Gravity.CENTER);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        header.addView(title, titleLp);
+
+        TextView close = new TextView(this);
+        close.setText("×");
+        close.setTextColor(0xFFB3B3B8);
+        close.setTextSize(22);
+        close.setGravity(Gravity.CENTER);
+        close.setClickable(true);
+        close.setOnClickListener(v -> dismissTools());
+        header.addView(close, new LinearLayout.LayoutParams(dp(44), dp(44)));
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(16), 0, dp(16), dp(28));
+        scroll.addView(body, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        controlSheetContent.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        switch (page) {
+            case "quality": buildQualityPage(body); break;
+            case "screen": buildScreenPage(body); break;
+            case "peripheral": buildPeripheralPage(body); break;
+            case "security": buildSecurityPage(body); break;
+            case "tools": buildToolsPage(body); break;
+            case "more": buildMorePage(body); break;
+            default: buildRootPage(body); break;
+        }
+    }
+
+    private void buildRootPage(LinearLayout body) {
+        HorizontalScrollView hscroll = new HorizontalScrollView(this);
+        hscroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout cards = new LinearLayout(this);
+        cards.setOrientation(LinearLayout.HORIZONTAL);
+        cards.setPadding(dp(2), dp(4), dp(2), dp(6));
+        cards.addView(makeActionCard(R.drawable.ic_power, "退出远控", false, true, this::disconnectAndFinish));
+        cards.addView(makeActionCard(R.drawable.ic_rotate_screen, "旋转屏幕", false, false, () -> renderControlPage(controlHeader, "screen")));
+        cards.addView(makeActionCard(R.drawable.ic_keyboard, "键盘", false, false, () -> { dismissTools(); showKeyboardInput(); }));
+        cards.addView(makeActionCard(R.drawable.ic_zoom, "缩放", false, false, () -> renderControlPage(controlHeader, "screen")));
+        cards.addView(makeActionCard(R.drawable.ic_gamepad, "游戏模式", gameMode, false, this::toggleGameMode));
+        cards.addView(makeActionCard(R.drawable.ic_file, "发送文件", false, false, this::pickFilesToSend));
+        cards.addView(makeActionCard(R.drawable.ic_desktop, "显示桌面", false, false, () -> sendComboIfControl("win", "d")));
+        cards.addView(makeActionCard(R.drawable.ic_switch, "切换窗口", false, false, () -> sendComboIfControl("alt", "tab")));
+        cards.addView(makeActionCard(R.drawable.ic_taskmgr, "任务管理器", false, false, () -> sendComboIfControl("ctrl", "shift", "esc")));
+        cards.addView(makeActionCard(R.drawable.ic_camera, "截图", false, false, () -> sendKeyIfControl("printscreen")));
+        cards.addView(makeActionCard(R.drawable.ic_lock, "锁定电脑", false, false, () -> sendComboIfControl("win", "l")));
+        hscroll.addView(cards);
+        body.addView(hscroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        body.addView(makeSectionLabel("操作"));
+        LinearLayout group = makeGroup();
+        addSettingRow(group, R.drawable.ic_gamepad, "游戏模式", "低延迟 + 全画质 + 手柄输入",
+                makeSwitch(gameMode, (buttonView, checked) -> {
+                    if (checked != gameMode) toggleGameMode();
+                }), null);
+        addSettingRow(group, pointerMode ? R.drawable.ic_mouse : R.drawable.ic_touch, "触控方式",
+                pointerMode ? "拖动移动指针，点击执行左键" : "点哪里就点哪里，直接触控屏幕",
+                makeSegmented(new String[]{"屏幕触控", "鼠标指针"}, pointerMode ? 1 : 0, index -> {
+                    pointerMode = index == 1;
+                    remoteView.setPointerMode(pointerMode);
+                    refreshControlPage();
+                    showHint(pointerMode ? "鼠标指针模式" : "屏幕触控模式");
+                }), null);
+        addSettingRow(group, R.drawable.ic_mouse, "显示鼠标按键", "在画面右下角显示左键 / 右键 / 中键",
+                makeSwitch(mouseButtonsVisible, (buttonView, checked) -> {
+                    mouseButtonsVisible = checked;
+                    updateMouseButtonsVisibility();
+                }), null);
+        body.addView(group);
+
+        body.addView(makeSectionLabel("更多"));
+        LinearLayout more = makeGroup();
+        addSettingRow(more, R.drawable.ic_quality, "画质", qualitySummary(), null, () -> renderControlPage(controlHeader, "quality"));
+        addSettingRow(more, R.drawable.ic_screen, "屏幕", screenSummary(), null, () -> renderControlPage(controlHeader, "screen"));
+        addSettingRow(more, R.drawable.ic_gamepad, "外设", peripheralSummary(), null, () -> renderControlPage(controlHeader, "peripheral"));
+        addSettingRow(more, R.drawable.ic_security, "安全", "锁定、剪贴板与系统快捷键", null, () -> renderControlPage(controlHeader, "security"));
+        addSettingRow(more, R.drawable.ic_tools, "工具", "文件、键盘与快捷操作", null, () -> renderControlPage(controlHeader, "tools"));
+        addSettingRow(more, R.drawable.ic_more, "更多", "关于与断开连接", null, () -> renderControlPage(controlHeader, "more"));
+        body.addView(more);
+    }
+
+    private void buildQualityPage(LinearLayout body) {
+        body.addView(makeSectionLabel("帧率与画面"));
+        final String[] fpsLabels = new String[]{"60 帧", "90 帧", "120 帧", "144 帧", "165 帧", "180 帧", "240 帧"};
+        final String[] fpsValues = new String[]{"60", "90", "120", "144", "165", "180", "240"};
+        body.addView(makeChipRow(fpsLabels, fpsValues, String.valueOf(currentFps), value -> {
+            int fps = Integer.parseInt(value);
+            if (session.setFps(fps)) {
+                currentFps = fps;
+                refreshControlPage();
+                showHint("已切换 " + fps + " FPS");
             }
-            action.run();
+        }));
+
+        body.addView(makeSectionLabel("预设画质"));
+        final String[] qualityLabels = new String[]{"流畅 2M", "均衡 4M", "高清 8M", "超清 14M", "原画 30M"};
+        final String[] qualityValues = new String[]{"low", "medium", "high", "ultra", "original"};
+        body.addView(makeChipRow(qualityLabels, qualityValues, currentQuality, value -> {
+            currentQuality = value;
+            session.setVideoQuality(value);
+            refreshControlPage();
+            showHint("画质：" + qualityLabel(value));
+        }));
+
+        body.addView(makeSectionLabel("色彩模式"));
+        body.addView(makeSegmented(new String[]{"常规 4:2:0", "真彩 4:4:4"}, "444".equals(currentColorMode) ? 1 : 0, index -> {
+            currentColorMode = index == 1 ? "444" : "420";
+            session.setVideo("color_mode", currentColorMode);
+            refreshControlPage();
+            showHint("色彩：" + (index == 1 ? "真彩 4:4:4" : "常规 4:2:0"));
+        }));
+
+        body.addView(makeSectionLabel("分辨率"));
+        final String[] resLabels = new String[]{"原始", "4K", "2K", "1080p", "720p", "540p"};
+        final String[] resValues = new String[]{"native", "4k", "1440p", "1080p", "720p", "540p"};
+        body.addView(makeChipRow(resLabels, resValues, currentResolution, value -> {
+            currentResolution = value;
+            session.setVideo("resolution", value);
+            refreshControlPage();
+            showHint("分辨率：" + resolutionLabel(value));
+        }));
+
+        body.addView(makeSectionLabel("视频编码"));
+        body.addView(makeSegmented(new String[]{"标准 H.264", "图片 JPEG"}, "jpeg".equals(currentCodec) ? 1 : 0, index -> {
+            currentCodec = index == 0 ? "h264" : "jpeg";
+            session.setVideo("codec", currentCodec);
+            refreshControlPage();
+            showHint("编码：" + (index == 0 ? "H.264" : "JPEG"));
+        }));
+
+        LinearLayout group = makeGroup();
+        addSettingRow(group, R.drawable.ic_quality, "硬件编码", "优先使用显卡编码，失败时自动回退软件编码",
+                makeSwitch(hardwareEncoding, (buttonView, checked) -> {
+                    hardwareEncoding = checked;
+                    session.setVideo("hardware", checked);
+                    showHint(checked ? "已开启硬件编码" : "已关闭硬件编码");
+                }), null);
+        addGroup(body, group);
+    }
+
+    private void buildScreenPage(LinearLayout body) {
+        body.addView(makeSectionLabel("显示"));
+        final String[] resLabels = new String[]{"原始", "4K", "2K", "1080p", "720p", "540p"};
+        final String[] resValues = new String[]{"native", "4k", "1440p", "1080p", "720p", "540p"};
+        body.addView(makeChipRow(resLabels, resValues, currentResolution, value -> {
+            currentResolution = value;
+            session.setVideo("resolution", value);
+            refreshControlPage();
+            showHint("分辨率：" + resolutionLabel(value));
+        }));
+
+        LinearLayout zoomGroup = makeGroup();
+        addSettingRow(zoomGroup, R.drawable.ic_zoom, "画面缩放", "当前 " + Math.round(remoteView.getZoom() * 100) + "%",
+                makeStepper(Math.round(remoteView.getZoom() * 100) + "%", () -> {
+                    remoteView.zoomOut();
+                    refreshControlPage();
+                }, () -> {
+                    remoteView.zoomIn();
+                    refreshControlPage();
+                }), null);
+        addGroup(body, zoomGroup);
+
+        body.addView(makeSectionLabel("旋转"));
+        body.addView(makeSegmented(new String[]{"跟随系统", "锁定横屏", "锁定竖屏"}, rotationMode, index -> {
+            rotationMode = index;
+            getSharedPreferences("landesk", MODE_PRIVATE).edit().putInt("viewer_rotation_mode", rotationMode).apply();
+            applyRotationMode();
+            refreshControlPage();
+            showHint("屏幕方向：" + rotationModeLabel());
+        }));
+
+        body.addView(makeSectionLabel("多显示屏"));
+        if (monitorCount > 1) {
+            String[] monitorLabels = new String[monitorCount];
+            String[] monitorValues = new String[monitorCount];
+            for (int i = 0; i < monitorCount; i++) {
+                monitorLabels[i] = "显示屏 " + (i + 1);
+                monitorValues[i] = String.valueOf(i);
+            }
+            body.addView(makeChipRow(monitorLabels, monitorValues, String.valueOf(currentMonitor), value -> {
+                currentMonitor = Integer.parseInt(value);
+                session.setMonitor(currentMonitor);
+                refreshControlPage();
+                showHint("已切换显示屏 " + (currentMonitor + 1));
+            }));
+        } else {
+            LinearLayout group = makeGroup();
+            addSettingRow(group, R.drawable.ic_monitor, "显示屏 1", "当前只有 1 个显示屏", null, null);
+            body.addView(group);
+        }
+
+        body.addView(makeSectionLabel("刷新率"));
+        final String[] fpsLabels = new String[]{"60 帧", "90 帧", "120 帧", "144 帧", "165 帧", "180 帧", "240 帧"};
+        final String[] fpsValues = new String[]{"60", "90", "120", "144", "165", "180", "240"};
+        body.addView(makeChipRow(fpsLabels, fpsValues, String.valueOf(currentFps), value -> {
+            int fps = Integer.parseInt(value);
+            if (session.setFps(fps)) {
+                currentFps = fps;
+                refreshControlPage();
+                showHint("已切换 " + fps + " FPS");
+            }
+        }));
+    }
+
+    private void buildPeripheralPage(LinearLayout body) {
+        body.addView(makeSectionLabel("输入设备"));
+        LinearLayout group = makeGroup();
+        addSettingRow(group, R.drawable.ic_keyboard, "键盘", "打开手机键盘或电脑键盘", null, () -> {
+            dismissTools();
+            showKeyboardInput();
         });
-        parent.addView(button, lp);
-        return button;
+        addSettingRow(group, pointerMode ? R.drawable.ic_mouse : R.drawable.ic_touch, "触控方式",
+                pointerMode ? "拖动移动指针，点击执行左键" : "点哪里就点哪里，直接触控屏幕",
+                makeSegmented(new String[]{"屏幕触控", "鼠标指针"}, pointerMode ? 1 : 0, index -> {
+                    pointerMode = index == 1;
+                    remoteView.setPointerMode(pointerMode);
+                    refreshControlPage();
+                    showHint(pointerMode ? "鼠标指针模式" : "屏幕触控模式");
+                }), null);
+        addSettingRow(group, R.drawable.ic_mouse, "显示鼠标按键", "在画面右下角显示左键 / 右键 / 中键",
+                makeSwitch(mouseButtonsVisible, (buttonView, checked) -> {
+                    mouseButtonsVisible = checked;
+                    updateMouseButtonsVisibility();
+                }), null);
+        body.addView(group);
+
+        body.addView(makeSectionLabel("游戏与手柄"));
+        LinearLayout gameGroup = makeGroup();
+        addSettingRow(gameGroup, R.drawable.ic_gamepad, "游戏模式", "低延迟 + 全画质 + 手柄输入",
+                makeSwitch(gameMode, (buttonView, checked) -> {
+                    if (checked != gameMode) toggleGameMode();
+                }), null);
+        addSettingRow(gameGroup, R.drawable.ic_play, "手柄状态", gamepadAvailable ? "已检测到手柄，可直接使用" : "未检测到手柄", null, null);
+        body.addView(gameGroup);
+    }
+
+    private void buildSecurityPage(LinearLayout body) {
+        body.addView(makeSectionLabel("安全"));
+        LinearLayout group = makeGroup();
+        addSettingRow(group, R.drawable.ic_lock, "锁定电脑", "立即锁定远端 Windows 桌面", null, () -> sendComboIfControl("win", "l"));
+        addSettingRow(group, R.drawable.ic_taskmgr, "任务管理器", "打开远端任务管理器", null, () -> sendComboIfControl("ctrl", "shift", "esc"));
+        addSettingRow(group, R.drawable.ic_window, "关闭窗口", "向当前窗口发送 Alt+F4", null, () -> sendComboIfControl("alt", "f4"));
+        addSettingRow(group, R.drawable.ic_clipboard, "同步剪贴板", "本机与电脑复制粘贴自动同步",
+                makeSwitch(clipboardSyncEnabled, (buttonView, checked) -> {
+                    clipboardSyncEnabled = checked;
+                    showHint(checked ? "已开启剪贴板同步" : "已关闭剪贴板同步");
+                }), null);
+        body.addView(group);
+
+        body.addView(makeSectionLabel("系统快捷操作"));
+        LinearLayout keys = makeGroup();
+        addSettingRow(keys, R.drawable.ic_keyboard_map, "发送开始键", "Win", null, () -> sendKeyIfControl("win"));
+        addSettingRow(keys, R.drawable.ic_keyboard, "退出键", "Esc", null, () -> sendKeyIfControl("esc"));
+        addSettingRow(keys, R.drawable.ic_keyboard, "制表键", "Tab", null, () -> sendKeyIfControl("tab"));
+        addSettingRow(keys, R.drawable.ic_keyboard, "回车", "Enter", null, () -> sendKeyIfControl("enter"));
+        addSettingRow(keys, R.drawable.ic_keyboard, "退格", "Backspace", null, () -> sendKeyIfControl("backspace"));
+        addSettingRow(keys, R.drawable.ic_camera, "截图", "Print Screen", null, () -> sendKeyIfControl("printscreen"));
+        addSettingRow(keys, R.drawable.ic_keyboard, "切换输入法", "Win + Space", null, () -> sendComboIfControl("win", "space"));
+        addSettingRow(keys, R.drawable.ic_play, "运行", "Win + R", null, () -> sendComboIfControl("win", "r"));
+        addSettingRow(keys, R.drawable.ic_folder, "文件资源管理器", "Win + E", null, () -> sendComboIfControl("win", "e"));
+        addSettingRow(keys, R.drawable.ic_desktop, "显示桌面", "Win + D", null, () -> sendComboIfControl("win", "d"));
+        addSettingRow(keys, R.drawable.ic_switch, "切换窗口", "Alt + Tab", null, () -> sendComboIfControl("alt", "tab"));
+        body.addView(keys);
+    }
+
+    private void buildToolsPage(LinearLayout body) {
+        body.addView(makeSectionLabel("文件与剪贴板"));
+        LinearLayout files = makeGroup();
+        addSettingRow(files, R.drawable.ic_upload, "发送文件到电脑", "选择本机文件并传输到远端", null, () -> {
+            dismissTools();
+            pickFilesToSend();
+        });
+        addSettingRow(files, R.drawable.ic_clipboard, "复制", "Ctrl + C", null, () -> sendComboIfControl("ctrl", "c"));
+        addSettingRow(files, R.drawable.ic_clipboard, "粘贴", "Ctrl + V", null, () -> sendComboIfControl("ctrl", "v"));
+        addSettingRow(files, R.drawable.ic_clipboard, "剪切", "Ctrl + X", null, () -> sendComboIfControl("ctrl", "x"));
+        addSettingRow(files, R.drawable.ic_clipboard, "撤销", "Ctrl + Z", null, () -> sendComboIfControl("ctrl", "z"));
+        addSettingRow(files, R.drawable.ic_clipboard, "全选", "Ctrl + A", null, () -> sendComboIfControl("ctrl", "a"));
+        addSettingRow(files, R.drawable.ic_clipboard, "保存", "Ctrl + S", null, () -> sendComboIfControl("ctrl", "s"));
+        body.addView(files);
+
+        body.addView(makeSectionLabel("画面与键盘"));
+        LinearLayout view = makeGroup();
+        addSettingRow(view, R.drawable.ic_zoom, "画面缩放", "放大、缩小或还原画面", null, () -> renderControlPage(controlHeader, "screen"));
+        addSettingRow(view, R.drawable.ic_keyboard, "键盘", "打开手机键盘或电脑键盘", null, () -> {
+            dismissTools();
+            showKeyboardInput();
+        });
+        addSettingRow(view, R.drawable.ic_quality, "画质与帧率", qualitySummary(), null, () -> renderControlPage(controlHeader, "quality"));
+        body.addView(view);
+    }
+
+    private void buildMorePage(LinearLayout body) {
+        body.addView(makeSectionLabel("关于"));
+        LinearLayout about = makeGroup();
+        addSettingRow(about, R.drawable.ic_info, "蓝桌 LanDesk", "版本 " + appVersion(), null, null);
+        addSettingRow(about, R.drawable.ic_security, "安全连接", "支持 TLS 加密与本地密码验证", null, null);
+        body.addView(about);
+
+        body.addView(makeSectionLabel("连接"));
+        LinearLayout conn = makeGroup();
+        addSettingRow(conn, R.drawable.ic_back, "返回操作面板", "回到快捷操作", null, () -> renderControlPage(controlHeader, "root"));
+        addSettingRow(conn, R.drawable.ic_power, "断开连接", "退出远控并返回设备列表", null, this::disconnectAndFinish);
+        body.addView(conn);
+    }
+
+    private TextView makeSectionLabel(String text) {
+        TextView label = new TextView(this);
+        label.setText(text);
+        label.setTextColor(0xFF8E8E93);
+        label.setTextSize(12);
+        label.setTypeface(null, Typeface.BOLD);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(18);
+        lp.bottomMargin = dp(8);
+        lp.leftMargin = dp(2);
+        label.setLayoutParams(lp);
+        return label;
+    }
+
+    private void addGroup(LinearLayout body, LinearLayout group) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(10);
+        body.addView(group, lp);
+    }
+
+    private LinearLayout makeGroup() {
+        LinearLayout group = new LinearLayout(this);
+        group.setOrientation(LinearLayout.VERTICAL);
+        group.setBackgroundResource(R.drawable.bg_group_dark);
+        group.setClipToOutline(true);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        group.setLayoutParams(lp);
+        return group;
+    }
+
+    private View makeActionCard(int iconRes, String label, boolean active, boolean danger, Runnable action) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER);
+        card.setClickable(true);
+        card.setFocusable(true);
+        card.setBackgroundResource(danger ? R.drawable.bg_card_dark_danger : (active ? R.drawable.bg_card_dark_active : R.drawable.bg_card_dark));
+        card.setPadding(dp(8), dp(12), dp(8), dp(10));
+        card.setElevation(dp(2));
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(iconRes);
+        icon.setColorFilter(Color.WHITE);
+        card.addView(icon, new LinearLayout.LayoutParams(dp(28), dp(28)));
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextColor(Color.WHITE);
+        tv.setTextSize(12);
+        tv.setGravity(Gravity.CENTER);
+        tv.setSingleLine(true);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = dp(8);
+        card.addView(tv, tlp);
+        card.setOnClickListener(v -> {
+            if (action != null) {
+                action.run();
+            }
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(104), dp(108));
+        lp.rightMargin = dp(10);
+        card.setLayoutParams(lp);
+        return card;
+    }
+
+    private LinearLayout addSettingRow(LinearLayout group, int iconRes, String title, String subtitle, View rightView, Runnable action) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(14), dp(12), dp(14), dp(12));
+        row.setBackgroundResource(R.drawable.bg_row_dark);
+        row.setClickable(action != null);
+        if (action != null) {
+            row.setOnClickListener(v -> action.run());
+        }
+        if (iconRes != 0) {
+            ImageView icon = new ImageView(this);
+            icon.setImageResource(iconRes);
+            icon.setColorFilter(0xFFB3B3B8);
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(22), dp(22));
+            ilp.rightMargin = dp(12);
+            row.addView(icon, ilp);
+        }
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText(title);
+        tvTitle.setTextColor(Color.WHITE);
+        tvTitle.setTextSize(15);
+        tvTitle.setSingleLine(true);
+        tvTitle.setEllipsize(TextUtils.TruncateAt.END);
+        texts.addView(tvTitle);
+        if (subtitle != null && !subtitle.isEmpty()) {
+            TextView tvSub = new TextView(this);
+            tvSub.setText(subtitle);
+            tvSub.setTextColor(0xFF8E8E93);
+            tvSub.setTextSize(12);
+            tvSub.setMaxLines(2);
+            tvSub.setLineSpacing(0, 1.1f);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            slp.topMargin = dp(2);
+            texts.addView(tvSub, slp);
+        }
+        row.addView(texts);
+        if (rightView != null) {
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.leftMargin = dp(10);
+            row.addView(rightView, rlp);
+        } else if (action != null) {
+            ImageView chev = new ImageView(this);
+            chev.setImageResource(R.drawable.ic_chevron);
+            chev.setColorFilter(0xFF636366);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(18), dp(18));
+            clp.leftMargin = dp(6);
+            row.addView(chev, clp);
+        }
+        group.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        if (group.getChildCount() > 1) {
+            View divider = new View(this);
+            divider.setBackgroundColor(0xFF3A3A3C);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+            dlp.leftMargin = dp(48);
+            group.addView(divider, dlp);
+        }
+        return row;
+    }
+
+    private Switch makeSwitch(boolean checked, CompoundButton.OnCheckedChangeListener listener) {
+        Switch sw = new Switch(this);
+        sw.setChecked(checked);
+        sw.setShowText(false);
+        sw.setSwitchMinWidth(dp(46));
+        sw.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+        sw.setTrackTintList(new ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                new int[]{0xFF0A84FF, 0xFF48484A}));
+        sw.setPadding(0, 0, 0, 0);
+        sw.setOnCheckedChangeListener(listener);
+        return sw;
+    }
+
+    private LinearLayout makeSegmented(String[] labels, int selected, IntCallback callback) {
+        LinearLayout seg = new LinearLayout(this);
+        seg.setOrientation(LinearLayout.HORIZONTAL);
+        seg.setBackgroundResource(R.drawable.bg_segment_dark);
+        seg.setPadding(dp(3), dp(3), dp(3), dp(3));
+        for (int i = 0; i < labels.length; i++) {
+            final int index = i;
+            TextView tv = new TextView(this);
+            tv.setText(labels[i]);
+            tv.setTextSize(13);
+            tv.setGravity(Gravity.CENTER);
+            tv.setPadding(dp(10), dp(7), dp(10), dp(7));
+            tv.setTextColor(i == selected ? Color.WHITE : 0xFFB3B3B8);
+            tv.setBackgroundResource(i == selected ? R.drawable.bg_segment_dark_selected : android.R.color.transparent);
+            tv.setClickable(true);
+            tv.setOnClickListener(v -> {
+                if (callback != null) {
+                    callback.run(index);
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.leftMargin = i == 0 ? 0 : dp(2);
+            lp.rightMargin = i == labels.length - 1 ? 0 : dp(2);
+            seg.addView(tv, lp);
+        }
+        return seg;
+    }
+
+    private HorizontalScrollView makeChipRow(String[] labels, String[] values, String selected, StringCallback callback) {
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(dp(2), dp(2), dp(2), dp(2));
+        for (int i = 0; i < labels.length; i++) {
+            final String value = values[i];
+            boolean isSelected = value.equals(selected);
+            TextView chip = new TextView(this);
+            chip.setText(labels[i]);
+            chip.setTextSize(13);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(dp(14), dp(8), dp(14), dp(8));
+            chip.setSelected(isSelected);
+            chip.setBackgroundResource(R.drawable.bg_chip_dark);
+            chip.setTextColor(isSelected ? Color.WHITE : 0xFFD1D1D6);
+            chip.setClickable(true);
+            chip.setOnClickListener(v -> {
+                if (callback != null) {
+                    callback.run(value);
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = dp(8);
+            row.addView(chip, lp);
+        }
+        scroll.addView(row);
+        return scroll;
+    }
+
+    private LinearLayout makeStepper(String value, Runnable onMinus, Runnable onPlus) {
+        LinearLayout stepper = new LinearLayout(this);
+        stepper.setOrientation(LinearLayout.HORIZONTAL);
+        stepper.setGravity(Gravity.CENTER_VERTICAL);
+        stepper.setBackgroundResource(R.drawable.bg_segment_dark);
+        stepper.setPadding(dp(3), dp(3), dp(3), dp(3));
+        TextView minus = new TextView(this);
+        minus.setText("−");
+        minus.setTextColor(Color.WHITE);
+        minus.setTextSize(18);
+        minus.setGravity(Gravity.CENTER);
+        minus.setPadding(dp(10), dp(2), dp(10), dp(4));
+        minus.setOnClickListener(v -> {
+            if (onMinus != null) onMinus.run();
+        });
+        stepper.addView(minus);
+        TextView valueView = new TextView(this);
+        valueView.setText(value);
+        valueView.setTextColor(Color.WHITE);
+        valueView.setTextSize(13);
+        valueView.setGravity(Gravity.CENTER);
+        valueView.setMinWidth(dp(48));
+        stepper.addView(valueView);
+        TextView plus = new TextView(this);
+        plus.setText("+");
+        plus.setTextColor(Color.WHITE);
+        plus.setTextSize(18);
+        plus.setGravity(Gravity.CENTER);
+        plus.setPadding(dp(10), dp(2), dp(10), dp(4));
+        plus.setOnClickListener(v -> {
+            if (onPlus != null) onPlus.run();
+        });
+        stepper.addView(plus);
+        return stepper;
+    }
+
+    private void sendComboIfControl(String... keys) {
+        if (!"control".equals(mode)) {
+            showHint("仅观看模式无法操作远端");
+            return;
+        }
+        session.sendCombo(keys);
+    }
+
+    private void sendKeyIfControl(String key) {
+        if (!"control".equals(mode)) {
+            showHint("仅观看模式无法操作远端");
+            return;
+        }
+        session.sendKeyTap(key);
+    }
+
+    private String resolutionLabel(String resolution) {
+        switch (resolution == null ? "" : resolution) {
+            case "4k": return "4K";
+            case "1440p": return "2K";
+            case "1080p": return "1080p";
+            case "720p": return "720p";
+            case "540p": return "540p";
+            default: return "原始";
+        }
+    }
+
+    private String qualitySummary() {
+        return qualityLabel(currentQuality) + " · " + currentFps + " 帧";
+    }
+
+    private String screenSummary() {
+        return resolutionLabel(currentResolution) + " · " + rotationModeLabel();
+    }
+
+    private String peripheralSummary() {
+        return "游戏模式" + (gameMode ? "开" : "关") + " · " + (pointerMode ? "鼠标指针" : "屏幕触控");
+    }
+
+    private String appVersion() {
+        try {
+            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return info.versionName == null ? "2.4.0" : info.versionName;
+        } catch (Exception ignored) {
+            return "2.4.0";
+        }
     }
 }

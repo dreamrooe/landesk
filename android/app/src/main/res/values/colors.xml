@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#F2F2F7</color>
-    <color name="bg_deep">#E5E5EA</color>
-    <color name="card">#FFFFFF</color>
-    <color name="card_alt">#F2F2F7</color>
-    <color name="field">#F2F2F7</color>
-    <color name="border">#E5E5EA</color>
-    <color name="border_light">#D1D1D6</color>
-    <color name="text">#1C1C1E</color>
+    <color name="bg">#000000</color>
+    <color name="bg_deep">#1C1C1E</color>
+    <color name="card">#1C1C1E</color>
+    <color name="card_alt">#2C2C2E</color>
+    <color name="field">#2C2C2E</color>
+    <color name="border">#3A3A3C</color>
+    <color name="border_light">#48484A</color>
+    <color name="text">#FFFFFF</color>
     <color name="muted">#8E8E93</color>
     <color name="accent">#0A84FF</color>
     <color name="accent_hover">#409CFF</color>
