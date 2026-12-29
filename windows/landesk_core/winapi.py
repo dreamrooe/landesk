@@ -797,11 +797,12 @@ class NativeVideoSurface:
         bmi.bmiHeader.biBitCount = 32
         bmi.bmiHeader.biCompression = 0
         bmi.bmiHeader.biSizeImage = w * h * 4
-        # HALFTONE keeps downscaled text smooth instead of nearest-neighbor
-        # jaggies when 2.5K/4K streams are shown in a smaller window.
-        gdi32.SetStretchBltMode(hdc, 4)
+        # The render thread already scaled the frame to display size with
+        # swscale; draw it 1:1 here so GDI never performs a slow HALFTONE
+        # stretch on large frames.
+        gdi32.SetStretchBltMode(hdc, 1)  # COLORONCOLOR
         gdi32.StretchDIBits(
-            hdc, 0, 0, dw, dh, 0, 0, w, h,
+            hdc, 0, 0, w, h, 0, 0, w, h,
             array.ctypes.data, ctypes.byref(bmi), DIB_RGB_COLORS, SRCCOPY,
         )
 
