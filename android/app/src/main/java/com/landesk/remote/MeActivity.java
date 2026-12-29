@@ -46,7 +46,7 @@ public class MeActivity extends Activity {
         root.addView(card);
 
         TextView brand = new TextView(this);
-        brand.setText("蓝桁 LanDesk");
+        brand.setText("蓝桌 LanDesk");
         brand.setTextColor(getColor(R.color.text));
         brand.setTextSize(20);
         brand.setTypeface(null, Typeface.BOLD);
@@ -109,7 +109,7 @@ public class MeActivity extends Activity {
         manage.addView(clear);
 
         TextView about = new TextView(this);
-        about.setText("蓝桁 LanDesk 是局域网 / 公网 IPv6 IP 直连远控工具，不提供云账号或扫码登录。");
+        about.setText("蓝桌 LanDesk 是局域网 / 公网 IPv6 IP 直连远控工具，不提供云账号或扫码登录。");
         about.setTextColor(getColor(R.color.muted));
         about.setTextSize(12);
         about.setLineSpacing(dp(2), 1f);
