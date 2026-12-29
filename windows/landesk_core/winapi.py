@@ -595,3 +595,239 @@ class LowLevelKeyboardHook:
             return user32.CallNextHookEx(self._hook, n_code, w_param, l_param)
         except Exception:
             return 0
+
+
+# ---------------------------------------------------------------- native video
+class BITMAPINFOHEADER(ctypes.Structure):
+    _fields_ = [
+        ("biSize", wintypes.DWORD),
+        ("biWidth", wintypes.LONG),
+        ("biHeight", wintypes.LONG),
+        ("biPlanes", wintypes.WORD),
+        ("biBitCount", wintypes.WORD),
+        ("biCompression", wintypes.DWORD),
+        ("biSizeImage", wintypes.DWORD),
+        ("biXPelsPerMeter", wintypes.LONG),
+        ("biYPelsPerMeter", wintypes.LONG),
+        ("biClrUsed", wintypes.DWORD),
+        ("biClrImportant", wintypes.DWORD),
+    ]
+
+
+class BITMAPINFO(ctypes.Structure):
+    _fields_ = [("bmiHeader", BITMAPINFOHEADER), ("bmiColors", wintypes.DWORD * 3)]
+
+
+class PAINTSTRUCT(ctypes.Structure):
+    _fields_ = [
+        ("hdc", wintypes.HDC),
+        ("fErase", wintypes.BOOL),
+        ("rcPaint", wintypes.RECT),
+        ("fRestore", wintypes.BOOL),
+        ("fIncUpdate", wintypes.BOOL),
+        ("rgbReserved", ctypes.c_byte * 32),
+    ]
+
+
+class WNDCLASSW(ctypes.Structure):
+    _fields_ = [
+        ("style", wintypes.UINT),
+        ("lpfnWndProc", ctypes.c_void_p),
+        ("cbClsExtra", ctypes.c_int),
+        ("cbWndExtra", ctypes.c_int),
+        ("hInstance", wintypes.HINSTANCE),
+        ("hIcon", wintypes.HICON),
+        ("hCursor", wintypes.HANDLE),
+        ("hbrBackground", wintypes.HBRUSH),
+        ("lpszMenuName", wintypes.LPCWSTR),
+        ("lpszClassName", wintypes.LPCWSTR),
+    ]
+
+
+WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user32.DefWindowProcW.restype = ctypes.c_ssize_t
+user32.RegisterClassW.argtypes = [ctypes.POINTER(WNDCLASSW)]
+user32.RegisterClassW.restype = wintypes.ATOM
+user32.CreateWindowExW.argtypes = [
+    wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+    ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+    wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, ctypes.c_void_p,
+]
+user32.CreateWindowExW.restype = wintypes.HWND
+user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+user32.SetWindowPos.restype = wintypes.BOOL
+user32.GetDC.argtypes = [wintypes.HWND]
+user32.GetDC.restype = wintypes.HDC
+user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+user32.BeginPaint.argtypes = [wintypes.HWND, ctypes.POINTER(PAINTSTRUCT)]
+user32.BeginPaint.restype = wintypes.HDC
+user32.EndPaint.argtypes = [wintypes.HWND, ctypes.POINTER(PAINTSTRUCT)]
+user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+user32.SetLayeredWindowAttributes.argtypes = [wintypes.HWND, wintypes.DWORD, wintypes.BYTE, wintypes.DWORD]
+user32.SetLayeredWindowAttributes.restype = wintypes.BOOL
+user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.ShowWindow.restype = wintypes.BOOL
+user32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+user32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
+user32.DestroyWindow.argtypes = [wintypes.HWND]
+user32.DestroyWindow.restype = wintypes.BOOL
+
+gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+gdi32.StretchDIBits.argtypes = [
+    wintypes.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+    ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+    ctypes.c_void_p, ctypes.POINTER(BITMAPINFO), wintypes.UINT, wintypes.DWORD,
+]
+gdi32.StretchDIBits.restype = ctypes.c_int
+gdi32.SetStretchBltMode.argtypes = [wintypes.HDC, ctypes.c_int]
+gdi32.SetStretchBltMode.restype = ctypes.c_int
+gdi32.CreateSolidBrush.argtypes = [wintypes.DWORD]
+gdi32.CreateSolidBrush.restype = wintypes.HBRUSH
+
+SRCCOPY = 0x00CC0020
+DIB_RGB_COLORS = 0
+WM_PAINT = 0x000F
+WM_ERASEBKGND = 0x0014
+GWL_EXSTYLE = -20
+WS_EX_LAYERED = 0x00080000
+LWA_COLORKEY = 0x00000001
+
+
+class NativeVideoSurface:
+    """A child HWND that receives BGRX frames through GDI StretchDIBits."""
+
+    _instances = {}
+    _class_registered = False
+    _wndproc = None
+
+    def __init__(self, parent_hwnd: int, canvas_hwnd: int = 0, width: int = 16, height: int = 16):
+        self.parent_hwnd = int(parent_hwnd)
+        self.canvas_hwnd = int(canvas_hwnd or 0)
+        self._latest = None
+        self._bmi = BITMAPINFO()
+        self.hwnd = None
+        self._register_class()
+        style = 0x10000000 | 0x40000000 | 0x02000000 | 0x04000000  # WS_VISIBLE|WS_CHILD|WS_CLIPCHILDREN|WS_CLIPSIBLINGS
+        try:
+            self.hwnd = user32.CreateWindowExW(0, "LanDeskVideoSurface", "", style, 0, 0, max(1, int(width)), max(1, int(height)), self.parent_hwnd, 0, 0, None)
+        except Exception:
+            self.hwnd = None
+        if self.hwnd:
+            NativeVideoSurface._instances[int(self.hwnd)] = self
+            if self.canvas_hwnd:
+                try:
+                    user32.SetWindowPos(self.hwnd, self.canvas_hwnd, 0, 0, 0, 0, 0x0013)  # NOSIZE|NOMOVE|NOACTIVATE
+                except Exception:
+                    pass
+
+    @classmethod
+    def _register_class(cls):
+        if cls._class_registered:
+            return
+        cls._wndproc = WNDPROC(cls._wnd_proc)
+        wc = WNDCLASSW()
+        wc.lpfnWndProc = ctypes.cast(cls._wndproc, ctypes.c_void_p).value
+        wc.hInstance = kernel32.GetModuleHandleW(None)
+        wc.lpszClassName = "LanDeskVideoSurface"
+        wc.hbrBackground = gdi32.CreateSolidBrush(0)
+        wc.cursor = 0
+        try:
+            user32.RegisterClassW(ctypes.byref(wc))
+        except Exception:
+            pass
+        cls._class_registered = True
+
+    @classmethod
+    def _wnd_proc(cls, hwnd, msg, wparam, lparam):
+        inst = cls._instances.get(int(hwnd))
+        if msg == WM_ERASEBKGND:
+            return 1
+        if msg == WM_PAINT and inst is not None:
+            ps = PAINTSTRUCT()
+            hdc = user32.BeginPaint(hwnd, ctypes.byref(ps))
+            try:
+                inst._draw(hdc)
+            finally:
+                user32.EndPaint(hwnd, ctypes.byref(ps))
+            return 0
+        return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+    def place(self, x: int, y: int, width: int, height: int) -> None:
+        if not self.hwnd:
+            return
+        try:
+            user32.SetWindowPos(self.hwnd, self.canvas_hwnd if self.canvas_hwnd else 0, int(x), int(y), max(1, int(width)), max(1, int(height)), 0x0004 | 0x0010 | 0x0200)
+        except Exception:
+            pass
+
+    def present(self, array) -> None:
+        if not self.hwnd:
+            return
+        if array is None or getattr(array, "ndim", 0) != 3 or array.shape[2] != 4:
+            return
+        self._latest = array
+        try:
+            hdc = user32.GetDC(self.hwnd)
+            if hdc:
+                try:
+                    self._draw(hdc)
+                finally:
+                    user32.ReleaseDC(self.hwnd, hdc)
+        except Exception:
+            pass
+
+    def _draw(self, hdc: int) -> None:
+        array = self._latest
+        if array is None:
+            return
+        h = int(array.shape[0])
+        w = int(array.shape[1])
+        rect = wintypes.RECT()
+        user32.GetClientRect(self.hwnd, ctypes.byref(rect))
+        dw = max(1, int(rect.right - rect.left))
+        dh = max(1, int(rect.bottom - rect.top))
+        bmi = BITMAPINFO()
+        bmi.bmiHeader.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+        bmi.bmiHeader.biWidth = w
+        bmi.bmiHeader.biHeight = -h
+        bmi.bmiHeader.biPlanes = 1
+        bmi.bmiHeader.biBitCount = 32
+        bmi.bmiHeader.biCompression = 0
+        bmi.bmiHeader.biSizeImage = w * h * 4
+        # HALFTONE keeps downscaled text smooth instead of nearest-neighbor
+        # jaggies when 2.5K/4K streams are shown in a smaller window.
+        gdi32.SetStretchBltMode(hdc, 4)
+        gdi32.StretchDIBits(
+            hdc, 0, 0, dw, dh, 0, 0, w, h,
+            array.ctypes.data, ctypes.byref(bmi), DIB_RGB_COLORS, SRCCOPY,
+        )
+
+    def destroy(self) -> None:
+        if self.hwnd:
+            NativeVideoSurface._instances.pop(int(self.hwnd), None)
+            try:
+                user32.DestroyWindow(self.hwnd)
+            except Exception:
+                pass
+            self.hwnd = None
+
+
+def make_canvas_transparent(hwnd: int, color_key: int = 0) -> bool:
+    try:
+        ex = user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
+        user32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, int(ex) | WS_EX_LAYERED)
+        return bool(user32.SetLayeredWindowAttributes(hwnd, int(color_key), 0, LWA_COLORKEY))
+    except Exception:
+        return False
+
+
+def set_timer_resolution(ms: int = 1) -> None:
+    """Raise Windows timer resolution so Tk after(1) can drive high fps."""
+    try:
+        winmm = ctypes.WinDLL("winmm")
+        winmm.timeBeginPeriod(int(ms))
+    except Exception:
+        pass

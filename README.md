@@ -1,10 +1,23 @@
-# 蓝桌局域网版（LanDesk LAN）v2.4.1
+# 蓝桌局域网版（LanDesk LAN）v2.5.0
 
 > **分支导航**：[主线总览](https://github.com/dreamrooe/landesk/blob/main/README.md) · [公网版 public](https://github.com/dreamrooe/landesk/tree/public) · [局域网版 lan](https://github.com/dreamrooe/landesk/tree/lan)
 
-蓝桌局域网版是独立的**局域网专用**分支（`lan`）：Windows 电脑可以作为**被控端**，也可以作为**控制端**（控制 / 仅观看）；安卓手机、安卓电视、iPhone / iPad 只能作为**控制端**，不能被其他设备控制。 v2.4.1 按 PC 端反馈继续打磨主界面与全屏远控：新增独立“远程求助”页、主界面一屏显示不滚动、设备列表选中高亮与双击直连、全屏悬浮球可拖动/贴边收起、全屏 Alt+Tab 与 Windows 键转发到被控端、控制中心刷新率生效与 iOS 滑动开关、远控窗口自由缩放、关闭按钮悬停无白边、最小化只到任务栏。
+蓝桌局域网版是独立的**局域网专用**分支（`lan`）：Windows 电脑可以作为**被控端**，也可以作为**控制端**（控制 / 仅观看）；安卓手机、安卓电视、iPhone / iPad 只能作为**控制端**，不能被其他设备控制。 v2.5.0 是一次界面与性能大版本：Windows 主界面改为 UU 风格侧边栏 + 卡片内容区 + 独立设置标签页，文案统一为 IP 直连语义（本机地址 / 访问密码 / 连接其他设备，不使用账号、登录、设备码话术）；Windows / Android / iOS / 网页端地址默认脱敏显示（如 `•••.•••.•••.20`），点“显示”查看、点“复制”始终复制完整地址；视频链路改用显式像素格式重排并修复接收端自适应与帧顺序，2778×1284 H.264 高画质 120 FPS 跨进程实测 115.6–115.99 FPS、零丢帧；Android 新增设备详情页、“我的”页和右侧悬浮竖排工具栏，iOS 新增设备详情浮层和右侧竖排工具栏，网页控制端重做为设备列表 → 连接弹层 → 会话命令栏/更多抽屉；新增 macOS 社区预览版。
+
+v2.4.1 按 PC 端反馈继续打磨主界面与全屏远控：新增独立“远程求助”页、主界面一屏显示不滚动、设备列表选中高亮与双击直连、全屏悬浮球可拖动/贴边收起、全屏 Alt+Tab 与 Windows 键转发到被控端、控制中心刷新率生效与 iOS 滑动开关、远控窗口自由缩放、关闭按钮悬停无白边、最小化只到任务栏。
 
 > 公网版在 `public` 分支，包含局域网版的全部功能，并额外支持公网 IPv6 直连、IPv6 地址复制/粘贴和加密提醒。局域网版只监听和显示局域网地址，不开放公网 IPv6 连接。
+
+## v2.5.0 新增与修复
+
+- **Windows 新界面**：主窗口改为侧边栏 + 卡片内容区的 UU 风格布局，包含“我的设备 / 全部设备 / 开始协助 / 收藏设备 / 设置”侧边栏、独立设置标签页和控制中心；连接文案统一为 IP 直连语义（本机地址 / 访问密码 / 连接其他设备），不使用账号、登录、设备码话术。
+- **地址默认脱敏**：Windows 我的设备、全部设备、远程协助、控制中心，以及 Android / iOS / 网页控制端的设备列表与会话地址默认显示掩码（如 `•••.•••.•••.20`）；点“显示”查看，点“复制”始终复制完整地址。
+- **Windows 视频性能**：编码器使用显式 `frame.reformat(target_fmt)` 完成像素格式转换；接收端自适应码率与帧顺序解耦，复用最新帧。2778×1284 H.264 高画质 120 FPS 跨进程实测 115.6–115.99 FPS、`raw_dropped=0`；1080p 跨进程 115.39 FPS / 同进程 116.98 FPS。
+- **Android 控制端**：新增设备详情页、“我的”页和右侧悬浮竖排工具栏（操作 / 键盘 / 显示桌面 / 展开所有窗口）；设备列表地址默认掩码，复制完整地址；“发送文件”自动进入控制并打开文件选择器；输入 IPv6 地址会提示仅支持局域网 IPv4。
+- **iOS 控制端**：新增全屏设备详情浮层、右侧悬浮竖排工具栏和地址掩码；设备详情支持进入桌面、仅观看、发送文件；输入 IPv6 地址会提示仅支持局域网 IPv4。
+- **网页控制端重做**：设备列表 → 连接弹层 → 会话界面；会话顶部为固定/可拖动的命令栏，右侧“更多”抽屉提供控制、聊天、命令提示符、远程文件与电源操作；地址默认掩码，设备信息保存在浏览器本地。
+- **macOS 社区预览版**：新增 `macos/` 控制端与可实现的被控端（Quartz 屏幕采集、CGEvent 键鼠注入，复用共享 HostServer）及 GitHub Actions 构建工作流；无真机验证，限制见 `macos/README.md`。
+- **版本号更新**：Windows、Android、iOS、macOS 统一更新为 2.5.0（Android versionCode 11，iOS build 11）。
 
 ## v2.4.1 新增与修复
 
@@ -104,40 +117,76 @@
 
 ## 界面截图
 
-> 以下截图使用示例设备名（PC-A / PC-B）和示例画面，已脱敏，不含真实 IP、设备名、用户名或路径。
-
-### PC 端一控多（单窗口多标签）
-
-![PC 端一控多](docs/screenshots/pc-multi-session.png)
-
-### 控制中心（UU 远程风格）
-
-![控制中心](docs/screenshots/pc-control-center.png)
-
-### 控制中心子菜单
-
-![控制中心子菜单](docs/screenshots/pc-control-center-submenu.png)
-
-### 添加远程电脑
-
-![添加远程电脑](docs/screenshots/pc-add-session.png)
+> 以下截图使用示例设备名（DESKTOP-DEMO01 / DESKTOP-DEMO02）和示例画面，地址已脱敏，不含真实 IP、设备名、用户名或路径。
 
 ### PC 主界面（局域网版）
 
-![PC 主界面](docs/screenshots/pc-main-lan.png)
+![PC 主界面（局域网版）](docs/screenshots/pc-main-lan.png)
+
+### 全部设备
+
+![全部设备](docs/screenshots/pc-all-devices.png)
+
+### 远程协助
+
+![远程协助](docs/screenshots/pc-assist.png)
+
+### 功能设置
+
+![功能设置](docs/screenshots/pc-settings.png)
+
+### PC 远控会话
+
+![PC 远控会话](docs/screenshots/pc-session.png)
+
+### 控制中心
+
+![控制中心](docs/screenshots/pc-control-center.png)
+
+### 控制中心子菜单（画质）
+
+![控制中心子菜单](docs/screenshots/pc-control-quality.png)
+
+### 控制中心子菜单（工具）
+
+![控制中心工具](docs/screenshots/pc-control-tools.png)
+
+### 网页控制端
+
+![网页控制端设备列表](docs/screenshots/web-devices.png)
+
+![网页控制端连接弹层](docs/screenshots/web-connect.png)
+
+![网页控制端会话](docs/screenshots/web-session.png)
+
+### Android 控制端
+
+![Android 设备列表](docs/screenshots/android-devices.png)
+
+![Android 设备详情](docs/screenshots/android-detail.png)
+
+![Android 远控会话](docs/screenshots/android-session.png)
+
+### iPhone 控制端
+
+![iPhone 设备列表](docs/screenshots/ios-devices.png)
+
+![iPhone 设备详情](docs/screenshots/ios-detail.png)
+
+![iPhone 远控会话](docs/screenshots/ios-session.png)
 
 ## 成品下载（GitHub Releases）
 
-成品不提交到源码仓库，局域网版放在 [Releases v2.4.1-lan](https://github.com/dreamrooe/landesk/releases/tag/v2.4.1-lan)：
+成品不提交到源码仓库，统一放在 [Releases v2.5.0-lan](https://github.com/dreamrooe/landesk/releases/tag/v2.5.0-lan)：
 
-- [LanDesk-Windows.exe](https://github.com/dreamrooe/landesk/releases/download/v2.4.1-lan/LanDesk-Windows.exe)：Windows 单文件程序（被控端 + 控制端 + 网页服务），Windows 10/11 x64。
-- [LanDesk-Android.apk](https://github.com/dreamrooe/landesk/releases/download/v2.4.1-lan/LanDesk-Android.apk)：安卓安装包（手机 + 电视通用）。
-- [LanDesk-iOS.ipa](https://github.com/dreamrooe/landesk/releases/download/v2.4.1-lan/LanDesk-iOS.ipa)：苹果控制端（TrollStore / 巨魔，iOS 14.0+，arm64）。
-- [allow_firewall.bat](https://github.com/dreamrooe/landesk/releases/download/v2.4.1-lan/allow_firewall.bat)：Windows 防火墙放行脚本（TCP 8765、UDP 8766、TCP 8767，专用网络和公用网络）。
-- [USAGE-zh.txt](https://github.com/dreamrooe/landesk/releases/download/v2.4.1-lan/USAGE-zh.txt)：简明使用说明。
-- [LanDesk-2.4.1-lan.zip](https://github.com/dreamrooe/landesk/releases/download/v2.4.1-lan/LanDesk-2.4.1-lan.zip)：以上文件打包合集。
+- [LanDesk-Windows.exe](https://github.com/dreamrooe/landesk/releases/download/v2.5.0-lan/LanDesk-Windows.exe)：Windows 单文件程序（被控端 + 控制端 + 网页服务，仅 IPv4 监听），Windows 10/11 x64。
+- [LanDesk-Android.apk](https://github.com/dreamrooe/landesk/releases/download/v2.5.0-lan/LanDesk-Android.apk)：安卓安装包（手机 + 电视通用，仅接受局域网 IPv4 地址）。
+- [LanDesk-iOS.ipa](https://github.com/dreamrooe/landesk/releases/download/v2.5.0-lan/LanDesk-iOS.ipa)：苹果控制端（TrollStore / 巨魔，iOS 14.0+，arm64，仅接受局域网 IPv4 地址）。
+- [allow_firewall.bat](https://github.com/dreamrooe/landesk/releases/download/v2.5.0-lan/allow_firewall.bat)：Windows 防火墙放行脚本（TCP 8765、UDP 8766、TCP 8767，专用网络和公用网络）。
+- [USAGE-zh.txt](https://github.com/dreamrooe/landesk/releases/download/v2.5.0-lan/USAGE-zh.txt)：局域网版使用说明。
+- [LanDesk-2.5.0-lan.zip](https://github.com/dreamrooe/landesk/releases/download/v2.5.0-lan/LanDesk-2.5.0-lan.zip)：以上文件打包合集。
 
-源码在 `windows/`、`android/`、`ios/`；本地构建输出目录 `dist/` 已加入 `.gitignore`。
+源码在 `windows/`、`android/`、`ios/`、`macos/`；本地构建输出目录 `dist/` 已加入 `.gitignore`。
 
 ## 快速开始
 
@@ -217,7 +266,7 @@
 - **输入 IPv6 地址连不上**：局域网版不开放公网 IPv6 直连，请改用局域网 IPv4 地址，或使用 `public` 公网版。
 - **连接被拒绝/超时**：确认被控已开启、网络地址/端口正确、防火墙放行；若被控开启密码/动态口令/审批，请在控制端“连接设置”填写对应信息（移动端不支持密码/动态口令/审批，请关闭或使用 Windows/网页控制端）；被控开启 TLS 加密时手机端会自动尝试 `wss://` 加密连接。
 - **远控打字错字**：Windows 控制端已改为 Unicode 文字直送；如果仍遇到输入法组合异常，请用“发送文字”批量发送。网页控制端已处理输入法组合输入。
-- **两个鼠标箭头**：被控端画面已包含远程光标，控制端不再显示本地箭头；如果仍看到两个箭头，请确认控制端和被控端都是 v2.3.0。
+- **两个鼠标箭头**：被控端画面已包含远程光标，控制端不再显示本地箭头；如果仍看到两个箭头，请确认控制端和被控端都是 v2.5.0。
 - **Ctrl+Alt+Del**：Windows 安全限制不允许普通应用模拟；请用“任务管理器”（Ctrl+Shift+Esc）。
 - **开始菜单键/切换窗口**：本地系统会拦截，请用工具栏/“更多”菜单/快捷键栏按钮。
 - **多显示器**：被控端枚举所有显示器；控制端工具栏或“更多”菜单选择显示器，鼠标坐标映射到所选显示器；网页端顶部下拉选择。默认显示器 1。
@@ -292,6 +341,22 @@ bash build_ios.sh
 
 生成 `ios/LanDesk-iOS.ipa`；`ios/entitlements.plist` 不含 `get-task-allow`。
 
+### macOS（社区预览版）
+
+macOS 端提供控制端与可实现的被控端（Quartz 屏幕采集、CGEvent 键鼠注入），复用共享 `windows/landesk_core` 协议和 HostServer。当前没有真实 Mac 测试机，收发画面、输入注入、PyInstaller 打包与 CI 均待社区测试反馈；详细能力/限制见 [macos/README.md](macos/README.md)。局域网版 macOS 预览同样只监听局域网 IPv4。
+
+在 macOS 上构建：
+
+```bash
+cd macos/..      # 仓库根目录
+python3 -m pip install -r macos/requirements-macos.txt
+bash macos/build_macos.sh
+```
+
+产物：`dist/LanDesk.app`、`dist/LanDesk-macOS.dmg` 和 `dist/LanDesk-macOS.zip`。首次开启被控端需在“系统设置 → 隐私与安全性”中授予“屏幕录制”和“辅助功能”权限。
+
+GitHub Actions：`.github/workflows/build-macos.yml` 会在 `macos-latest` 上构建并上传 artifact；推送 `v*` 标签时自动挂到 Release。
+
 ## 技术实现
 
 - **Windows**：Python 3.12 + Tkinter；`websockets` 服务/客户端（关闭 permessage-deflate、放大写缓冲）；`dxcam`（主显示器）/ `mss` / `Pillow` 捕获；`PyAV`（libx264/libx265/libsvtav1 + NVENC/QSV/AMF 回退）编码，`libdav1d` 解码 AV1；`soundcard` + `libopus` 音频；`cryptography` 自签证书；`qrcode` 连接二维码；`tkinterdnd2` 拖拽；`ctypes` Win32 输入/剪贴板/隐私屏/静音/锁屏/壁纸/防休眠；`http.server` 提供内置网页控制端；PyInstaller 单文件打包。
@@ -316,7 +381,8 @@ bash build_ios.sh
 - v2.3.0 新增验证：主窗口顶栏 48px、窗口按钮 36×32 悬停底色与中文提示气泡通过 GUI 检查；远控窗口最小化/最大化/关闭按钮位于顶栏最右侧；控制中心竖向菜单与画质/自定义/分辨率三级子菜单点击、勾选、嵌套定位通过 GUI 测试；全屏悬浮球常驻、点击打开控制中心、退出全屏/退出远控按钮可用；全屏下 F10、Ctrl+Shift+Q、Esc 均发送到被控端且不触发主控快捷键；远控窗口 8 方向边框拖拽实测可调整大小；鼠标进入/离开不再发送跳变坐标；`set_video` 画质切换只重建一次编码器，分辨率未变时不重启采集；Android 真机（1080×2340）实测默认展开、收起/展开画面边界完全一致（911–1518）、收起后网络信息不与“退出远控/展开”重叠、底部“操作”为 62% 高度底部面板；Android release APK 与 iOS IPA 重新编译通过。
 - v2.4.0 新增验证：PC 端 `tests.test_core` + `tests.test_v2` 共 44 项通过，`test_viewer_events`、`test_multi_session`、`test_real_input`、`test_gui_flow`、`--selftest` 全部通过；真实 Tk 截图确认主窗口/远控窗口最小化/最大化/关闭悬停、关闭红色无白角、顶栏高度、圆角控制中心与子菜单不重叠、全屏 0,0 1920×1080 且悬浮球与控制中心可见；Android 真机（1080×2340）确认画质/帧率/分辨率/色彩/编码切换在主机端实际重建编码器（CRF 20→16、FPS 120→60），确认操作面板全部子页、触控方式、鼠标按键、游戏模式、缩放、旋转、键盘栏与电脑键盘、断线弹窗；Android release APK 与 iOS IPA 重新编译通过。
 - v2.4.1 新增验证：PC 端 `tests.test_core` 21 项 + `tests.test_v2` 23 项通过，`test_viewer_events`、`test_gui_flow`、`test_multi_session` 通过；真实全屏 `toggle_fullscreen` 后低级键盘钩子自动启动，真实 `keybd_event` 注入 Alt+Tab 与 Windows 键均被拦截并转发到被控端、前台保持远控窗口，退出全屏后钩子停止；真实 Tk 截图确认主界面/远程求助页无滚动条、设备选中高亮、控制中心分隔线与 iOS 开关、全屏悬浮球贴边小条、关闭按钮红色悬停无白边；Android release APK 与 iOS IPA 重新编译通过。
-- 构建产物验证：公网版 exe 同时监听 `0.0.0.0` 与 `[::]`，局域网版 exe 仅监听 `0.0.0.0`；两版 exe 均通过 `--selftest`；Android APK 已签名（通用 `CN=LanDesk` 证书，versionName 2.4.1 / versionCode 10）；iOS IPA 为 2.4.1 / build 10。
+- v2.5.0 新增验证：Windows `tests.test_core` 21 项 + `tests.test_v2` 23 项（含局域网版拒绝 IPv6 连接断言），`test_viewer_events`、`test_gui_flow`、`test_multi_session`、`test_real_input`、`test_decode_order` 2 项、`test_rx_adaptive` 3 项、`test_address_mask` 3 项全部通过；2778×1284 H.264 高画质 120 FPS 实测 115.6–115.99 FPS 且 `raw_dropped=0`；网页控制端无头浏览器冒烟通过；macOS 逻辑单测 11 项、`py_compile` 与 Tk/HostServer 构造冒烟通过；Android APK 与 iOS IPA 重新编译通过。
+- 构建产物验证：局域网版 exe 仅监听 `0.0.0.0`；exe 通过 `--selftest`；Android APK 已签名（通用 `CN=LanDesk` 证书，versionName 2.5.0 / versionCode 11）；iOS IPA 为 2.5.0 / build 11。
 
 未在真实硬件上验证的项目：
 

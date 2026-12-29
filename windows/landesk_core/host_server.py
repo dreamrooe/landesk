@@ -10,6 +10,7 @@ import os
 import re
 import secrets
 import ssl
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
@@ -207,8 +208,9 @@ class ClientSession:
     mic: bool = False
     needs_keyframe: bool = False
     frames_dropped: int = 0
-    connected_at: float = field(default_factory=time.time)
+    connected_at: float = field(default_factory=time.monotonic)
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    video_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     frame_event: asyncio.Event = field(default_factory=asyncio.Event)
     latest_frame: Optional[bytes] = None
     frame_queue: Optional[asyncio.Queue] = None
@@ -218,6 +220,14 @@ class ClientSession:
     game_mode: bool = False
     game_prev: Optional[dict] = None
     dropped_total: int = 0
+    effective_fps: int = DEFAULT_FPS
+    rx_fps: float = 0.0
+    rx_decode_ms: float = 0.0
+    rx_dropped: int = 0
+    rx_bad_reports: int = 0
+    rx_good_reports: int = 0
+    rx_last_report: float = 0.0
+    bitrate_recovery_at: float = 0.0
 
 
 class HostServer:
@@ -284,6 +294,8 @@ class HostServer:
         self._cursor_task: Optional[asyncio.Task] = None
         self._last_stats_time = time.monotonic()
         self._last_dropped_total = 0
+        self._encoder_rebuilds = 0
+        self._keyframe_requests = 0
         self._last_clipboard = ""
         self._last_clipboard_image = b""
         self._file_transfers: dict[int, dict] = {}
@@ -348,11 +360,16 @@ class HostServer:
     def is_running(self) -> bool:
         return self._running
 
+    def _active_encoder_name(self, codec: str) -> str:
+        with self._h264_lock:
+            encoder = self._encoders.get(codec)
+            return str(getattr(encoder, "encoder_name", "") or "")
+
     @property
     def target_fps(self) -> int:
         clients = list(self._clients.values())
         if clients:
-            return max(client.fps for client in clients)
+            return max(getattr(client, "effective_fps", client.fps) for client in clients)
         return DEFAULT_FPS
 
     @property
@@ -726,6 +743,13 @@ class HostServer:
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
             return
+        try:
+            # Large native/2K/4K frames need the asyncio sender to get GIL
+            # slices often; 1080p is faster with the standard 5 ms interval.
+            resolution = str(self._config.get("resolution") or "native")
+            sys.setswitchinterval(0.001 if resolution in ("native", "1440p", "4k") else 0.005)
+        except Exception:
+            pass
         self._ready.clear()
         self._start_error = None
         self._thread = threading.Thread(target=self._thread_main, name="LanDeskHost", daemon=True)
@@ -1071,6 +1095,7 @@ class HostServer:
             mode=mode,
             reason=reason,
             fps=requested_fps,
+            effective_fps=requested_fps,
             codec=requested_codec,
             monitor=requested_monitor,
             quality=normalize_quality(message.get("quality"), "high"),
@@ -1116,6 +1141,7 @@ class HostServer:
             "frame_h": frame_h,
             "fps": client.fps,
             "codec": client.codec,
+            "encoder_name": self._active_encoder_name(client.codec),
             "target_fps": self.target_fps,
             "quality": self.quality,
             "quality_preset": client.quality,
@@ -1198,25 +1224,16 @@ class HostServer:
                     queue = client.frame_queue
                     if queue is None:
                         continue
-                    if client.game_mode:
-                        while queue.qsize() > 1:
-                            try:
-                                queue.get_nowait()
-                                client.frames_dropped += 1
-                                client.dropped_total += 1
-                            except asyncio.QueueEmpty:
-                                break
-                    while not queue.empty():
-                        frame = queue.get_nowait()
-                        started = time.monotonic()
-                        async with client.send_lock:
-                            await client.websocket.send(frame)
-                        elapsed = time.monotonic() - started
-                        client.bytes_sent += len(frame)
-                        if elapsed > max(0.05, 2.0 / max(1, self.target_fps)):
-                            self._note_congestion()
-                        else:
-                            self._note_healthy()
+                    frame = queue.get_nowait()
+                    started = time.monotonic()
+                    async with client.video_lock:
+                        await client.websocket.send(frame)
+                    elapsed = time.monotonic() - started
+                    client.bytes_sent += len(frame)
+                    if elapsed > max(0.05, 2.0 / max(1, self.target_fps)):
+                        self._note_congestion()
+                    else:
+                        self._note_healthy()
                     continue
                 frame = client.latest_frame
                 if frame is None:
@@ -1226,7 +1243,7 @@ class HostServer:
                 # and the host lowers JPEG quality (bitrate) to keep motion
                 # smooth; resolution stays unchanged.
                 started = time.monotonic()
-                async with client.send_lock:
+                async with client.video_lock:
                     await client.websocket.send(frame)
                 elapsed = time.monotonic() - started
                 client.bytes_sent += len(frame)
@@ -1316,7 +1333,11 @@ class HostServer:
     def _encode_raw_frame(self, frame, width: int, height: int, seq: int):
         clients = list(self._clients.values())
         settings = self._active_video_settings()
-        wanted = {client.codec for client in clients if client.codec != "jpeg"}
+        wanted = {
+            client.codec for client in clients
+            if client.codec != "jpeg"
+            and not (client.frame_queue is not None and client.frame_queue.full())
+        }
         want_jpeg = any(client.codec == "jpeg" for client in clients)
         outputs = []
         if self._recorder is not None:
@@ -1325,6 +1346,10 @@ class HostServer:
             except Exception:
                 pass
         low_latency = any(client.game_mode for client in clients)
+        effective_bitrate = settings["bitrate_kbps"] or quality_bitrate_kbps(settings["quality"])
+        limit = int(settings.get("bandwidth_limit_kbps") or 0)
+        if limit > 0:
+            effective_bitrate = min(effective_bitrate, limit) if effective_bitrate else limit
         for codec in list(wanted):
             try:
                 effective_color = "420" if codec == "av1" else settings["color_mode"]
@@ -1335,10 +1360,9 @@ class HostServer:
                         encoder is None
                         or encoder.width != width
                         or encoder.height != height
-                        or encoder.fps != self.target_fps
                         or encoder.color_mode != effective_color
                         or encoder.hardware != settings["hardware"]
-                        or encoder.bitrate_kbps != settings["bitrate_kbps"]
+                        or encoder.bitrate_kbps != effective_bitrate
                         or encoder.crf != desired_crf
                         or encoder.low_latency != low_latency
                     ):
@@ -1349,11 +1373,12 @@ class HostServer:
                             crf=desired_crf,
                             codec=codec,
                             hardware=settings["hardware"],
-                            bitrate_kbps=settings["bitrate_kbps"],
+                            bitrate_kbps=effective_bitrate,
                             color_mode=effective_color,
                             low_latency=low_latency,
                         )
                         self._encoders[codec] = encoder
+                        self._encoder_rebuilds += 1
                         if codec == "h264":
                             self._h264_encoder = encoder
                     payload, keyframe = encoder.encode(frame)
@@ -1402,21 +1427,21 @@ class HostServer:
                     client.needs_keyframe = False
                 queue = client.frame_queue
                 if queue is None:
-                    queue = asyncio.Queue(maxsize=2 if client.game_mode else 16)
+                    queue = asyncio.Queue(maxsize=1)
                     client.frame_queue = queue
                 if queue.full():
-                    while not queue.empty():
-                        try:
-                            queue.get_nowait()
-                        except asyncio.QueueEmpty:
-                            break
-                    client.needs_keyframe = True
                     client.frames_dropped += 1
                     client.dropped_total += 1
-                    with self._h264_lock:
-                        encoder = self._encoders.get(codec)
-                        if encoder is not None:
-                            encoder.force_keyframe()
+                    client.rx_dropped += 1
+                    # The sender is behind: keep depth at one and let the
+                    # capture loop skip encoding until the wire drains.
+                    if client.rx_dropped >= 3:
+                        client.needs_keyframe = True
+                        client.rx_dropped = 0
+                        with self._h264_lock:
+                            encoder = self._encoders.get(codec)
+                            if encoder is not None:
+                                encoder.force_keyframe()
                     continue
                 queue.put_nowait(frame)
                 client.frame_event.set()
@@ -1474,12 +1499,18 @@ class HostServer:
                 dropped = max(0, total_dropped - self._last_dropped_total)
                 self._last_dropped_total = total_dropped
                 kbps = round(total_bytes / elapsed / 1024.0, 1)
-                fps = round(self._capture_worker.fps, 1)
+                capture_fps = round(self._capture_worker.fps, 1)
+                encoded_fps = round(self._capture_worker.encoded_fps, 1)
+                fps = encoded_fps
                 target_fps = self.target_fps
                 quality = self.quality
                 stats = {
                     "type": "stats",
                     "fps": fps,
+                    "capture_fps": capture_fps,
+                    "encoded_fps": encoded_fps,
+                    "encode_ms": round(self._capture_worker.encode_ms, 2),
+                    "raw_dropped": self._capture_worker.raw_dropped,
                     "target_fps": target_fps,
                     "quality": quality,
                     "kbps": kbps,
@@ -1488,6 +1519,9 @@ class HostServer:
                     "audio": self._audio_worker is not None,
                     "recording": self.recording,
                     "monitor": self._active_controller().monitor if self._active_controller() else 0,
+                    "encoder_name": self._active_encoder_name(self._active_controller().codec if self._active_controller() else "h264"),
+                    "encoder_rebuilds": self._encoder_rebuilds,
+                    "keyframe_requests": self._keyframe_requests,
                 }
                 for client in clients:
                     try:
@@ -1509,6 +1543,70 @@ class HostServer:
             raise
 
     # ------------------------------------------------------------------- input
+    def _handle_rx_report(self, client: ClientSession, message: dict) -> None:
+        try:
+            fps = float(message.get("rx_fps") or 0.0)
+            decode_ms = float(message.get("decode_ms") or 0.0)
+            dropped = int(message.get("dropped") or 0)
+        except (TypeError, ValueError):
+            return
+        client.rx_fps = fps
+        client.rx_decode_ms = decode_ms
+        client.rx_dropped += max(0, dropped)
+        now = time.monotonic()
+        client.rx_last_report = now
+        if now - client.connected_at < 1.2:
+            return
+        target = max(1, client.fps)
+        adaptive = bool(self._config.get("adaptive_bitrate", True))
+        need_keyframe = bool(message.get("need_keyframe"))
+        if need_keyframe and client.codec != "jpeg":
+            client.needs_keyframe = True
+            with self._h264_lock:
+                encoder = self._encoders.get(client.codec)
+                if encoder is not None:
+                    encoder.force_keyframe()
+                    self._keyframe_requests += 1
+        bad = dropped > 1 or fps < target * 0.80 or decode_ms > max(35.0, 0.6 * (1000.0 / target))
+        if bad and not adaptive:
+            return
+        if bad:
+            client.rx_bad_reports += 1
+            client.rx_good_reports = 0
+            if client.rx_bad_reports >= 2:
+                lower = [item for item in FPS_OPTIONS if item < client.effective_fps]
+                if lower:
+                    client.effective_fps = max(30, max(lower))
+                    self._apply_capture_fps()
+                client.rx_bad_reports = 0
+                with self._h264_lock:
+                    encoder = self._encoders.get(client.codec)
+                    if encoder is not None:
+                        current = max(500, encoder.bitrate_kbps or quality_bitrate_kbps(client.quality))
+                        encoder.set_bitrate(max(400, int(current * 0.8)))
+                        self._keyframe_requests += 1
+                        client.bitrate_recovery_at = now
+        else:
+            client.rx_good_reports += 1
+            client.rx_bad_reports = 0
+            if client.rx_good_reports >= 3:
+                if client.effective_fps < client.fps:
+                    higher = [item for item in FPS_OPTIONS if item > client.effective_fps and item <= client.fps]
+                    if higher:
+                        client.effective_fps = min(higher)
+                        self._apply_capture_fps()
+                client.rx_good_reports = 0
+                if now - client.bitrate_recovery_at >= 3.0:
+                    desired = client.bitrate_kbps or quality_bitrate_kbps(client.quality)
+                    if desired:
+                        with self._h264_lock:
+                            encoder = self._encoders.get(client.codec)
+                            if encoder is not None and encoder.bitrate_kbps < desired:
+                                current = max(400, encoder.bitrate_kbps or desired // 5)
+                                encoder.set_bitrate(min(desired, int(current * 1.2)))
+                                self._keyframe_requests += 1
+                                client.bitrate_recovery_at = now
+
     def _is_controller(self, client: ClientSession) -> bool:
         if client.mode != "control" or not self.allow_control:
             return False
@@ -1524,8 +1622,12 @@ class HostServer:
         if not isinstance(message, dict):
             return
         kind = message.get("type")
+        if kind == "rx_report":
+            self._handle_rx_report(client, message)
+            return
         if kind == "set_fps":
             fps = normalize_fps(message.get("fps"), 0)
+            client.effective_fps = fps if fps in FPS_OPTIONS else client.effective_fps
             if fps in FPS_OPTIONS:
                 client.fps = fps
                 self._apply_capture_settings()

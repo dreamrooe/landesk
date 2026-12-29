@@ -127,6 +127,7 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
     private boolean clipboardInitialized = false;
     private boolean clipboardListenerRegistered = false;
     private boolean filePickerOpen = false;
+    private boolean pendingOpenFiles = false;
     private int rotationMode = 0;
     private int topBarInsetRight = 0;
     private boolean gameMode = false;
@@ -175,6 +176,7 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         setContentView(R.layout.activity_viewer);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
+        pendingOpenFiles = getIntent().getBooleanExtra("open_files", false);
         remoteView = findViewById(R.id.remoteView);
         videoSurfaceView = findViewById(R.id.videoSurface);
         videoSurfaceView.getHolder().addCallback(new SurfaceHolder.Callback() {
@@ -905,6 +907,10 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
     public void onAuthenticated(RemoteSession.HelloInfo info) {
         if (info != null) {
             applyInfo(info);
+        }
+        if (pendingOpenFiles) {
+            pendingOpenFiles = false;
+            handler.postDelayed(this::pickFilesToSend, 900);
         }
     }
 
@@ -2516,9 +2522,9 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
     private String appVersion() {
         try {
             PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
-            return info.versionName == null ? "2.4.1" : info.versionName;
+            return info.versionName == null ? "2.5.0" : info.versionName;
         } catch (Exception ignored) {
-            return "2.4.1";
+            return "2.5.0";
         }
     }
 }

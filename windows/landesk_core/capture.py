@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import io
 import os
+import queue
 import threading
 import time
 from typing import Callable, Optional
@@ -75,15 +76,23 @@ def _subsampling_name(value: int) -> str:
 
 
 def encode_jpeg_rgb(frame, quality: int = 90, subsampling: int = 2) -> bytes:
+    colorspace = "RGB"
+    if hasattr(frame, "shape") and len(frame.shape) == 3 and frame.shape[2] == 4:
+        # dxcam fast path: simplejpeg reads BGRA directly, no intermediate copy.
+        colorspace = "BGRA"
     if simplejpeg is not None and np is not None:
         return simplejpeg.encode_jpeg(
             frame,
             quality=max(1, min(100, int(quality))),
-            colorspace="RGB",
+            colorspace=colorspace,
             colorsubsampling=_subsampling_name(int(subsampling)),
+            fastdct=True,
         )
+    if colorspace == "BGRA":
+        frame = np.ascontiguousarray(frame[:, :, 2::-1])
+    image = Image.fromarray(frame)
     buf = io.BytesIO()
-    Image.fromarray(frame).save(buf, format="JPEG", quality=max(1, min(100, int(quality))), subsampling=int(subsampling))
+    image.save(buf, format="JPEG", quality=max(1, min(100, int(quality))), subsampling=int(subsampling))
     return buf.getvalue()
 
 
@@ -135,6 +144,27 @@ class ScreenCapturer:
         if isinstance(frame, Image.Image):
             return frame.resize(new_size, Image.Resampling.BILINEAR), new_size[0], new_size[1]
         if np is not None:
+            try:
+                import av as _av
+                if getattr(frame, "ndim", 0) == 3 and frame.shape[2] == 4:
+                    vf = _av.VideoFrame.from_numpy_buffer(frame, format="bgra")
+                    vf = vf.reformat(width=new_size[0], height=new_size[1], format="bgra")
+                    out = vf.to_ndarray()
+                    if not out.flags["C_CONTIGUOUS"]:
+                        out = out.copy()
+                    return out, new_size[0], new_size[1]
+                vf = _av.VideoFrame.from_numpy_buffer(frame, format="rgb24")
+                vf = vf.reformat(width=new_size[0], height=new_size[1], format="rgb24")
+                out = vf.to_ndarray()
+                if not out.flags["C_CONTIGUOUS"]:
+                    out = out.copy()
+                return out, new_size[0], new_size[1]
+            except Exception:
+                pass
+            if getattr(frame, "ndim", 0) == 3 and frame.shape[2] == 4:
+                image = Image.frombuffer("RGBA", (width, height), frame, "raw", "BGRA", 0, 1)
+                resized = np.asarray(image.resize(new_size, Image.Resampling.BILINEAR))
+                return np.ascontiguousarray(resized[:, :, [2, 1, 0, 3]]), new_size[0], new_size[1]
             return np.asarray(Image.fromarray(frame).resize(new_size, Image.Resampling.BILINEAR)), new_size[0], new_size[1]
         return frame, width, height
 
@@ -145,13 +175,25 @@ class ScreenCapturer:
         try:
             if isinstance(frame, Image.Image):
                 image = frame.convert("RGB")
-            else:
-                image = Image.fromarray(frame).convert("RGB")
+                draw = ImageDraw.Draw(image)
+                draw.text((12, max(8, height - 24)), text, fill=(255, 255, 255))
+                draw.text((11, max(7, height - 25)), text, fill=(0, 0, 0))
+                return image
+            bgra = np is not None and getattr(frame, "ndim", 0) == 3 and frame.shape[2] == 4
+            if bgra:
+                rgb = np.ascontiguousarray(frame[:, :, 2::-1])
+                image = Image.fromarray(rgb)
+                draw = ImageDraw.Draw(image)
+                draw.text((12, max(8, height - 24)), text, fill=(255, 255, 255))
+                draw.text((11, max(7, height - 25)), text, fill=(0, 0, 0))
+                out = np.empty_like(frame)
+                out[:, :, :3] = np.asarray(image)[:, :, ::-1]
+                out[:, :, 3] = frame[:, :, 3]
+                return out
+            image = Image.fromarray(frame).convert("RGB")
             draw = ImageDraw.Draw(image)
             draw.text((12, max(8, height - 24)), text, fill=(255, 255, 255))
             draw.text((11, max(7, height - 25)), text, fill=(0, 0, 0))
-            if isinstance(frame, Image.Image):
-                return image
             return np.asarray(image) if np is not None else frame
         except Exception:
             return frame
@@ -173,7 +215,10 @@ class ScreenCapturer:
         sub = overlay[y0 - y:y1 - y, x0 - x:x1 - x]
         alpha = sub[:, :, 3:4].astype(np.float32) / 255.0
         region = frame[y0:y1, x0:x1, :3].astype(np.float32)
-        frame[y0:y1, x0:x1, :3] = (region * (1.0 - alpha) + sub[:, :, :3].astype(np.float32) * alpha).astype(np.uint8)
+        colors = sub[:, :, :3].astype(np.float32)
+        if frame.shape[2] == 4:
+            colors = colors[:, :, ::-1]
+        frame[y0:y1, x0:x1, :3] = (region * (1.0 - alpha) + colors * alpha).astype(np.uint8)
 
     def _capture_dxcam_raw(self, vx: int, vy: int, vw: int, vh: int):
         if dxcam is None or np is None or self.monitor_index not in (None, 0):
@@ -182,7 +227,7 @@ class ScreenCapturer:
             return None
         if self._dxcam is None:
             try:
-                self._dxcam = dxcam.create(output_idx=0, output_color="RGB", processor_backend="numpy")
+                self._dxcam = dxcam.create(output_idx=0, output_color="BGRA", processor_backend="numpy")
             except Exception as exc:
                 _debug_log(f"dxcam create failed: {exc!r}")
                 self._dxcam_failed = True
@@ -294,17 +339,7 @@ class ScreenCapturer:
             frame.save(buf, format="JPEG", quality=self.quality, subsampling=self.subsampling)
             return buf.getvalue(), width, height
         try:
-            if simplejpeg is not None and np is not None:
-                jpeg = simplejpeg.encode_jpeg(
-                    frame,
-                    quality=self.quality,
-                    colorspace="RGB",
-                    colorsubsampling=_subsampling_name(self.subsampling),
-                )
-            else:
-                buf = io.BytesIO()
-                Image.fromarray(frame).save(buf, format="JPEG", quality=self.quality, subsampling=self.subsampling)
-                jpeg = buf.getvalue()
+            jpeg = encode_jpeg_rgb(frame, quality=self.quality, subsampling=self.subsampling)
         except Exception as exc:
             _debug_log(f"encode failed: {exc!r}")
             return None
@@ -325,13 +360,40 @@ class CaptureWorker:
         self._thread: Optional[threading.Thread] = None
         self._lock = threading.Lock()
         self._fps = 0.0
+        self._encoded_fps = 0.0
+        self._raw_dropped = 0
+        self._encode_ms_total = 0.0
+        self._encode_samples = 0
         self._seq = 0
         self._timer_active = False
+        self._raw_queue = None
+        self._raw_thread = None
 
     @property
     def fps(self) -> float:
         with self._lock:
             return self._fps
+
+    @property
+    def capture_fps(self) -> float:
+        return self.fps
+
+    @property
+    def encoded_fps(self) -> float:
+        with self._lock:
+            return self._encoded_fps
+
+    @property
+    def raw_dropped(self) -> int:
+        with self._lock:
+            return self._raw_dropped
+
+    @property
+    def encode_ms(self) -> float:
+        with self._lock:
+            if not self._encode_samples:
+                return 0.0
+            return self._encode_ms_total / self._encode_samples
 
     def set_fps(self, fps: float) -> None:
         with self._lock:
@@ -361,6 +423,12 @@ class CaptureWorker:
                 self._timer_active = True
             except Exception:
                 pass
+        if self.raw_encoder is not None:
+            # Keep a small burst buffer: a single NVENC reconfigure or GIL
+            # pause must not silently overwrite capture frames.
+            self._raw_queue = queue.Queue(maxsize=6)
+            self._raw_thread = threading.Thread(target=self._raw_run, name="LanDeskEncode", daemon=True)
+            self._raw_thread.start()
         self._thread = threading.Thread(target=self._run, name="LanDeskCapture", daemon=True)
         self._thread.start()
 
@@ -377,6 +445,11 @@ class CaptureWorker:
         if thread and thread.is_alive() and thread is not threading.current_thread():
             thread.join(timeout=2.0)
         self._thread = None
+        raw_thread = self._raw_thread
+        if raw_thread and raw_thread.is_alive():
+            raw_thread.join(timeout=1.0)
+        self._raw_thread = None
+        self._raw_queue = None
         if _winmm is not None and self._timer_active:
             try:
                 _winmm.timeEndPeriod(1)
@@ -386,13 +459,53 @@ class CaptureWorker:
 
     def _wait_until(self, deadline: float) -> bool:
         remaining = deadline - time.perf_counter()
-        if remaining <= 0.003:
+        if remaining <= 0.0005:
             return False
-        if self._stop.wait(remaining - 0.001):
+        if remaining > 0.0015 and self._stop.wait(remaining - 0.001):
             return True
         while not self._stop.is_set() and time.perf_counter() < deadline:
             pass
         return self._stop.is_set()
+
+    def _raw_run(self) -> None:
+        queue_ = self._raw_queue
+        if queue_ is None:
+            return
+        window_start = time.perf_counter()
+        encoded_frames = 0
+        while not self._stop.is_set() or not queue_.empty():
+            try:
+                frame, width, height, seq = queue_.get(timeout=0.05)
+            except queue.Empty:
+                continue
+            encode_started = time.perf_counter()
+            try:
+                outputs = self.raw_encoder(frame, width, height, seq)
+            except Exception as exc:
+                _debug_log(f"raw encode failed: {exc!r}")
+                outputs = []
+            encode_elapsed = (time.perf_counter() - encode_started) * 1000.0
+            with self._lock:
+                self._encode_ms_total += encode_elapsed
+                self._encode_samples += 1
+                if self._encode_samples >= 30:
+                    self._encode_ms_total *= 0.5
+                    self._encode_samples = max(10, self._encode_samples // 2)
+            produced = False
+            for item in outputs or []:
+                produced = True
+                try:
+                    self.on_frame(*item)
+                except Exception:
+                    pass
+            if produced:
+                encoded_frames += 1
+            now = time.perf_counter()
+            if now - window_start >= 1.0:
+                with self._lock:
+                    self._encoded_fps = encoded_frames / (now - window_start)
+                window_start = now
+                encoded_frames = 0
 
     def _run(self) -> None:
         window_start = time.perf_counter()
@@ -404,25 +517,33 @@ class CaptureWorker:
                 continue
             started = time.perf_counter()
             if self.raw_encoder is not None and hasattr(self.capturer, "capture_raw"):
-                try:
-                    raw = self.capturer.capture_raw()
-                except Exception as exc:
-                    _debug_log(f"capture raw failed: {exc!r}")
+                queue_now = self._raw_queue
+                if queue_now is not None and queue_now.qsize() >= max(1, queue_now.maxsize - 2):
                     raw = None
+                else:
+                    try:
+                        raw = self.capturer.capture_raw()
+                    except Exception as exc:
+                        _debug_log(f"capture raw failed: {exc!r}")
+                        raw = None
                 if raw is not None and self._active.is_set() and not self._stop.is_set():
                     frame, width, height = raw
                     self._seq = (self._seq + 1) & 0xFFFFFFFF
-                    try:
-                        outputs = self.raw_encoder(frame, width, height, self._seq)
-                    except Exception as exc:
-                        _debug_log(f"raw encode failed: {exc!r}")
-                        outputs = []
-                    for item in outputs or []:
+                    q = self._raw_queue
+                    if q is not None:
                         try:
-                            self.on_frame(*item)
-                        except Exception:
-                            pass
-                    if outputs:
+                            q.put_nowait((frame, width, height, self._seq))
+                        except queue.Full:
+                            with self._lock:
+                                self._raw_dropped += 1
+                            try:
+                                q.get_nowait()
+                            except queue.Empty:
+                                pass
+                            try:
+                                q.put_nowait((frame, width, height, self._seq))
+                            except queue.Full:
+                                pass
                         window_frames += 1
             else:
                 try:

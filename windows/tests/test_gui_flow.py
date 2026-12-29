@@ -71,7 +71,7 @@ def main():
     app._on_connect()
     assert pump(lambda: app.viewer is not None, timeout=8), "control viewer did not open"
     viewer = app.viewer
-    assert pump(lambda: bool(viewer.canvas.find_withtag("frame")), timeout=5), "no frame rendered"
+    assert pump(lambda: viewer._render_done > 0 or bool(viewer.canvas.find_withtag("frame")), timeout=5), "no frame rendered"
     pump(timeout=0.8)
     print("control viewer mode:", viewer.mode, "stats:", viewer.stats_label.cget("text"))
     print("host clients:", app.clients_list.get(0), "| pill:", app.header_pill.cget("text"))
@@ -95,7 +95,7 @@ def main():
     app._on_connect()
     assert pump(lambda: app.viewer is not None, timeout=8), "view viewer did not open"
     viewer = app.viewer
-    assert pump(lambda: bool(viewer.canvas.find_withtag("frame")), timeout=5), "no frame rendered in view mode"
+    assert pump(lambda: viewer._render_done > 0 or bool(viewer.canvas.find_withtag("frame")), timeout=5), "no frame rendered in view mode"
     pump(timeout=0.6)
     print("view viewer mode:", viewer.mode, "banner mapped:", viewer.banner.winfo_ismapped(), "banner:", viewer.banner.cget("text"))
     print("host clients:", app.clients_list.get(0))
@@ -113,7 +113,7 @@ def main():
     app._on_connect()
     assert pump(lambda: app.viewer is not None, timeout=8), "control viewer did not reopen"
     viewer = app.viewer
-    assert pump(lambda: bool(viewer.canvas.find_withtag("frame")), timeout=5)
+    assert pump(lambda: viewer._render_done > 0 or bool(viewer.canvas.find_withtag("frame")), timeout=5)
     assert viewer.mode == "control"
     app.allow_control_var.set(False)
     app._on_allow_control_toggle()
