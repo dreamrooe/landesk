@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import collections
 import concurrent.futures
 import json
 import os
@@ -170,6 +171,23 @@ class RemoteClient:
         self._file_sending = False
         self._decoders: dict[str, VideoDecoder] = {}
         self._h264_decoder = None
+        self._decode_cond = threading.Condition()
+        self._decode_queue: collections.deque = collections.deque()
+        self._await_keyframe = False
+        self._need_keyframe_report = False
+        self._decode_overflows = 0
+        self._decode_stop = threading.Event()
+        self._decode_thread: Optional[threading.Thread] = None
+        self._rx_dropped = 0
+        self._rx_frames = 0
+        self._decode_ms_total = 0.0
+        self._decode_samples = 0
+        self._last_seq = 0
+        self._rx_started = time.monotonic()
+        self._report_task: Optional[asyncio.Task] = None
+        self._pending_mouse: Optional[dict] = None
+        self._mouse_flush_scheduled = False
+        self._display_size = (1280, 720, False)
         self._codec = "jpeg"
         self.fps = DEFAULT_FPS
         self._audio_player: Optional[AudioPlayer] = None
@@ -416,7 +434,9 @@ class RemoteClient:
                 if self._mic_enabled and AUDIO_AVAILABLE:
                     self._mic_worker = MicCaptureWorker(self._on_mic_packet)
                     self._mic_worker.start()
+                self._start_decode_worker()
                 self._ping_task = asyncio.create_task(self._ping_loop())
+                self._report_task = asyncio.create_task(self._rx_report_loop())
                 async for raw in ws:
                     if isinstance(raw, str):
                         self._handle_text(raw)
@@ -434,6 +454,10 @@ class RemoteClient:
             if self._ping_task is not None:
                 self._ping_task.cancel()
                 self._ping_task = None
+            if self._report_task is not None:
+                self._report_task.cancel()
+                self._report_task = None
+            self._stop_decode_worker()
             if self._mic_worker is not None:
                 self._mic_worker.stop()
                 self._mic_worker = None
@@ -524,6 +548,7 @@ class RemoteClient:
         except ValueError:
             return
         self._stats_frames += 1
+        self._rx_frames += 1
         self._stats_bytes += len(raw)
         now = time.monotonic()
         elapsed = now - self._stats_started
@@ -538,37 +563,144 @@ class RemoteClient:
                     self.on_stats(round(fps, 1), round(kbps, 1))
                 except Exception:
                     pass
+        self._last_seq = int(seq)
         if codec != "jpeg":
             if not H264_AVAILABLE:
                 return
-            try:
-                decoder = self._decoders.get(codec)
-                if decoder is None:
-                    decoder = VideoDecoder(codec)
-                    self._decoders[codec] = decoder
-                images = decoder.decode(payload)
-            except Exception:
-                images = []
-            for image in images:
-                if self.on_image is not None:
-                    try:
-                        self.on_image(image, width, height, seq)
-                    except Exception:
-                        pass
-                elif self.on_frame is not None:
-                    try:
-                        import io
-                        buf = io.BytesIO()
-                        image.save(buf, format="JPEG", quality=85)
-                        self.on_frame(buf.getvalue(), width, height, seq)
-                    except Exception:
-                        pass
+            self._enqueue_video(codec, seq, width, height, payload)
             return
+        # JPEG decode/resize runs on the viewer render worker; the network
+        # task only hands the latest payload over.
         if self.on_frame is not None:
             try:
                 self.on_frame(payload, width, height, seq)
             except Exception:
                 pass
+
+    def _start_decode_worker(self) -> None:
+        if self._decode_thread is not None and self._decode_thread.is_alive():
+            return
+        self._decode_stop.clear()
+        self._decode_thread = threading.Thread(target=self._decode_loop, name="LanDeskDecode", daemon=True)
+        self._decode_thread.start()
+
+    @staticmethod
+    def _is_keyframe_payload(payload: bytes) -> bool:
+        try:
+            import av
+            return bool(av.Packet(payload).is_keyframe)
+        except Exception:
+            return False
+
+    def _stop_decode_worker(self) -> None:
+        self._decode_stop.set()
+        with self._decode_cond:
+            self._decode_queue.clear()
+            self._decode_cond.notify_all()
+        thread = self._decode_thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=1.0)
+        self._decode_thread = None
+        try:
+            for decoder in self._decoders.values():
+                decoder.close()
+        except Exception:
+            pass
+        self._decoders.clear()
+
+    def _enqueue_video(self, codec: str, seq: int, width: int, height: int, payload: bytes) -> None:
+        with self._decode_cond:
+            if self._await_keyframe:
+                if not self._is_keyframe_payload(payload):
+                    self._rx_dropped += 1
+                    return
+                self._await_keyframe = False
+                self._decode_queue.clear()
+            self._decode_queue.append((codec, seq, width, height, payload))
+            if len(self._decode_queue) > 3:
+                self._decode_queue.clear()
+                self._await_keyframe = True
+                self._need_keyframe_report = True
+                self._rx_dropped += 1
+                self._decode_overflows += 1
+            self._decode_cond.notify()
+
+    def _decode_loop(self) -> None:
+        while not self._decode_stop.is_set():
+            with self._decode_cond:
+                while not self._decode_queue and not self._decode_stop.is_set():
+                    self._decode_cond.wait(0.2)
+                if self._decode_stop.is_set():
+                    return
+                codec, seq, width, height, payload = self._decode_queue.popleft()
+            started = time.perf_counter()
+            try:
+                decoder = self._decoders.get(codec)
+                if decoder is None:
+                    decoder = VideoDecoder(codec)
+                    self._decoders[codec] = decoder
+                images = decoder.decode_arrays(payload, fit=getattr(self, "_display_size", None))
+            except Exception:
+                images = []
+            elapsed_ms = (time.perf_counter() - started) * 1000.0
+            self._decode_ms_total += elapsed_ms
+            self._decode_samples += 1
+            if codec != "jpeg" and elapsed_ms > max(28.0, 1500.0 / max(1, self.fps)):
+                with self._decode_cond:
+                    self._decode_queue.clear()
+                    self._await_keyframe = True
+                    self._need_keyframe_report = True
+                    self._rx_dropped += 1
+            for image in images:
+                if self._decode_stop.is_set():
+                    return
+                try:
+                    if self.on_image is not None:
+                        self.on_image(image, width, height, seq)
+                    elif self.on_frame is not None:
+                        from PIL import Image
+                        import io
+                        fmt = getattr(image, "format", "")
+                        array = image.array if hasattr(image, "array") else image
+                        if getattr(array, "ndim", 0) == 3 and array.shape[2] == 4:
+                            array = array[:, :, [2, 1, 0]] if fmt == "bgra" else array[:, :, :3]
+                        frame = Image.fromarray(array)
+                        buf = io.BytesIO()
+                        frame.save(buf, format="JPEG", quality=85)
+                        self.on_frame(buf.getvalue(), width, height, seq)
+                except Exception:
+                    pass
+
+    async def _rx_report_loop(self) -> None:
+        try:
+            while True:
+                await asyncio.sleep(0.35)
+                now = time.monotonic()
+                with self._decode_cond:
+                    dropped = self._rx_dropped
+                    self._rx_dropped = 0
+                samples = max(1, self._decode_samples)
+                avg_decode = self._decode_ms_total / samples
+                self._decode_ms_total = 0.0
+                self._decode_samples = 0
+                elapsed = max(0.001, now - self._rx_started)
+                need_keyframe = bool(self._need_keyframe_report)
+                self._need_keyframe_report = False
+                report = {
+                    "type": "rx_report",
+                    "seq": int(self._last_seq),
+                    "rx_fps": round(self._rx_frames / elapsed, 1),
+                    "decode_ms": round(avg_decode, 2),
+                    "dropped": int(dropped),
+                    "need_keyframe": need_keyframe,
+                }
+                self._rx_frames = 0
+                self._rx_started = now
+                await self._send_json(report)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
 
     def _handle_text(self, raw: str) -> None:
         try:
@@ -709,6 +841,13 @@ class RemoteClient:
                 except Exception:
                     pass
         elif kind == "stats":
+            encoder_name = str(message.get("encoder_name") or "")
+            if encoder_name:
+                self.info["encoder_name"] = encoder_name
+            if message.get("target_fps"):
+                self.info["target_fps"] = message.get("target_fps")
+            if message.get("kbps") is not None:
+                self.info["host_kbps"] = message.get("kbps")
             if self.on_host_stats is not None:
                 try:
                     self.on_host_stats(message)
@@ -853,6 +992,12 @@ class RemoteClient:
         except RuntimeError:
             pass
 
+    def set_display_size(self, width: int, height: int, fullscreen: bool = False) -> None:
+        try:
+            self._display_size = (max(1, int(width)), max(1, int(height)), bool(fullscreen))
+        except (TypeError, ValueError):
+            pass
+
     def set_fps(self, fps: int) -> bool:
         value = normalize_fps(fps, 0)
         if value not in FPS_OPTIONS:
@@ -863,11 +1008,34 @@ class RemoteClient:
         self._send({"type": "set_fps", "fps": value})
         return True
 
+    def _queue_mouse_move(self, payload: dict) -> None:
+        self._pending_mouse = payload
+        if self._mouse_flush_scheduled:
+            return
+        self._mouse_flush_scheduled = True
+        loop = self._loop
+        if loop is None or not loop.is_running():
+            self._mouse_flush_scheduled = False
+            return
+
+        async def flush():
+            await asyncio.sleep(0.004)
+            self._mouse_flush_scheduled = False
+            payload = self._pending_mouse
+            self._pending_mouse = None
+            if payload is not None:
+                await self._send_json(payload)
+
+        try:
+            asyncio.run_coroutine_threadsafe(flush(), loop)
+        except RuntimeError:
+            self._mouse_flush_scheduled = False
+
     def send_mouse_move(self, nx: float, ny: float) -> None:
-        self._send({"type": "mouse", "action": "move", "x": round(clamp01(nx), 5), "y": round(clamp01(ny), 5)})
+        self._queue_mouse_move({"type": "mouse", "action": "move", "x": round(clamp01(nx), 5), "y": round(clamp01(ny), 5)})
 
     def send_mouse_move_relative(self, dx: float, dy: float) -> None:
-        self._send({"type": "mouse", "action": "move", "relative": True, "dx": round(float(dx), 3), "dy": round(float(dy), 3)})
+        self._queue_mouse_move({"type": "mouse", "action": "move", "relative": True, "dx": round(float(dx), 3), "dy": round(float(dy), 3)})
 
     def send_mouse_button(self, action: str, button: str, nx: float, ny: float) -> None:
         self._send(

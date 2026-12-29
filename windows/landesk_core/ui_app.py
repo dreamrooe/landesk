@@ -20,6 +20,7 @@ from PIL import Image, ImageDraw, ImageTk
 
 from . import edition as E
 from . import ui_theme as T
+from .address_mask import mask_address
 from .client import RemoteClient
 from .config import host_name, load_config, logs_dir, receive_dir, recordings_dir, save_config
 from .discovery import discover_hosts
@@ -312,6 +313,7 @@ class LanDeskApp:
             else:
                 self._build_settings_page(scroll.body)
         self._show_page("public" if E.SUPPORTS_PUBLIC_IPV6 else "lan")
+        self._build_uu_shell()
         self._build_main_grips()
         self.root.bind("<Configure>", self._on_root_configure, add="+")
         try:
@@ -335,9 +337,9 @@ class LanDeskApp:
                 logo_widget = None
         title_col = tk.Frame(self.topbar, bg="#FFFFFF")
         title_col.pack(side="left", pady=3)
-        title_label = T.make_label(title_col, f"{E.APP_NAME}  {E.APP_SUBTITLE}", size=12, weight="bold", fg=T.TEXT, bg="#FFFFFF")
+        title_label = T.make_label(title_col, "蓝桁 LanDesk", size=12, weight="bold", fg=T.TEXT, bg="#FFFFFF")
         title_label.pack(anchor="w")
-        tagline_label = T.make_label(title_col, E.APP_TAGLINE, size=8, fg=T.MUTED, bg="#FFFFFF")
+        tagline_label = T.make_label(title_col, "局域网远控 · 远程协助 · 手机控制端", size=8, fg=T.MUTED, bg="#FFFFFF")
         tagline_label.pack(anchor="w", pady=(0, 0))
 
         right = tk.Frame(self.topbar, bg="#FFFFFF")
@@ -717,6 +719,706 @@ class LanDeskApp:
             self._nav_rows[key] = (row, None, pill)
 
 
+    # ------------------------------------------------------ UU-style shell
+    def _uu_card(self, parent: tk.Misc, bg: str = "#FFFFFF", **kwargs) -> tk.Frame:
+        frame = tk.Frame(
+            parent, bg=bg, highlightbackground="#E7EAF0", highlightcolor="#E7EAF0",
+            highlightthickness=1, bd=0, **kwargs,
+        )
+        return frame
+
+    def _uu_flat_button(self, parent: tk.Misc, text: str, command, fg: str = "#1C1C1E", bg: str = "#FFFFFF", hover: str = "#F3F4F6", size: int = 9, weight: str = "normal", padx: int = 10, pady: int = 6) -> tk.Label:
+        label = tk.Label(parent, text=text, fg=fg, bg=bg, font=T.font(size, weight), padx=padx, pady=pady, cursor="hand2")
+        label.bind("<Button-1>", lambda _e: command() if command else None)
+        label.bind("<Enter>", lambda _e: label.configure(bg=hover))
+        label.bind("<Leave>", lambda _e: label.configure(bg=bg))
+        return label
+
+    def _uu_set_cfg_bool(self, key: str, var: tk.BooleanVar):
+        def apply():
+            value = bool(var.get())
+            self.cfg[key] = value
+            save_config(self.cfg)
+            if key == "allow_control":
+                try:
+                    self._on_allow_control_toggle()
+                except Exception:
+                    pass
+            elif key == "autostart":
+                try:
+                    set_autostart(value)
+                except Exception:
+                    pass
+            elif key == "web_client" and self.server is not None:
+                try:
+                    self.server.set_web_client(value)
+                except Exception:
+                    pass
+        return apply
+
+    def _uu_toggle_row(self, parent: tk.Frame, title: str, desc: str, var: tk.BooleanVar, command=None) -> tk.Frame:
+        row = tk.Frame(parent, bg="#FFFFFF")
+        row.pack(fill="x", padx=18, pady=0)
+        tk.Frame(row, bg="#F0F2F5", height=1).pack(fill="x")
+        inner = tk.Frame(row, bg="#FFFFFF")
+        inner.pack(fill="x", pady=11)
+        left = tk.Frame(inner, bg="#FFFFFF")
+        left.pack(side="left", fill="x", expand=True)
+        T.make_label(left, title, size=10, weight="bold", fg="#1C1C1E", bg="#FFFFFF").pack(anchor="w")
+        if desc:
+            T.make_label(left, desc, size=8, fg="#7C8494", bg="#FFFFFF", wraplength=520, justify="left").pack(anchor="w", pady=(3, 0))
+        T.ToggleSwitch(inner, var, command=command, bg="#FFFFFF").pack(side="right", anchor="center")
+        return row
+
+    def _build_uu_shell(self) -> None:
+        self._uu_demo = os.environ.get("LANDESK_UI_DEMO") == "1"
+        self._uu_device = "DESKTOP-DEMO01" if self._uu_demo else (self.host_name or "本机")
+        self._uu_ip = "192.168.1.20" if self._uu_demo else (self.cfg.get("last_host") or "127.0.0.1")
+        local_ip = "192.168.1.20" if self._uu_demo else ""
+        if not local_ip:
+            try:
+                local_ip = next((ip for ip in get_local_ips() if ":" not in str(ip)), "127.0.0.1")
+            except Exception:
+                local_ip = "127.0.0.1"
+        self._uu_local_ip = str(local_ip)
+        self._uu_assist_show_ip = False
+        self._uu_assist_ip_label = None
+        self._uu_password_visible = False
+        self._uu_settings_tab = "general"
+        self._uu_nav_items: dict[str, tuple[tk.Frame, tk.Label]] = {}
+        self._uu_pages: dict[str, tk.Frame] = {}
+        self.uu_body = tk.Frame(self.root, bg="#F5F6F8")
+        self.uu_body.place(x=0, y=45, relwidth=1.0, height=1)
+        try:
+            self.root.after(0, self._uu_sync_body)
+            self.root.bind("<Configure>", lambda _e: self._uu_sync_body(), add="+")
+        except tk.TclError:
+            pass
+        self.uu_sidebar = tk.Frame(self.uu_body, bg="#FFFFFF", width=240)
+        self.uu_sidebar.pack(side="left", fill="y")
+        self.uu_sidebar.pack_propagate(False)
+        tk.Frame(self.uu_body, bg="#E7EAF0", width=1).pack(side="left", fill="y")
+        right = tk.Frame(self.uu_body, bg="#F5F6F8")
+        right.pack(side="left", fill="both", expand=True)
+        self._build_uu_sidebar(self.uu_sidebar)
+        self.uu_pages_host = tk.Frame(right, bg="#F5F6F8")
+        self.uu_pages_host.pack(fill="both", expand=True)
+        self.uu_pages_host.grid_rowconfigure(0, weight=1)
+        self.uu_pages_host.grid_columnconfigure(0, weight=1)
+        builders = (
+            ("devices", self._build_uu_devices),
+            ("all", self._build_uu_all_devices),
+            ("assist", self._build_uu_assist),
+            ("favorites", self._build_uu_favorites),
+            ("settings", self._build_uu_settings),
+        )
+        for key, builder in builders:
+            page = tk.Frame(self.uu_pages_host, bg="#F5F6F8")
+            page.grid(row=0, column=0, sticky="nsew")
+            self._uu_pages[key] = page
+            builder(page)
+        self._uu_show_page("devices")
+
+    def _build_uu_sidebar(self, parent: tk.Frame) -> None:
+        brand = tk.Frame(parent, bg="#FFFFFF")
+        brand.pack(fill="x", padx=16, pady=(16, 10))
+        logo_path = resource_path(os.path.join("assets", "landesk.png"))
+        if os.path.exists(logo_path):
+            try:
+                logo = Image.open(logo_path).convert("RGBA").resize((26, 26), Image.Resampling.LANCZOS)
+                self._uu_logo = ImageTk.PhotoImage(logo)
+                tk.Label(brand, image=self._uu_logo, bg="#FFFFFF").pack(side="left", padx=(0, 8))
+            except Exception:
+                pass
+        T.make_label(brand, "蓝桁 LanDesk", size=11, weight="bold", fg="#1C1C1E", bg="#FFFFFF").pack(side="left")
+
+        def section(text: str) -> None:
+            T.make_label(parent, text, size=8, fg="#9AA3B2", bg="#FFFFFF").pack(anchor="w", padx=18, pady=(12, 4))
+
+        def item(key: str, icon: str, label: str, indent: bool = False) -> None:
+            row = tk.Frame(parent, bg="#FFFFFF", cursor="hand2")
+            row.pack(fill="x", padx=10, pady=1)
+            inner = tk.Frame(row, bg="#FFFFFF")
+            inner.pack(fill="x", padx=12 if not indent else 30, pady=7)
+            icon_label = tk.Label(inner, text=icon, fg="#6B7280", bg="#FFFFFF", font=T.font(10), width=2, anchor="w", cursor="hand2")
+            icon_label.pack(side="left")
+            text_label = tk.Label(inner, text=label, fg="#1C1C1E", bg="#FFFFFF", font=T.font(10, "normal"), anchor="w", cursor="hand2")
+            text_label.pack(side="left", padx=(6, 0))
+            for widget in (row, inner, icon_label, text_label):
+                widget.bind("<Button-1>", lambda _e, k=key: self._uu_show_page(k))
+                widget.bind("<Enter>", lambda _e, r=row, i=inner, il=icon_label, tl=text_label: self._uu_nav_hover(r, i, il, tl, True))
+                widget.bind("<Leave>", lambda _e, r=row, i=inner, il=icon_label, tl=text_label, k=key: self._uu_nav_hover(r, i, il, tl, self._uu_nav_is_active(k)))
+            self._uu_nav_items[key] = (inner, text_label)
+
+        section("我的设备")
+        item("devices", "▦", "我的设备")
+        item("all", "▤", "全部设备")
+        section("远程协助")
+        item("assist", "✚", "开始协助")
+        item("favorites", "★", "收藏设备")
+        bottom = tk.Frame(parent, bg="#FFFFFF")
+        bottom.pack(side="bottom", fill="x", pady=(0, 8))
+        tk.Frame(bottom, bg="#E7EAF0", height=1).pack(fill="x", padx=16, pady=(0, 6))
+        row = tk.Frame(bottom, bg="#FFFFFF", cursor="hand2")
+        row.pack(fill="x", padx=10)
+        inner = tk.Frame(row, bg="#FFFFFF")
+        inner.pack(fill="x", padx=12, pady=7)
+        il = tk.Label(inner, text="⚙", fg="#6B7280", bg="#FFFFFF", font=T.font(10), width=2, cursor="hand2")
+        il.pack(side="left")
+        tl = tk.Label(inner, text="设置", fg="#1C1C1E", bg="#FFFFFF", font=T.font(10), cursor="hand2")
+        tl.pack(side="left", padx=(6, 0))
+        for widget in (row, inner, il, tl):
+            widget.bind("<Button-1>", lambda _e: self._uu_show_page("settings"))
+            widget.bind("<Enter>", lambda _e: self._uu_nav_hover(row, inner, il, tl, True))
+            widget.bind("<Leave>", lambda _e: self._uu_nav_hover(row, inner, il, tl, self._uu_nav_is_active("settings")))
+        self._uu_nav_items["settings"] = (inner, tl)
+
+    def _uu_sync_body(self) -> None:
+        try:
+            h = max(120, int(self.root.winfo_height()) - 45)
+            self.uu_body.place_configure(x=0, y=45, relwidth=1.0, height=h)
+        except tk.TclError:
+            pass
+
+    def _uu_nav_is_active(self, key: str) -> bool:
+        return getattr(self, "_uu_current_page", "") == key
+
+    def _uu_nav_hover(self, row, inner, icon_label, text_label, active: bool) -> None:
+        bg = "#EEF5FF" if active else ("#F6F8FB" if not active else "#F6F8FB")
+        try:
+            row.configure(bg=bg)
+            inner.configure(bg=bg)
+            icon_label.configure(bg=bg, fg="#0A84FF" if active else "#6B7280")
+            text_label.configure(bg=bg, fg="#0A84FF" if active else "#1C1C1E")
+        except tk.TclError:
+            pass
+
+    def _uu_show_page(self, key: str) -> None:
+        page = self._uu_pages.get(key)
+        if page is None:
+            return
+        page.tkraise()
+        self._uu_current_page = key
+        for nav_key, (inner, label) in self._uu_nav_items.items():
+            active = nav_key == key
+            bg = "#EEF5FF" if active else "#FFFFFF"
+            fg = "#0A84FF" if active else "#1C1C1E"
+            try:
+                inner.configure(bg=bg)
+                label.configure(bg=bg, fg=fg, font=T.font(10, "bold" if active else "normal"))
+                for child in inner.winfo_children():
+                    try:
+                        child.configure(bg=bg, fg="#0A84FF" if active else "#6B7280")
+                    except tk.TclError:
+                        pass
+            except tk.TclError:
+                pass
+
+    def _uu_page_title(self, parent: tk.Frame, title: str, subtitle: str = "") -> tk.Frame:
+        head = tk.Frame(parent, bg="#F5F6F8")
+        head.pack(fill="x", padx=26, pady=(20, 10))
+        T.make_label(head, title, size=16, weight="bold", fg="#1C1C1E", bg="#F5F6F8").pack(anchor="w")
+        if subtitle:
+            T.make_label(head, subtitle, size=9, fg="#7C8494", bg="#F5F6F8").pack(anchor="w", pady=(4, 0))
+        return head
+
+    def _uu_preview_gradient(self, canvas: tk.Canvas, width: int, height: int) -> None:
+        for y in range(height):
+            t = y / max(1, height - 1)
+            r = int(26 + 12 * t)
+            g = int(92 + 40 * t)
+            b = int(182 + 40 * t)
+            canvas.create_line(0, y, width, y, fill=f"#{r:02x}{g:02x}{b:02x}")
+
+    def _build_uu_devices(self, page: tk.Frame) -> None:
+        wrap = T.ScrollableFrame(page, bg="#F5F6F8")
+        wrap.pack(fill="both", expand=True)
+        body = wrap.body
+        top = tk.Frame(body, bg="#F5F6F8")
+        top.pack(fill="x", padx=26, pady=(18, 10))
+        online = bool(self.host_running or self._uu_demo)
+        pill = tk.Label(top, text=" ● 在线" if online else " ● 未连接", fg="#16A34A" if online else "#9AA3B2", bg="#EAF8EF" if online else "#F2F4F7", font=T.font(9, "bold"), padx=10, pady=4)
+        pill.pack(side="left")
+        T.make_label(top, self._uu_device, size=16, weight="bold", fg="#111827", bg="#F5F6F8").pack(side="left", padx=(10, 0))
+        T.make_label(top, "   ⋮", size=14, fg="#6B7280", bg="#F5F6F8").pack(side="left", padx=(6, 0))
+
+        local_row = tk.Frame(body, bg="#F5F6F8")
+        local_row.pack(fill="x", padx=28, pady=(0, 9))
+        T.make_label(local_row, "本机地址", size=9, fg="#7C8494", bg="#F5F6F8").pack(side="left")
+        local_addr_label = tk.Label(local_row, text=mask_address(self._uu_local_ip), fg="#4B5563", bg="#F5F6F8", font=T.font(10, "bold"))
+        local_addr_label.pack(side="left", padx=(8, 4))
+        local_addr_state = {"shown": False}
+        def toggle_local_addr(lbl=local_addr_label, st=local_addr_state):
+            st["shown"] = not st["shown"]
+            lbl.configure(text=self._uu_local_ip if st["shown"] else mask_address(self._uu_local_ip))
+        self._uu_flat_button(local_row, "显示", toggle_local_addr, fg="#0A84FF", bg="#F5F6F8", hover="#EEF2F8", padx=4, pady=0).pack(side="left")
+        self._uu_flat_button(local_row, "复制", self._uu_copy_assist_ip, fg="#0A84FF", bg="#F5F6F8", hover="#EEF2F8", padx=4, pady=0).pack(side="left")
+
+        card = self._uu_card(body)
+        card.pack(fill="x", padx=26, pady=(0, 12))
+        preview = tk.Canvas(card, height=224, bg="#1F5BC4", highlightthickness=0, cursor="hand2")
+        preview.pack(fill="x")
+        self._uu_preview_gradient(preview, 1000, 224)
+        preview.create_text(470, 112, text="进入桌面  →", fill="#FFFFFF", font=T.font(14, "bold"))
+        preview.bind("<Button-1>", lambda _e: self._uu_enter_device())
+
+        actions = tk.Frame(card, bg="#FFFFFF")
+        actions.pack(fill="x", padx=8, pady=8)
+        actions.grid_columnconfigure(0, weight=1)
+        actions.grid_columnconfigure(1, weight=1)
+        actions.grid_columnconfigure(2, weight=1)
+        actions.grid_columnconfigure(3, weight=1)
+        entries = [
+            ("▣", "文件传输", self._on_open_receive_folder),
+            ("◉", "观看模式", self._uu_watch_mode),
+            ("▤", "终端", self._open_host_terminal),
+            ("⇄", "端口映射", lambda: self._open_host_settings()),
+        ]
+        for i, (icon, text, command) in enumerate(entries):
+            item = tk.Frame(actions, bg="#FFFFFF", cursor="hand2")
+            item.grid(row=0, column=i, sticky="ew", padx=2)
+            icon_label = tk.Label(item, text=icon, fg="#6B7280", bg="#FFFFFF", font=T.font(12))
+            icon_label.pack(pady=(4, 0))
+            text_label = tk.Label(item, text=text, fg="#4B5563", bg="#FFFFFF", font=T.font(9))
+            text_label.pack(pady=(2, 4))
+            for widget in (item, icon_label, text_label):
+                widget.bind("<Button-1>", lambda _e, c=command: c())
+                widget.bind("<Enter>", lambda _e, it=item, il=icon_label, tl=text_label: self._uu_action_hover(it, il, tl, True))
+                widget.bind("<Leave>", lambda _e, it=item, il=icon_label, tl=text_label: self._uu_action_hover(it, il, tl, False))
+
+        T.make_label(body, "快速启动", size=11, weight="bold", fg="#111827", bg="#F5F6F8").pack(anchor="w", padx=26, pady=(6, 8))
+        quick = self._uu_card(body)
+        quick.pack(fill="x", padx=26, pady=(0, 18))
+        plus = tk.Frame(quick, bg="#FFFFFF", height=150)
+        plus.pack(fill="x")
+        add = tk.Label(plus, text="＋", fg="#6B7280", bg="#FFFFFF", font=T.font(20), cursor="hand2")
+        add.pack(pady=(38, 0))
+        add_text = tk.Label(plus, text="添加", fg="#7C8494", bg="#FFFFFF", font=T.font(9), cursor="hand2")
+        add_text.pack()
+        for widget in (plus, add, add_text):
+            widget.bind("<Button-1>", lambda _e: self._uu_show_page("all"))
+
+    def _uu_action_hover(self, item, icon_label, text_label, active: bool) -> None:
+        bg = "#F5F8FF" if active else "#FFFFFF"
+        try:
+            item.configure(bg=bg)
+            icon_label.configure(bg=bg, fg="#0A84FF" if active else "#6B7280")
+            text_label.configure(bg=bg, fg="#2563EB" if active else "#4B5563")
+        except tk.TclError:
+            pass
+
+    def _uu_enter_device(self) -> None:
+        target = self.ip_var.get().strip()
+        if not target:
+            self._set_connect_status("请先在“全部设备”中填写设备地址。", T.MUTED)
+            self._uu_show_page("all")
+            return
+        self._uu_show_page("devices")
+        try:
+            self._on_connect()
+        except Exception:
+            pass
+
+    def _uu_watch_mode(self) -> None:
+        self.mode_var.set("view")
+        try:
+            self._on_mode_change()
+        except Exception:
+            pass
+        if self.viewer is not None:
+            self.viewer.set_mode("view") if hasattr(self.viewer, "set_mode") else None
+        self._set_connect_status("已切换到观看模式。", T.MUTED)
+
+    def _build_uu_all_devices(self, page: tk.Frame) -> None:
+        wrap = T.ScrollableFrame(page, bg="#F5F6F8")
+        wrap.pack(fill="both", expand=True)
+        body = wrap.body
+        self._uu_page_title(body, "全部设备")
+        banner = self._uu_card(body)
+        banner.pack(fill="x", padx=26, pady=(0, 10))
+        inner = tk.Frame(banner, bg="#FFFFFF")
+        inner.pack(fill="x", padx=16, pady=12)
+        tk.Label(inner, text="ⓘ", fg="#0A84FF", bg="#FFFFFF", font=T.font(14)).pack(side="left", anchor="n", padx=(0, 10))
+        col = tk.Frame(inner, bg="#FFFFFF")
+        col.pack(side="left", fill="x", expand=True)
+        T.make_label(col, "添加你的其他设备", size=10, weight="bold", fg="#111827", bg="#FFFFFF").pack(anchor="w")
+        T.make_label(col, "在另一台设备打开蓝桁 LanDesk，输入本机 IP 地址和端口即可直连，无需注册账号。", size=8, fg="#7C8494", bg="#FFFFFF").pack(anchor="w", pady=(3, 6))
+        T.make_button(col, "如何添加设备", lambda: self._set_connect_status("输入对方电脑的 IP 和端口，点击“连接”即可。", T.MUTED), kind="secondary", small=True).pack(anchor="w")
+
+        T.make_label(body, "▾  电脑", size=10, weight="bold", fg="#111827", bg="#F5F6F8").pack(anchor="w", padx=28, pady=(8, 6))
+        rows = [("▦", self._uu_device, "本机", self._uu_local_ip)]
+        if self._uu_demo:
+            rows.append(("▦", "DESKTOP-DEMO02", "在线", "192.168.1.21"))
+        for row in self._discovered[:4]:
+            name = str(row.get("name") or row.get("host") or "未知设备")
+            rows.append(("▦", name, "在线", row.get("host") or ""))
+        for icon, name, tag, address in rows:
+            self._uu_device_row(body, icon, name, tag, address)
+        T.make_label(body, "▾  手机 / 平板", size=10, weight="bold", fg="#111827", bg="#F5F6F8").pack(anchor="w", padx=28, pady=(14, 6))
+        empty = self._uu_card(body)
+        empty.pack(fill="x", padx=26, pady=(0, 10))
+        T.make_label(empty, "暂未发现手机或平板设备", size=9, fg="#7C8494", bg="#FFFFFF").pack(anchor="w", padx=16, pady=14)
+
+        manual = self._uu_card(body)
+        manual.pack(fill="x", padx=26, pady=(4, 18))
+        T.make_label(manual, "手动连接", size=10, weight="bold", fg="#111827", bg="#FFFFFF").pack(anchor="w", padx=16, pady=(12, 6))
+        form = tk.Frame(manual, bg="#FFFFFF")
+        form.pack(fill="x", padx=16, pady=(0, 12))
+        T.make_label(form, "地址", size=9, fg="#7C8494", bg="#FFFFFF").pack(side="left")
+        ip_entry = T.make_entry(form, self.ip_var, width=28)
+        ip_entry.pack(side="left", padx=(8, 6), ipady=4)
+        T.make_label(form, "端口", size=9, fg="#7C8494", bg="#FFFFFF").pack(side="left")
+        port_entry = T.make_entry(form, self.port_var, width=7)
+        port_entry.pack(side="left", padx=(8, 8), ipady=4)
+        T.make_button(form, "粘贴", self._on_paste_addr, kind="secondary", small=True).pack(side="left", padx=(0, 6))
+        T.make_button(form, "连接", self._on_connect, kind="primary", small=True).pack(side="left")
+        T.make_button(form, "收藏", self._on_toggle_favorite, kind="ghost", small=True).pack(side="left", padx=(6, 0))
+
+    def _uu_device_row(self, parent: tk.Frame, icon: str, name: str, tag: str, address) -> None:
+        card = self._uu_card(parent)
+        card.pack(fill="x", padx=26, pady=3)
+        inner = tk.Frame(card, bg="#FFFFFF", cursor="hand2")
+        inner.pack(fill="x", padx=12, pady=9)
+        badge = tk.Label(inner, text=icon, bg="#E8F1FF", fg="#0A84FF", font=T.font(12), width=2, height=1)
+        badge.pack(side="left", padx=(0, 10), ipadx=3, ipady=4)
+        T.make_label(inner, name, size=10, weight="bold", fg="#111827", bg="#FFFFFF").pack(side="left")
+        if tag:
+            color = "#0A84FF" if tag == "本机" else "#16A34A"
+            bg = "#E8F1FF" if tag == "本机" else "#EAF8EF"
+            tk.Label(inner, text=tag, fg=color, bg=bg, font=T.font(8), padx=6, pady=2).pack(side="left", padx=(8, 0))
+        T.make_label(inner, "ⓘ", size=10, fg="#9AA3B2", bg="#FFFFFF").pack(side="right", padx=(8, 4))
+        T.make_label(inner, "›", size=14, fg="#9AA3B2", bg="#FFFFFF").pack(side="right")
+        if address and isinstance(address, str):
+            state = {"shown": False}
+            address_label = tk.Label(inner, text=mask_address(address), fg="#7C8494", bg="#FFFFFF", font=T.font(9))
+            address_label.pack(side="left", padx=(12, 0))
+            def toggle_addr(lbl=address_label, raw=address, st=state):
+                st["shown"] = not st["shown"]
+                lbl.configure(text=raw if st["shown"] else mask_address(raw))
+            def copy_addr(raw=address):
+                try:
+                    self.root.clipboard_clear()
+                    self.root.clipboard_append(raw)
+                    self.root.update_idletasks()
+                except Exception:
+                    pass
+                self._set_connect_status("设备地址已复制到剪贴板。", T.GREEN)
+            self._uu_flat_button(inner, "显示", toggle_addr, fg="#0A84FF", bg="#FFFFFF", hover="#F3F4F6", padx=4, pady=0).pack(side="left", padx=(8, 0))
+            self._uu_flat_button(inner, "复制", copy_addr, fg="#0A84FF", bg="#FFFFFF", hover="#F3F4F6", padx=4, pady=0).pack(side="left")
+
+            def choose(a=address):
+                self.ip_var.set(a)
+                self.port_var.set(str(self.cfg.get("port", DEFAULT_PORT)))
+                self._uu_show_page("devices")
+            for widget in (card, inner):
+                widget.bind("<Button-1>", lambda _e: choose())
+
+    def _uu_password_text(self) -> str:
+        code = str(self.cfg.get("password") or "")
+        if not code:
+            return "未设置"
+        if not self._uu_password_visible:
+            return "••••••"
+        return code
+
+    def _uu_refresh_password_label(self) -> None:
+        if hasattr(self, "_uu_password_value"):
+            self._uu_password_value.configure(text=self._uu_password_text())
+
+    def _uu_toggle_password(self) -> None:
+        self._uu_password_visible = not self._uu_password_visible
+        self._uu_refresh_password_label()
+
+    def _uu_refresh_code(self) -> None:
+        code = "".join(str(int.from_bytes(os.urandom(1), "big") % 10) for _ in range(6))
+        self.cfg["password"] = code
+        save_config(self.cfg)
+        try:
+            if self.server is not None:
+                self.server.set_password(code)
+        except Exception:
+            pass
+        self._uu_password_visible = True
+        self._uu_refresh_password_label()
+        self._set_connect_status("已生成新的访问密码。", T.ACCENT)
+
+    def _uu_copy_share(self) -> None:
+        host = str(self._uu_local_ip or self.host_name)
+        port = int(self.cfg.get("port", DEFAULT_PORT))
+        password = str(self.cfg.get("password") or "")
+        try:
+            uri = make_connection_uri(host, port, password, bool(self.cfg.get("tls")))
+        except Exception:
+            uri = f"{host}:{port}"
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(uri)
+            self.root.update_idletasks()
+        except Exception:
+            pass
+        self._set_connect_status("连接信息已复制到剪贴板。", T.GREEN)
+
+    def _build_uu_assist(self, page: tk.Frame) -> None:
+        wrap = T.ScrollableFrame(page, bg="#F5F6F8")
+        wrap.pack(fill="both", expand=True)
+        body = wrap.body
+        self._uu_page_title(body, "远程协助")
+
+        card = self._uu_card(body)
+        card.pack(fill="x", padx=26, pady=(0, 12))
+        head = tk.Frame(card, bg="#FFFFFF")
+        head.pack(fill="x", padx=16, pady=(12, 4))
+        T.make_label(head, "本设备", size=11, weight="bold", fg="#111827", bg="#FFFFFF").pack(side="left")
+        T.make_label(head, "允许他人远程协助", size=9, fg="#7C8494", bg="#FFFFFF").pack(side="right", padx=(0, 8))
+        try:
+            T.ToggleSwitch(head, self.allow_control_var, command=self._on_allow_control_toggle, bg="#FFFFFF").pack(side="right")
+        except Exception:
+            pass
+        info = tk.Frame(card, bg="#FFFFFF")
+        info.pack(fill="x", padx=16, pady=(4, 12))
+        info.grid_columnconfigure(1, weight=1)
+        T.make_label(info, "本机地址", size=9, fg="#7C8494", bg="#FFFFFF").grid(row=0, column=0, sticky="w", pady=(0, 2))
+        idrow = tk.Frame(info, bg="#FFFFFF")
+        idrow.grid(row=1, column=0, sticky="w")
+        self._uu_assist_ip_label = tk.Label(
+            idrow, text=mask_address(self._uu_local_ip), fg="#111827", bg="#FFFFFF",
+            font=T.font(14, "bold"),
+        )
+        self._uu_assist_ip_label.pack(side="left")
+        self._uu_flat_button(idrow, "显示", self._uu_toggle_assist_ip, fg="#0A84FF", bg="#FFFFFF", hover="#F3F4F6", padx=4, pady=0).pack(side="left", padx=(8, 0))
+        self._uu_flat_button(idrow, "复制", self._uu_copy_assist_ip, fg="#0A84FF", bg="#FFFFFF", hover="#F3F4F6", padx=4, pady=0).pack(side="left")
+        T.make_label(info, "访问密码", size=9, fg="#7C8494", bg="#FFFFFF").grid(row=0, column=1, sticky="w", padx=(28, 0))
+        T.make_label(info, "连接时填写", size=9, fg="#111827", bg="#FFFFFF").grid(row=1, column=1, sticky="w", padx=(28, 0))
+        pwrow = tk.Frame(info, bg="#FFFFFF")
+        pwrow.grid(row=1, column=2, sticky="e", padx=(8, 0))
+        self._uu_password_value = tk.Label(pwrow, text=self._uu_password_text(), fg="#111827", bg="#FFFFFF", font=T.font(10, "bold"))
+        self._uu_password_value.pack(side="left")
+        eye = self._uu_flat_button(pwrow, "◉", self._uu_toggle_password, fg="#6B7280", bg="#FFFFFF", hover="#F3F4F6", padx=4, pady=0)
+        eye.pack(side="left", padx=(4, 2))
+        refresh = self._uu_flat_button(pwrow, "↻", self._uu_refresh_code, fg="#6B7280", bg="#FFFFFF", hover="#F3F4F6", padx=4, pady=0)
+        refresh.pack(side="left")
+        T.make_button(pwrow, "复制并分享", self._uu_copy_share, kind="secondary", small=True).pack(side="left", padx=(8, 0))
+        if E.SUPPORTS_PUBLIC_IPV6:
+            v6raw = "240e:3b:2f00:1234:5678:9abc:def0:1" if self._uu_demo else next(
+                (ip for ip in get_local_ipv6() if self._is_public_ipv6(ip)), ""
+            )
+            if v6raw:
+                v6row = tk.Frame(card, bg="#FFFFFF")
+                v6row.pack(fill="x", padx=16, pady=(0, 12))
+                T.make_label(v6row, "公网 IPv6", size=9, fg="#7C8494", bg="#FFFFFF").pack(side="left")
+                self._uu_ipv6_label = tk.Label(v6row, text=mask_address(v6raw), fg="#111827", bg="#FFFFFF", font=T.font(10, "bold"))
+                self._uu_ipv6_label.pack(side="left", padx=(10, 8))
+                v6state = {"shown": False}
+                def toggle_v6(lbl=None, raw=v6raw, st=v6state):
+                    st["shown"] = not st["shown"]
+                    if lbl is not None:
+                        lbl.configure(text=raw if st["shown"] else mask_address(raw))
+                def copy_v6(raw=v6raw):
+                    try:
+                        self.root.clipboard_clear()
+                        self.root.clipboard_append(raw)
+                        self.root.update_idletasks()
+                    except Exception:
+                        pass
+                    self._set_connect_status("公网 IPv6 地址已复制到剪贴板。", T.GREEN)
+                self._uu_flat_button(v6row, "显示", lambda: toggle_v6(self._uu_ipv6_label), fg="#0A84FF", bg="#FFFFFF", hover="#F3F4F6", padx=4, pady=0).pack(side="left")
+                self._uu_flat_button(v6row, "复制", copy_v6, fg="#0A84FF", bg="#FFFFFF", hover="#F3F4F6", padx=4, pady=0).pack(side="left")
+
+        partner = self._uu_card(body)
+        partner.pack(fill="x", padx=26, pady=(0, 12))
+        T.make_label(partner, "连接其他设备", size=11, weight="bold", fg="#111827", bg="#FFFFFF").pack(anchor="w", padx=16, pady=(12, 0))
+        T.make_label(partner, "输入对方地址（IP 或 landesk:// 链接），以及对方设置的访问密码。", size=8, fg="#7C8494", bg="#FFFFFF").pack(anchor="w", padx=16, pady=(2, 4))
+        T.make_label(partner, "输入对方 IP 地址（IPv4 / [IPv6]:端口）或粘贴 landesk:// 链接", size=8, fg="#9AA3B2", bg="#FFFFFF").pack(anchor="w", padx=16, pady=(0, 6))
+        target_row = tk.Frame(partner, bg="#FFFFFF")
+        target_row.pack(fill="x", padx=16, pady=(0, 12))
+        self._uu_assist_target = tk.StringVar(value="")
+        entry = T.make_entry(target_row, self._uu_assist_target, width=26)
+        entry.pack(side="left", ipady=5)
+        T.make_button(target_row, "连接", self._uu_assist_connect, kind="primary", small=True).pack(side="left", padx=(10, 0))
+        T.make_label(partner, "最近连接", size=10, weight="bold", fg="#111827", bg="#FFFFFF").pack(anchor="w", padx=16, pady=(2, 6))
+        recent = tk.Frame(partner, bg="#FFFFFF")
+        recent.pack(fill="x", padx=16, pady=(0, 12))
+        history = [e for e in self.cfg.get("history", []) if isinstance(e, dict)][:8]
+        if history:
+            for idx, item in enumerate(history):
+                label = mask_address(f"{item.get('host')}:{item.get('port', DEFAULT_PORT)}")
+                chip = tk.Label(recent, text=label, fg="#4B5563", bg="#F7F8FA", font=T.font(8), padx=10, pady=4, cursor="hand2")
+                chip.grid(row=idx // 4, column=idx % 4, sticky="w", padx=(0, 8), pady=3)
+                chip.bind("<Button-1>", lambda _e, h=item.get("host"), p=item.get("port", DEFAULT_PORT): self._uu_assist_pick(h, p))
+        else:
+            T.make_label(recent, "暂无最近连接", size=8, fg="#9AA3B2", bg="#FFFFFF").pack(anchor="w")
+
+    def _uu_assist_pick(self, host, port) -> None:
+        if host:
+            self.ip_var.set(str(host))
+            self.port_var.set(str(port or DEFAULT_PORT))
+            self._uu_assist_target.set(f"{host}:{port or DEFAULT_PORT}")
+
+    def _uu_assist_connect(self) -> None:
+        value = self._uu_assist_target.get().strip()
+        if not value:
+            self._set_connect_status("请输入对方 IP 地址或 landesk:// 链接。", T.MUTED)
+            return
+        self.ip_var.set(value)
+        try:
+            self._on_connect()
+        except Exception:
+            pass
+
+    def _uu_toggle_assist_ip(self) -> None:
+        self._uu_assist_show_ip = not self._uu_assist_show_ip
+        if self._uu_assist_ip_label is not None:
+            text = self._uu_local_ip if self._uu_assist_show_ip else mask_address(self._uu_local_ip)
+            self._uu_assist_ip_label.configure(text=text)
+
+    def _uu_copy_assist_ip(self) -> None:
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(self._uu_local_ip)
+            self.root.update_idletasks()
+        except Exception:
+            pass
+        self._set_connect_status("本机地址已复制到剪贴板。", T.GREEN)
+
+    def _build_uu_favorites(self, page: tk.Frame) -> None:
+        wrap = T.ScrollableFrame(page, bg="#F5F6F8")
+        wrap.pack(fill="both", expand=True)
+        body = wrap.body
+        head = tk.Frame(body, bg="#F5F6F8")
+        head.pack(fill="x", padx=26, pady=(20, 10))
+        T.make_label(head, "收藏设备", size=16, weight="bold", fg="#111827", bg="#F5F6F8").pack(side="left")
+        T.make_button(head, "添加收藏设备", lambda: self._uu_show_page("all"), kind="secondary", small=True).pack(side="right")
+        favorites = [e for e in self.cfg.get("favorites", []) if isinstance(e, dict)]
+        if not favorites:
+            empty = self._uu_card(body)
+            empty.pack(fill="both", expand=True, padx=26, pady=(10, 20))
+            canvas = tk.Canvas(empty, height=230, bg="#FFFFFF", highlightthickness=0)
+            canvas.pack(fill="x", pady=(26, 0))
+            self._uu_draw_empty_folder(canvas)
+            T.make_label(empty, "暂无收藏", size=10, fg="#7C8494", bg="#FFFFFF").pack(pady=(0, 26))
+        else:
+            for item in favorites[:20]:
+                host = str(item.get("host") or "")
+                port = int(item.get("port") or DEFAULT_PORT)
+                card = self._uu_card(body)
+                card.pack(fill="x", padx=26, pady=4)
+                inner = tk.Frame(card, bg="#FFFFFF")
+                inner.pack(fill="x", padx=14, pady=10)
+                T.make_label(inner, f"★  {host}:{port}", size=10, weight="bold", fg="#111827", bg="#FFFFFF").pack(side="left")
+                T.make_button(inner, "连接", lambda h=host, p=port: self._uu_connect_host(h, p), kind="secondary", small=True).pack(side="right")
+
+    def _uu_draw_empty_folder(self, canvas: tk.Canvas) -> None:
+        canvas.delete("all")
+        canvas.create_polygon(100, 82, 142, 82, 154, 96, 228, 96, 228, 150, 100, 150, fill="#BFDDFF", outline="#A8CCFF", width=2)
+        canvas.create_polygon(112, 96, 214, 96, 214, 140, 112, 140, fill="#8DC4FF", outline="")
+        canvas.create_text(164, 117, text="★", fill="#FFFFFF", font=T.font(26, "bold"))
+        canvas.configure(scrollregion=(0, 0, 330, 170))
+
+    def _uu_connect_host(self, host: str, port) -> None:
+        self.ip_var.set(host)
+        self.port_var.set(str(port or DEFAULT_PORT))
+        self._uu_show_page("devices")
+        try:
+            self._on_connect()
+        except Exception:
+            pass
+
+    def _build_uu_settings(self, page: tk.Frame) -> None:
+        body = tk.Frame(page, bg="#F5F6F8")
+        body.pack(fill="both", expand=True)
+        self._uu_page_title(body, "设置")
+        tabs = tk.Frame(body, bg="#F5F6F8")
+        tabs.pack(fill="x", padx=26, pady=(0, 6))
+        self._uu_settings_tabs = {}
+        self._uu_settings_frames = {}
+        for key, label in (("general", "常规"), ("security", "安全"), ("keyboard", "键盘"), ("network", "网络")):
+            lbl = tk.Label(tabs, text=label, fg="#7C8494", bg="#F5F6F8", font=T.font(9), padx=4, pady=8, cursor="hand2")
+            lbl.pack(side="left", padx=(0, 22))
+            lbl.bind("<Button-1>", lambda _e, k=key: self._uu_set_settings_tab(k))
+            self._uu_settings_tabs[key] = lbl
+        tk.Frame(body, bg="#E7EAF0", height=1).pack(fill="x", padx=26)
+        self._uu_settings_host = tk.Frame(body, bg="#F5F6F8")
+        self._uu_settings_host.pack(fill="both", expand=True, padx=26, pady=(12, 18))
+        def make_panel(key: str) -> tk.Frame:
+            card = self._uu_card(self._uu_settings_host)
+            card.place(x=0, y=0, relwidth=1.0, relheight=1.0)
+            inner = T.ScrollableFrame(card, bg="#FFFFFF")
+            inner.pack(fill="both", expand=True)
+            self._uu_settings_frames[key] = card
+            return inner.body
+
+        general = make_panel("general")
+        for key, title, desc in (
+            ("autostart", "开机自动启动", "开机后自动启动蓝桁 LanDesk，便于随时被控。"),
+            ("prevent_sleep", "防止电脑休眠", "休眠将导致电脑无法远程控制（强烈推荐开启）。"),
+            ("audio", "远程音频回传", "允许控制端听取本机系统声音。"),
+            ("recording", "允许会话录制", "允许控制端录制远程会话。"),
+        ):
+            var = tk.BooleanVar(value=bool(self.cfg.get(key)))
+            self._uu_toggle_row(general, title, desc, var, command=self._uu_set_cfg_bool(key, var))
+        save_row = tk.Frame(general, bg="#FFFFFF")
+        save_row.pack(fill="x", padx=18, pady=(10, 12))
+        T.make_label(save_row, "移动设备传输文件存储路径", size=10, weight="bold", fg="#111827", bg="#FFFFFF").pack(anchor="w")
+        T.make_label(save_row, str(receive_dir()), size=8, fg="#7C8494", bg="#FFFFFF").pack(anchor="w", pady=(3, 0))
+
+        security = make_panel("security")
+        self._uu_toggle_row(security, "允许远程控制", "关闭后，新的连接只能观看，无法操作本机。", self.allow_control_var, command=self._on_allow_control_toggle)
+        for key, title, desc in (
+            ("require_approval", "连接前需要确认", "每次有人连接时在本机弹出确认提示。"),
+            ("tls", "TLS 加密", "使用 TLS 加密远程控制连接，未开启时仅适合局域网。"),
+            ("allow_multi_control", "允许多个控制端", "允许同时有多个控制端操作本机。"),
+        ):
+            var = tk.BooleanVar(value=bool(self.cfg.get(key)))
+            self._uu_toggle_row(security, title, desc, var, command=self._uu_set_cfg_bool(key, var))
+        pwcard = tk.Frame(security, bg="#FFFFFF")
+        pwcard.pack(fill="x", padx=18, pady=(8, 12))
+        T.make_label(pwcard, "访问密码 / 验证码", size=10, weight="bold", fg="#111827", bg="#FFFFFF").pack(anchor="w")
+        T.make_label(pwcard, "可留空；留空时局域网连接无需密码。", size=8, fg="#7C8494", bg="#FFFFFF").pack(anchor="w", pady=(3, 0))
+        T.make_button(pwcard, "更多安全设置（TOTP / 审批 / 权限）", self._open_host_settings, kind="secondary", small=True).pack(anchor="w", pady=(8, 0))
+
+        keyboard = make_panel("keyboard")
+        for key, title, desc in (
+            ("viewer_shortcuts_enabled", "启用远控快捷键", "允许在远程会话内使用菜单和断开快捷键。"),
+        ):
+            var = tk.BooleanVar(value=bool(self.cfg.get(key)))
+            self._uu_toggle_row(keyboard, title, desc, var, command=self._uu_set_cfg_bool(key, var))
+        shortcut_row = tk.Frame(keyboard, bg="#FFFFFF")
+        shortcut_row.pack(fill="x", padx=18, pady=(8, 12))
+        T.make_label(shortcut_row, f"打开菜单：{self.cfg.get('viewer_shortcut_menu', 'F10')}    断开连接：{self.cfg.get('viewer_shortcut_disconnect', 'Ctrl+Shift+Q')}", size=9, fg="#4B5563", bg="#FFFFFF").pack(anchor="w")
+
+        network = make_panel("network")
+        port_row = tk.Frame(network, bg="#FFFFFF")
+        port_row.pack(fill="x", padx=18, pady=12)
+        left = tk.Frame(port_row, bg="#FFFFFF")
+        left.pack(side="left")
+        T.make_label(left, "监听端口", size=10, weight="bold", fg="#111827", bg="#FFFFFF").pack(anchor="w")
+        T.make_label(left, "默认 8765；修改后需重启被控服务。", size=8, fg="#7C8494", bg="#FFFFFF").pack(anchor="w", pady=(3, 0))
+        T.make_entry(port_row, self.host_port_var, width=7).pack(side="right", ipady=4)
+        for key, title, desc in (
+            ("adaptive_bitrate", "自适应码率", "网络拥塞时自动降低帧率和码率，恢复后缓慢回升。"),
+            ("web_client", "网页控制端", "开启后可用浏览器访问本机。"),
+        ):
+            var = tk.BooleanVar(value=bool(self.cfg.get(key)))
+            self._uu_toggle_row(network, title, desc, var, command=self._uu_set_cfg_bool(key, var))
+        web_row = tk.Frame(network, bg="#FFFFFF")
+        web_row.pack(fill="x", padx=18, pady=(0, 12))
+        T.make_label(web_row, f"网页控制端端口：{self.cfg.get('web_port', 8767)}", size=9, fg="#4B5563", bg="#FFFFFF").pack(anchor="w")
+        T.make_button(web_row, "连接设置（编码 / 帧率 / 画质 / TLS）", self._open_client_settings, kind="secondary", small=True).pack(anchor="w", pady=(8, 0))
+        for panel in self._uu_settings_frames.values():
+            panel.place_forget()
+        self._uu_set_settings_tab("general")
+
+    def _uu_set_settings_tab(self, key: str) -> None:
+        for name, lbl in self._uu_settings_tabs.items():
+            active = name == key
+            lbl.configure(fg="#0A84FF" if active else "#7C8494", font=T.font(9, "bold" if active else "normal"))
+        for name, panel in self._uu_settings_frames.items():
+            if name == key:
+                panel.place(x=0, y=0, relwidth=1.0, relheight=1.0)
+                panel.lift()
+            else:
+                panel.place_forget()
+
     def _show_page(self, key: str) -> None:
         page = self._pages.get(key)
         if page is None:
@@ -737,6 +1439,10 @@ class LanDeskApp:
         if key == "history":
             self._refresh_devices_list()
             self._refresh_recent_menu()
+        if hasattr(self, "_uu_pages"):
+            mapped = {"public": "devices", "lan": "devices", "history": "all"}.get(key, key)
+            if mapped in self._uu_pages:
+                self._uu_show_page(mapped)
 
     def _build_connect_form(self, parent: tk.Frame, kind: str) -> None:
         card = T.make_card(parent)
@@ -2385,7 +3091,7 @@ class LanDeskApp:
         approval_var = toggle(sec, "新连接需要本机手动批准", "开启后，每次有新设备连接都会在本机弹窗询问，防止陌生人偷偷连接；无人值守时可能无法及时批准。", self.cfg.get("require_approval", False))
         tls_var = toggle(sec, "启用 TLS 加密", f"开启后画面、键盘、文件和剪贴板都会加密，{tls_advice}；首次连接会生成自签证书，速度略降，修改后需重启被控端生效。", self.cfg.get("tls", False))
         multi_var = toggle(sec, "允许多个控制端同时控制", "关闭时同一时间只允许一个控制端操作，其余自动降为仅观看，避免鼠标互相抢夺；开启后多个控制端可同时操作，但可能互相干扰。", self.cfg.get("allow_multi_control", False))
-        autostart_var = toggle(sec, "开机自动启动蓝桌", "开启后登录系统时自动启动蓝桌，适合长期被控的电脑；会占用少量内存，可在任务管理器关闭。", self.cfg.get("autostart", False))
+        autostart_var = toggle(sec, "开机自动启动蓝桌", "开启后在 Windows 开机时自动启动蓝桌，适合长期被控的电脑；会占用少量内存，可在任务管理器关闭。", self.cfg.get("autostart", False))
         fp = ""
         if self.server is not None:
             fp = self.server.cert_fingerprint

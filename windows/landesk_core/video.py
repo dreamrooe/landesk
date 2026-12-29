@@ -39,6 +39,18 @@ _DECODERS = {
 }
 
 
+class DecodedFrame:
+    __slots__ = ("array", "format")
+
+    def __init__(self, array, format: str = "rgb24"):
+        self.array = array
+        self.format = format
+
+    @property
+    def shape(self):
+        return self.array.shape
+
+
 class VideoEncoder:
     """Low-latency Annex B encoder with software/hardware fallback."""
 
@@ -53,6 +65,7 @@ class VideoEncoder:
         bitrate_kbps: int = 0,
         color_mode: str = "420",
         low_latency: bool = False,
+        input_format: Optional[str] = None,
     ):
         if not VIDEO_AVAILABLE:
             raise RuntimeError("PyAV/numpy is not available")
@@ -65,6 +78,7 @@ class VideoEncoder:
         self.bitrate_kbps = max(0, int(bitrate_kbps or 0))
         self.color_mode = "420" if self.codec == "av1" else ("444" if str(color_mode) == "444" else "420")
         self.low_latency = bool(low_latency)
+        self.input_format = input_format
         self.encoder_name = ""
         self._lock = threading.Lock()
         self._ctx = None
@@ -88,52 +102,66 @@ class VideoEncoder:
         if self.low_latency:
             gop = max(30, min(240, self.fps))
         options = {}
+        maxrate = max(0, int(self.bitrate_kbps or 0))
         if encoder_name == "libx264":
             options = {
-                "preset": "ultrafast",
+                "preset": "superfast",
                 "tune": "zerolatency",
                 "crf": str(self.crf),
                 "g": str(gop),
                 "bf": "0",
-                "x264-params": "repeat-headers=1",
+                "x264-params": "repeat-headers=1:rc-lookahead=0:sync-lookahead=0:sliced-threads=1",
             }
-            if self.low_latency:
-                options["x264-params"] = "repeat-headers=1:rc-lookahead=0:sync-lookahead=0:sliced-threads=1"
+            if maxrate:
+                options.pop("crf", None)
+                options["b"] = f"{maxrate}k"
+                options["maxrate"] = f"{maxrate}k"
+                options["bufsize"] = f"{max(500, maxrate)}k"
+                options["x264-params"] = options["x264-params"] + ":vbv-maxrate=%d:vbv-bufsize=%d" % (maxrate, max(500, maxrate))
             if self.color_mode == "444":
                 options["profile"] = "high444"
         elif encoder_name == "libx265":
-            x265_params = f"repeat-headers=1:bframes=0:keyint={gop}:min-keyint={gop}"
-            if self.low_latency:
-                x265_params += ":rc-lookahead=0"
+            x265_params = f"repeat-headers=1:bframes=0:keyint={gop}:min-keyint={gop}:rc-lookahead=0"
             options = {
-                "preset": "ultrafast",
+                "preset": "superfast",
                 "tune": "zerolatency",
                 "crf": str(self.crf),
                 "x265-params": x265_params,
             }
+            if maxrate:
+                options.pop("crf", None)
+                options["b"] = f"{maxrate}k"
+                options["maxrate"] = f"{maxrate}k"
+                options["bufsize"] = f"{max(500, maxrate)}k"
         elif encoder_name == "libsvtav1":
             options = {
-                "preset": "12",
+                "preset": "10",
                 "crf": str(self.crf),
                 "g": str(gop),
                 "svtav1-params": "pred-struct=1:la-depth=0",
             }
+            if maxrate:
+                options.pop("crf", None)
+                options["b"] = f"{maxrate}k"
+                options["maxrate"] = f"{maxrate}k"
         elif encoder_name.endswith("_nvenc"):
+            # p4 cannot keep up with 2.5K/4K at 120 fps; switch large frames to
+            # the fastest ULL preset while keeping p4 for 1080p and below.
+            preset = "p1" if self.width * self.height >= 2_200_000 else "p4"
             options = {
-                "preset": "p1",
+                "preset": preset,
                 "tune": "ull",
                 "zerolatency": "1",
                 "delay": "0",
                 "g": str(gop),
                 "bf": "0",
+                "rc-lookahead": "0",
             }
-            if self.low_latency:
-                options["rc-lookahead"] = "0"
-            if self.bitrate_kbps:
-                options["rc"] = "cbr"
-                options["b"] = f"{self.bitrate_kbps}k"
-                options["maxrate"] = f"{self.bitrate_kbps}k"
-                options["bufsize"] = f"{max(1000, self.bitrate_kbps)}k"
+            if maxrate:
+                options["rc"] = "vbr"
+                options["b"] = f"{maxrate}k"
+                options["maxrate"] = f"{maxrate}k"
+                options["bufsize"] = f"{max(500, maxrate)}k"
             else:
                 options["rc"] = "constqp"
                 options["qp"] = str(max(1, min(51, self.crf)))
@@ -160,6 +188,29 @@ class VideoEncoder:
                 last_error = exc
                 self._ctx = None
         raise RuntimeError(f"no video encoder available: {last_error}")
+
+    def _make_video_frame(self, frame):
+        if np is None:
+            raise RuntimeError("numpy is not available")
+        arr = frame
+        if hasattr(arr, "shape") and len(arr.shape) == 3:
+            channels = arr.shape[2]
+            fmt = self.input_format
+            if fmt is None:
+                fmt = "bgra" if channels == 4 else "rgb24"
+            if not arr.flags["C_CONTIGUOUS"]:
+                arr = np.ascontiguousarray(arr)
+            return av.VideoFrame.from_numpy_buffer(arr, format=fmt)
+        return av.VideoFrame.from_image(arr)
+
+    def set_bitrate(self, bitrate_kbps: int) -> None:
+        value = max(0, int(bitrate_kbps or 0))
+        with self._lock:
+            if value == self.bitrate_kbps:
+                return
+            self.bitrate_kbps = value
+            self._open()
+            self._force_keyframe = True
 
     def force_keyframe(self) -> None:
         with self._lock:
@@ -189,11 +240,20 @@ class VideoEncoder:
                 self.width = max(2, int(width))
                 self.height = max(2, int(height))
                 self._open()
-            if self._force_keyframe:
-                self._ctx = None
-                self._open()
+            force = self._force_keyframe
+            # Keep the encoder context alive: forcing an IDR frame avoids a
+            # full NVENC/x264 reconfiguration and the resulting stall.
+            frame = self._make_video_frame(frame_rgb)
+            target_fmt = self._pix_fmt()
+            if frame.format.name != target_fmt:
+                frame = frame.reformat(format=target_fmt)
+            if force:
+                try:
+                    frame.pict_type = "I"
+                except Exception:
+                    self._ctx = None
+                    self._open()
                 self._force_keyframe = False
-            frame = av.VideoFrame.from_numpy_buffer(np.ascontiguousarray(frame_rgb), format="rgb24")
             frame.pts = self._pts
             self._pts += 1
             packets = self._ctx.encode(frame)
@@ -223,6 +283,16 @@ class VideoDecoder:
         self._lock = threading.Lock()
 
     def decode(self, payload: bytes):
+        images = []
+        for array in self.decode_arrays(payload):
+            try:
+                from PIL import Image
+                images.append(Image.fromarray(array))
+            except Exception:
+                pass
+        return images
+
+    def decode_arrays(self, payload: bytes, fit=None):
         if not payload:
             return []
         with self._lock:
@@ -240,9 +310,24 @@ class VideoDecoder:
             images = []
             for frame in frames:
                 try:
-                    images.append(frame.to_image())
+                    if fit is not None:
+                        cw, ch, fullscreen = fit
+                        iw, ih = frame.width, frame.height
+                        scale = max(cw / float(iw), ch / float(ih)) if fullscreen else min(cw / float(iw), ch / float(ih))
+                        dw = max(1, int(iw * scale))
+                        dh = max(1, int(ih * scale))
+                        arr = frame.reformat(width=dw, height=dh, format="bgra").to_ndarray()
+                        if not arr.flags["C_CONTIGUOUS"]:
+                            arr = arr.copy()
+                        images.append(DecodedFrame(arr, "bgra"))
+                    else:
+                        arr = frame.reformat(width=frame.width, height=frame.height, format="rgb24").to_ndarray()
+                        images.append(arr)
                 except Exception:
-                    pass
+                    try:
+                        images.append(frame.to_image())
+                    except Exception:
+                        pass
             return images
 
     def close(self) -> None:

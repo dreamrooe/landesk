@@ -7,7 +7,11 @@ advertises local network addresses.
 
 from __future__ import annotations
 
+import os
+
 EDITION = "public"
+if os.environ.get("LANDESK_EDITION") in ("public", "lan"):
+    EDITION = os.environ["LANDESK_EDITION"]
 IS_PUBLIC = EDITION == "public"
 IS_LAN = EDITION == "lan"
 SUPPORTS_PUBLIC_IPV6 = IS_PUBLIC

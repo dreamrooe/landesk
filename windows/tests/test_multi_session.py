@@ -113,21 +113,21 @@ def main():
         app._on_connect()
         assert pump(lambda: app.viewer is not None, 8), "first viewer did not open"
         viewer = app.viewer
-        assert pump(lambda: bool(viewer.canvas.find_withtag("frame")), 5), "first frame missing"
+        assert pump(lambda: viewer._render_done > 0 or bool(viewer.canvas.find_withtag("frame")), 5), "first frame missing"
         assert viewer.toolbar.cget("bg") == "#F2F3F5", "viewer chrome is not UU light strip style"
         assert viewer.control_btn.cget("bg") == "#007AFF", "control center button is not prominent blue style"
 
         app.connect_to("127.0.0.1", ports[1], "control")
         assert pump(lambda: len(viewer._panes) == 2, 8), "second session did not open"
         assert pump(lambda: viewer._active.host_name == "PC-B", 3), viewer._active.host_name
-        assert pump(lambda: bool(viewer.canvas.find_withtag("frame")), 5), "second frame missing"
+        assert pump(lambda: viewer._render_done > 0 or bool(viewer.canvas.find_withtag("frame")), 5), "second frame missing"
         assert len(viewer._tabs) == 2
         pane_a, pane_b = viewer._panes[0], viewer._panes[1]
         assert pane_a.host_name == "PC-A" and pane_b.host_name == "PC-B"
 
         viewer._activate(pane_a)
         assert pump(lambda: viewer._active is pane_a, 2)
-        assert pump(lambda: bool(viewer.canvas.find_withtag("frame")), 5), "first frame missing after switch"
+        assert pump(lambda: viewer._render_done > 0 or bool(viewer.canvas.find_withtag("frame")), 5), "first frame missing after switch"
         assert app.client is pane_a.client
 
         viewer._close_pane(pane_b)

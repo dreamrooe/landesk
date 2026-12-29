@@ -37,16 +37,19 @@ from .protocol import (
 from .security import SessionRecorder
 from .winapi import (
     LowLevelKeyboardHook,
+    NativeVideoSurface,
     ensure_taskbar_window,
     get_clipboard_image,
     get_clipboard_text,
     get_toplevel_hwnd,
     is_key_down,
     minimize_window_native,
+    make_canvas_transparent,
     move_window_native,
     raise_window_topmost,
     set_clipboard_image,
     set_clipboard_text,
+    set_timer_resolution,
     set_window_corner_preference,
     set_window_topmost,
 )
@@ -285,7 +288,12 @@ def _format_size(size: int) -> str:
 
 
 class SessionPane:
+    _timer_boosted = False
+
     def __init__(self, shell, client, info: dict):
+        if not SessionPane._timer_boosted:
+            SessionPane._timer_boosted = True
+            set_timer_resolution(1)
         self.shell = shell
         self.app = shell.app
         self.client = client
@@ -331,6 +339,15 @@ class SessionPane:
 
         self._frame_queue: queue.Queue = queue.Queue(maxsize=2)
         self._event_queue: queue.Queue = queue.Queue()
+        self._render_cond = threading.Condition()
+        self._render_input = None
+        self._render_ready = None
+        self._render_stop = threading.Event()
+        self._render_thread: Optional[threading.Thread] = None
+        self._render_done = 0
+        self._render_error = ""
+        self._render_last_at = 0.0
+        self._render_max_gap_ms = 0.0
         self._last_jpeg: Optional[bytes] = None
         self._decoded_payload = None
         self._decoded_image = None
@@ -354,11 +371,14 @@ class SessionPane:
         self._last_gamepad_state: Optional[tuple] = None
         self._xinput = XInputReader()
         self._net_fps = 0.0
+        self._net_capture_fps = 0.0
+        self._net_encoded_fps = 0.0
         self._net_kbps = 0.0
         self._net_dropped = 0
         self._net_target_fps = self.fps
         self._net_quality = self.quality
         self._net_unstable_count = 0
+        self._net_encoder = str(info.get("encoder_name") or "")
         self._net_quality_prompted = False
         self._net_panel_visible = False
         self._net_panel_after = None
@@ -410,6 +430,15 @@ class SessionPane:
         self.status.pack(fill="x", side="bottom")
         self._create_fs_controls()
         self._build_net_panel()
+        self._native_video = None
+        try:
+            canvas_hwnd = int(self.canvas.winfo_id())
+            make_canvas_transparent(canvas_hwnd, 0)
+            surface = NativeVideoSurface(int(self.win.winfo_id()), canvas_hwnd, 16, 16)
+            if surface.hwnd:
+                self._native_video = surface
+        except Exception:
+            self._native_video = None
         self._update_mode_ui()
         self._set_status(self._default_hint(), T.MUTED)
         self.win.after(250, lambda: self._show_net_panel(5000))
@@ -428,8 +457,9 @@ class SessionPane:
         self.canvas.bind("<MouseWheel>", self._on_wheel)
         self.canvas.bind("<FocusOut>", lambda _e: self._release_inputs())
         self._setup_dnd()
+        self._start_render_worker()
         self.win.after(80, self._focus_canvas)
-        self.win.after(15, self._poll)
+        self.win.after(4, self._poll)
         self.win.after(500, self._poll_clipboard)
 
     # ------------------------------------------------------------------- UI
@@ -494,7 +524,7 @@ class SessionPane:
         self._add_control_row(body, "window", "▢", "窗口", "", lambda: self._open_control_submenu("window", self._window_menu_items()), chevron=True)
         self._add_control_row(body, "sound", "♪", "声音", "", lambda: self._open_control_submenu("sound", self._sound_menu_items()), chevron=True)
         self._add_control_row(body, "security", "⛨", "安全", "", lambda: self._open_control_submenu("security", self._security_menu_items()), chevron=True)
-        self._add_control_row(body, "peripheral", "⌨", "外设", "", lambda: self._open_control_submenu("peripheral", self._peripheral_menu_items()), chevron=True)
+        self._add_control_row(body, "peripheral", "⌨", "键鼠", "", lambda: self._open_control_submenu("peripheral", self._peripheral_menu_items()), chevron=True)
         self._add_control_row(body, "tools", "⚙", "工具", "", lambda: self._open_control_submenu("tools", self._tools_menu_items()), chevron=True)
         self._add_control_row(body, "more", "⋯", "更多", "", lambda: self._open_control_submenu("more", self._more_menu_items()), chevron=True)
         self._add_control_separator(body)
@@ -1134,7 +1164,13 @@ class SessionPane:
     def _net_panel_text(self) -> str:
         mbps = self._net_kbps * 8.0 / 1024.0
         quality = _QUALITY_SHORT.get(self._net_quality, self._net_quality)
-        return f"{self._net_fps:.0f} fps\n{mbps:.1f} Mbps\n{self._latency_ms:.0f} ms\n丢帧 {self._net_dropped}\n画质 {quality}"
+        encoder = self._net_encoder or "未命名"
+        return (
+            f"接收 {self._net_fps:.0f} fps\n"
+            f"编码 {self._net_encoded_fps:.0f} · 采集 {self._net_capture_fps:.0f} fps\n"
+            f"{mbps:.1f} Mbps\n{self._latency_ms:.0f} ms · 丢帧 {self._net_dropped}\n"
+            f"画质 {quality} · {encoder}"
+        )
 
     def _draw_net_text(self, x: float, y: float, text: str, fill: str, font, anchor: str = "se", justify: str = "left") -> None:
         try:
@@ -1455,6 +1491,211 @@ class SessionPane:
         self._event_queue.put((kind, args))
 
     # ------------------------------------------------------------------ poll
+    def _start_render_worker(self) -> None:
+        if self._render_thread is not None and self._render_thread.is_alive():
+            return
+        self._render_stop.clear()
+        self._render_thread = threading.Thread(target=self._render_loop, name="LanDeskRender", daemon=True)
+        self._render_thread.start()
+
+    def _stop_render_worker(self) -> None:
+        self._render_stop.set()
+        with self._render_cond:
+            self._render_input = None
+            self._render_cond.notify_all()
+        thread = self._render_thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=1.0)
+        self._render_thread = None
+
+    def _submit_render(self, payload) -> None:
+        cw = max(1, self.canvas.winfo_width())
+        ch = max(1, self.canvas.winfo_height())
+        if cw <= 1 or ch <= 1:
+            return
+        with self._render_cond:
+            self._render_input = (payload, cw, ch, bool(self._fullscreen))
+            self._render_cond.notify()
+
+    @staticmethod
+    def _swscale_bgr(array, dw: int, dh: int, fmt: str = "rgb24"):
+        import av as _av
+        if array is None:
+            return None
+        try:
+            frame = _av.VideoFrame.from_numpy_buffer(array, format=fmt)
+            frame = frame.reformat(width=dw, height=dh, format="bgra")
+            arr = frame.to_ndarray()
+            return arr if arr.flags["C_CONTIGUOUS"] else arr.copy()
+        except Exception:
+            return None
+
+    def _render_loop(self) -> None:
+        from PIL import Image as _Image
+        try:
+            import numpy as _np
+            import simplejpeg as _simplejpeg
+        except Exception:
+            _np = None
+            _simplejpeg = None
+        while not self._render_stop.is_set():
+            with self._render_cond:
+                while self._render_input is None and not self._render_stop.is_set():
+                    self._render_cond.wait(0.2)
+                if self._render_stop.is_set():
+                    return
+                payload, cw, ch, fullscreen = self._render_input
+                self._render_input = None
+            try:
+                array = None
+                array_fmt = "rgb24"
+                if hasattr(payload, "array"):
+                    array = payload.array
+                    array_fmt = getattr(payload, "format", "rgb24")
+                elif hasattr(payload, "shape"):
+                    array = payload
+                elif isinstance(payload, _Image.Image):
+                    array = _np.asarray(payload.convert("RGB")) if _np is not None else None
+                else:
+                    if _simplejpeg is not None and _np is not None:
+                        decode_w = max(cw, ch)
+                        decode_h = max(cw, ch)
+                        array = _simplejpeg.decode_jpeg(
+                            payload,
+                            colorspace="BGRA",
+                            fastdct=True,
+                            fastupsample=True,
+                            min_width=decode_w,
+                            min_height=decode_h,
+                        )
+                        array_fmt = "bgra"
+                    else:
+                        image = _Image.open(io.BytesIO(payload))
+                        image.draft("RGB", (cw, ch))
+                        array = _np.asarray(image.convert("RGB")) if _np is not None else None
+                        if array is None:
+                            iw, ih = image.size
+                            scale = max(cw / float(iw), ch / float(ih)) if fullscreen else min(cw / float(iw), ch / float(ih))
+                            dw = max(1, int(iw * scale))
+                            dh = max(1, int(ih * scale))
+                            image = image.resize((dw, dh), _Image.Resampling.BILINEAR)
+                            ox = (cw - dw) // 2
+                            oy = (ch - dh) // 2
+                            with self._render_cond:
+                                self._render_ready = (image, dw, dh, ox, oy)
+                            continue
+                if array is None:
+                    continue
+                ih, iw = array.shape[:2]
+                if iw <= 0 or ih <= 0:
+                    continue
+                scale = max(cw / float(iw), ch / float(ih)) if fullscreen else min(cw / float(iw), ch / float(ih))
+                dw = max(1, int(iw * scale))
+                dh = max(1, int(ih * scale))
+                if (dw, dh) == (iw, ih):
+                    bgra = array if array.flags["C_CONTIGUOUS"] else array.copy()
+                else:
+                    bgra = self._swscale_bgr(array, dw, dh, array_fmt)
+                native = getattr(self, "_native_video", None)
+                if native is not None and getattr(native, "hwnd", None) and bgra is not None and bgra.ndim == 3 and bgra.shape[2] == 4:
+                    ox = (cw - dw) // 2
+                    oy = (ch - dh) // 2
+                    with self._render_cond:
+                        self._render_ready = ("native", bgra, dw, dh, ox, oy)
+                    continue
+                if bgra is None:
+                    if array_fmt in ("bgr24", "bgra"):
+                        image = _Image.fromarray(array[:, :, 2::-1] if array.shape[2] == 3 else array[:, :, 2::-1])
+                    else:
+                        image = _Image.fromarray(array)
+                    if (dw, dh) != (iw, ih):
+                        image = image.resize((dw, dh), _Image.Resampling.BILINEAR)
+                else:
+                    image = _Image.frombuffer("RGB", (dw, dh), bgra, "raw", "BGRX", 0, 1)
+                ox = (cw - dw) // 2
+                oy = (ch - dh) // 2
+                with self._render_cond:
+                    self._render_ready = (image, dw, dh, ox, oy)
+            except Exception as exc:
+                import traceback
+                self._render_error = traceback.format_exc(limit=3)
+
+    def _present_native(self, bgra, dw, dh, ox, oy) -> None:
+        native = getattr(self, "_native_video", None)
+        if native is None or not getattr(native, "hwnd", None):
+            return
+        try:
+            native.present(bgra)
+        except Exception:
+            pass
+        self._display_rect = (ox, oy, dw, dh)
+        if self._placeholder_visible:
+            self.canvas.delete("placeholder")
+            self._placeholder_visible = False
+        now = time.perf_counter()
+        if self._render_last_at:
+            gap = (now - self._render_last_at) * 1000.0
+            if gap > self._render_max_gap_ms:
+                self._render_max_gap_ms = gap
+        self._render_last_at = now
+        self._render_done += 1
+
+    def _sync_native_video(self) -> None:
+        native = getattr(self, "_native_video", None)
+        if native is None or not getattr(native, "hwnd", None):
+            return
+        try:
+            x = self.canvas.winfo_x()
+            y = self.canvas.winfo_y()
+            w = self.canvas.winfo_width()
+            h = self.canvas.winfo_height()
+            native.place(x, y, w, h)
+        except Exception:
+            pass
+
+    def _present_image(self, image, dw, dh, ox, oy) -> None:
+        self._last_frame_size = image.size
+        if self._recorder is not None:
+            try:
+                self._recorder.add_frame(image)
+            except Exception:
+                pass
+        try:
+            if self._photo is not None and self._photo.width() == dw and self._photo.height() == dh and hasattr(self._photo, "paste"):
+                self._photo.paste(image)
+                photo = self._photo
+            else:
+                photo = ImageTk.PhotoImage(image)
+                self._photo = photo
+        except tk.TclError:
+            return
+        if self._placeholder_visible:
+            self.canvas.delete("placeholder")
+            self._placeholder_visible = False
+        key = (dw, dh, ox, oy)
+        try:
+            if self._frame_item is None or not self.canvas.type(self._frame_item):
+                self.canvas.delete("frame")
+                self._frame_item = self.canvas.create_image(ox, oy, anchor="nw", image=photo, tags="frame")
+                self._frame_key = key
+                self._frame_photo = photo
+            elif getattr(self, "_frame_key", None) != key or getattr(self, "_frame_photo", None) is not photo:
+                self.canvas.itemconfigure(self._frame_item, image=photo)
+                self.canvas.coords(self._frame_item, ox, oy)
+                self._frame_key = key
+                self._frame_photo = photo
+        except tk.TclError:
+            self._frame_item = None
+            return
+        self._display_rect = (ox, oy, dw, dh)
+        now = time.perf_counter()
+        if self._render_last_at:
+            gap = (now - self._render_last_at) * 1000.0
+            if gap > self._render_max_gap_ms:
+                self._render_max_gap_ms = gap
+        self._render_last_at = now
+        self._render_done += 1
+
     def _poll(self) -> None:
         if self._closed:
             return
@@ -1472,13 +1713,30 @@ class SessionPane:
                 latest = self._frame_queue.get_nowait()
         except queue.Empty:
             pass
+        moving = bool(getattr(self.shell, "_moving", False) or getattr(self.shell, "_resizing", False))
         if latest is not None:
             payload, _width, _height, _seq = latest
             self._last_jpeg = payload
-            moving = bool(getattr(self.shell, "_moving", False) or getattr(self.shell, "_resizing", False))
             if not moving and self._resize_after is None and self.canvas.winfo_width() > 1 and self.canvas.winfo_height() > 1:
-                self._render_jpeg(payload)
-        self._poll_after = self.win.after(15, self._poll)
+                self._submit_render(payload)
+        ready = None
+        with self._render_cond:
+            if self._render_ready is not None:
+                ready = self._render_ready
+                self._render_ready = None
+        presented = False
+        if ready is not None and not moving:
+            if isinstance(ready, tuple) and ready and ready[0] == "native":
+                _tag, bgra, dw, dh, ox, oy = ready
+                self._present_native(bgra, dw, dh, ox, oy)
+            else:
+                image, dw, dh, ox, oy = ready
+                self._present_image(image, dw, dh, ox, oy)
+            presented = True
+        if presented:
+            self._poll_after = self.win.after(1, self._poll)
+        else:
+            self._poll_after = self.win.after(4, self._poll)
 
     def _handle_event(self, kind: str, *args) -> None:
         if kind == "stats":
@@ -1492,8 +1750,18 @@ class SessionPane:
         elif kind == "host_stats":
             payload = args[0] if args else {}
             if isinstance(payload, dict):
+                encoder_name = str(payload.get("encoder_name") or "")
+                if encoder_name:
+                    self._net_encoder = encoder_name
                 try:
                     self._net_target_fps = int(payload.get("target_fps") or self._net_target_fps)
+                except (TypeError, ValueError):
+                    pass
+                try:
+                    if payload.get("capture_fps") is not None:
+                        self._net_capture_fps = float(payload.get("capture_fps") or 0.0)
+                    if payload.get("encoded_fps") is not None:
+                        self._net_encoded_fps = float(payload.get("encoded_fps") or 0.0)
                 except (TypeError, ValueError):
                     pass
                 try:
@@ -1672,8 +1940,14 @@ class SessionPane:
     def _on_canvas_configure(self, _event=None) -> None:
         if self._closed:
             return
+        if hasattr(self, "_sync_native_video"):
+            self._sync_native_video()
         if getattr(self.shell, "_moving", False) or getattr(self.shell, "_resizing", False):
             return
+        try:
+            self.client.set_display_size(self.canvas.winfo_width(), self.canvas.winfo_height(), bool(self._fullscreen))
+        except Exception:
+            pass
         self._place_net_panel()
         if self._last_jpeg is None:
             self._draw_placeholder()
@@ -1705,6 +1979,14 @@ class SessionPane:
         self._placeholder_visible = True
 
     def _decode_frame(self, payload):
+        array = payload.array if hasattr(payload, "array") else payload
+        if hasattr(array, "shape"):
+            if getattr(array, "ndim", 0) == 3 and array.shape[2] == 4:
+                if getattr(payload, "format", "") == "bgra":
+                    array = array[:, :, [2, 1, 0]]
+                else:
+                    array = array[:, :, :3]
+            return Image.fromarray(array)
         if isinstance(payload, Image.Image):
             return payload.convert("RGB")
         if payload is self._decoded_payload and self._decoded_image is not None:
@@ -1726,42 +2008,12 @@ class SessionPane:
         iw, ih = image.size
         if iw <= 0 or ih <= 0:
             return
-        self._last_frame_size = (iw, ih)
-        if self._recorder is not None:
-            try:
-                self._recorder.add_frame(image)
-            except Exception:
-                pass
         scale = max(cw / float(iw), ch / float(ih)) if self._fullscreen else min(cw / float(iw), ch / float(ih))
         dw = max(1, int(iw * scale))
         dh = max(1, int(ih * scale))
         if (dw, dh) != (iw, ih):
             image = image.resize((dw, dh), Image.Resampling.BILINEAR)
-        try:
-            photo = ImageTk.PhotoImage(image)
-        except tk.TclError:
-            return
-        self._photo = photo
-        if self._placeholder_visible:
-            self.canvas.delete("placeholder")
-            self._placeholder_visible = False
-        ox = (cw - dw) // 2
-        oy = (ch - dh) // 2
-        try:
-            if self._frame_item is None or not self.canvas.type(self._frame_item):
-                self.canvas.delete("frame")
-                self._frame_item = self.canvas.create_image(ox, oy, anchor="nw", image=photo, tags="frame")
-            else:
-                self.canvas.itemconfigure(self._frame_item, image=photo)
-                self.canvas.coords(self._frame_item, ox, oy)
-        except tk.TclError:
-            self._frame_item = None
-            return
-        try:
-            self.canvas.tag_raise("netinfo")
-        except tk.TclError:
-            pass
-        self._display_rect = (ox, oy, dw, dh)
+        self._present_image(image, dw, dh, (cw - dw) // 2, (ch - dh) // 2)
 
     # ------------------------------------------------------------------ input
     def _norm(self, event) -> Optional[tuple[float, float]]:
@@ -2966,6 +3218,14 @@ class SessionPane:
         self._cancel_fs_collapse()
         self._stop_fs_keyboard_hook()
         self._stop_gamepad_poll()
+        self._stop_render_worker()
+        native = getattr(self, "_native_video", None)
+        if native is not None:
+            try:
+                native.destroy()
+            except Exception:
+                pass
+            self._native_video = None
         for after_id in (self._poll_after, self._toast_after, self._resize_after, self._clipboard_after, self._gamepad_poll_after, self._net_panel_after):
             if after_id is not None:
                 try:
