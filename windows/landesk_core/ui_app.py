@@ -337,7 +337,7 @@ class LanDeskApp:
                 logo_widget = None
         title_col = tk.Frame(self.topbar, bg="#FFFFFF")
         title_col.pack(side="left", pady=3)
-        title_label = T.make_label(title_col, "蓝桁 LanDesk", size=12, weight="bold", fg=T.TEXT, bg="#FFFFFF")
+        title_label = T.make_label(title_col, "蓝桌 LanDesk", size=12, weight="bold", fg=T.TEXT, bg="#FFFFFF")
         title_label.pack(anchor="w")
         tagline_label = T.make_label(title_col, "局域网远控 · 远程协助 · 手机控制端", size=8, fg=T.MUTED, bg="#FFFFFF")
         tagline_label.pack(anchor="w", pady=(0, 0))
@@ -830,7 +830,7 @@ class LanDeskApp:
                 tk.Label(brand, image=self._uu_logo, bg="#FFFFFF").pack(side="left", padx=(0, 8))
             except Exception:
                 pass
-        T.make_label(brand, "蓝桁 LanDesk", size=11, weight="bold", fg="#1C1C1E", bg="#FFFFFF").pack(side="left")
+        T.make_label(brand, "蓝桌 LanDesk", size=11, weight="bold", fg="#1C1C1E", bg="#FFFFFF").pack(side="left")
 
         def section(text: str) -> None:
             T.make_label(parent, text, size=8, fg="#9AA3B2", bg="#FFFFFF").pack(anchor="w", padx=18, pady=(12, 4))
@@ -1042,7 +1042,7 @@ class LanDeskApp:
         col = tk.Frame(inner, bg="#FFFFFF")
         col.pack(side="left", fill="x", expand=True)
         T.make_label(col, "添加你的其他设备", size=10, weight="bold", fg="#111827", bg="#FFFFFF").pack(anchor="w")
-        T.make_label(col, "在另一台设备打开蓝桁 LanDesk，输入本机 IP 地址和端口即可直连，无需注册账号。", size=8, fg="#7C8494", bg="#FFFFFF").pack(anchor="w", pady=(3, 6))
+        T.make_label(col, "在另一台设备打开蓝桌 LanDesk，输入本机 IP 地址和端口即可直连，无需注册账号。", size=8, fg="#7C8494", bg="#FFFFFF").pack(anchor="w", pady=(3, 6))
         T.make_button(col, "如何添加设备", lambda: self._set_connect_status("输入对方电脑的 IP 和端口，点击“连接”即可。", T.MUTED), kind="secondary", small=True).pack(anchor="w")
 
         T.make_label(body, "▾  电脑", size=10, weight="bold", fg="#111827", bg="#F5F6F8").pack(anchor="w", padx=28, pady=(8, 6))
@@ -1359,7 +1359,7 @@ class LanDeskApp:
 
         general = make_panel("general")
         for key, title, desc in (
-            ("autostart", "开机自动启动", "开机后自动启动蓝桁 LanDesk，便于随时被控。"),
+            ("autostart", "开机自动启动", "开机后自动启动蓝桌 LanDesk，便于随时被控。"),
             ("prevent_sleep", "防止电脑休眠", "休眠将导致电脑无法远程控制（强烈推荐开启）。"),
             ("audio", "远程音频回传", "允许控制端听取本机系统声音。"),
             ("recording", "允许会话录制", "允许控制端录制远程会话。"),

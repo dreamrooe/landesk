@@ -143,7 +143,7 @@ class MacApp:
         top = tk.Frame(self.root, bg="#FFFFFF", height=48)
         top.pack(fill="x")
         top.pack_propagate(False)
-        self._label(top, f"蓝桁 {APP_NAME}", 14, True, "#1C1C1E", "#FFFFFF").pack(side="left", padx=18, pady=10)
+        self._label(top, f"蓝桌 {APP_NAME}", 14, True, "#1C1C1E", "#FFFFFF").pack(side="left", padx=18, pady=10)
         self.top_status = self._label(top, f"v{VERSION} · macOS 预览版", 9, False, "#8E8E93", "#FFFFFF")
         self.top_status.pack(side="right", padx=18)
 
@@ -173,7 +173,7 @@ class MacApp:
     def _build_sidebar(self, parent):
         brand = tk.Frame(parent, bg="#FFFFFF")
         brand.pack(fill="x", padx=16, pady=(18, 12))
-        self._label(brand, f"蓝桁 {APP_NAME}", 14, True, "#1C1C1E", "#FFFFFF").pack(anchor="w")
+        self._label(brand, f"蓝桌 {APP_NAME}", 14, True, "#1C1C1E", "#FFFFFF").pack(anchor="w")
         self._label(brand, "IP 直连 · 无云账号", 9, False, "#8E8E93", "#FFFFFF").pack(anchor="w", pady=(3, 0))
 
         self._label(parent, "设备", 9, False, "#9AA3B2", "#FFFFFF").pack(anchor="w", padx=18, pady=(16, 4))
@@ -660,7 +660,7 @@ class RemoteViewer(tk.Toplevel):
         self._setting_clipboard = False
         self._mode = "control"
         self._address_shown = False
-        self.title(f"蓝桁 {APP_NAME} · {self.host_name}")
+        self.title(f"蓝桌 {APP_NAME} · {self.host_name}")
         self.geometry("1180x760")
         self.configure(bg="#000000")
         self.protocol("WM_DELETE_WINDOW", self.close)
@@ -806,7 +806,7 @@ class RemoteViewer(tk.Toplevel):
             self._mode = str(info.get("mode") or "control")
             self.host_label.configure(text=self.host_name)
             self._update_mode_badge()
-            self.title(f"蓝桁 {APP_NAME} · {self.host_name}")
+            self.title(f"蓝桌 {APP_NAME} · {self.host_name}")
         elif kind == "connect_error":
             self._mode_badge.configure(text="连接失败", bg="#FF3B30")
             self.stats_label.configure(text=str(item[1]))
