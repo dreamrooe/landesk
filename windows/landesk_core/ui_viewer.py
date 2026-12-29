@@ -1625,6 +1625,7 @@ class SessionPane:
         if native is None or not getattr(native, "hwnd", None):
             return
         try:
+            native.place(ox, oy, dw, dh)
             native.present(bgra)
         except Exception:
             pass
