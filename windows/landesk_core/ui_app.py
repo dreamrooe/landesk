@@ -1170,8 +1170,9 @@ class LanDeskApp:
         head.pack(fill="x", padx=16, pady=(12, 4))
         T.make_label(head, "本设备", size=11, weight="bold", fg="#111827", bg="#FFFFFF").pack(side="left")
         T.make_label(head, "允许他人远程协助", size=9, fg="#7C8494", bg="#FFFFFF").pack(side="right", padx=(0, 8))
+        self._uu_assist_enabled = tk.BooleanVar(value=bool(self.host_running))
         try:
-            T.ToggleSwitch(head, self.allow_control_var, command=self._on_allow_control_toggle, bg="#FFFFFF").pack(side="right")
+            T.ToggleSwitch(head, self._uu_assist_enabled, command=self._uu_toggle_assist_host, bg="#FFFFFF").pack(side="right")
         except Exception:
             pass
         info = tk.Frame(card, bg="#FFFFFF")
@@ -1247,6 +1248,15 @@ class LanDeskApp:
                 chip.bind("<Button-1>", lambda _e, h=item.get("host"), p=item.get("port", DEFAULT_PORT): self._uu_assist_pick(h, p))
         else:
             T.make_label(recent, "暂无最近连接", size=8, fg="#9AA3B2", bg="#FFFFFF").pack(anchor="w")
+
+    def _uu_toggle_assist_host(self) -> None:
+        want = bool(self._uu_assist_enabled.get())
+        if want != bool(self.host_running):
+            self._on_host_toggle()
+        try:
+            self._uu_assist_enabled.set(bool(self.host_running))
+        except tk.TclError:
+            pass
 
     def _uu_assist_pick(self, host, port) -> None:
         if host:
@@ -2074,6 +2084,13 @@ class LanDeskApp:
         self._refresh_clients_ui()
 
     def _refresh_host_status(self) -> None:
+        assist_var = getattr(self, "_uu_assist_enabled", None)
+        if assist_var is not None:
+            try:
+                assist_var.set(bool(self.host_running))
+            except tk.TclError:
+                pass
+
         def set_status(text: str, fg: str) -> None:
             label = getattr(self, "host_status_label", None)
             if label is not None:
