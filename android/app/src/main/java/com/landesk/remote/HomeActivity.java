@@ -2,6 +2,9 @@ package com.landesk.remote;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
@@ -67,6 +70,7 @@ public class HomeActivity extends Activity implements RemoteSession.Listener {
     private boolean resumed = false;
     private boolean hasTouchscreen = true;
     private int selectedFps = Protocol.DEFAULT_FPS;
+    private boolean pendingOpenFiles = false;
 
     private final Runnable discoveryRunnable = new Runnable() {
         @Override
@@ -207,6 +211,26 @@ public class HomeActivity extends Activity implements RemoteSession.Listener {
     }
 
     @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent == null) return;
+        String ip = intent.getStringExtra("connect_ip");
+        if (ip == null || ip.trim().isEmpty()) return;
+        etIp.setText(ip.trim());
+        etPort.setText(String.valueOf(intent.getIntExtra("connect_port", Protocol.DEFAULT_PORT)));
+        String mode = intent.getStringExtra("connect_mode");
+        if ("view".equals(mode)) {
+            rbView.setChecked(true);
+        } else {
+            rbControl.setChecked(true);
+        }
+        pendingOpenFiles = intent.getBooleanExtra("open_files", false);
+        selectTab(0);
+        handler.postDelayed(this::attemptConnect, 250);
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         resumed = true;
@@ -333,24 +357,7 @@ public class HomeActivity extends Activity implements RemoteSession.Listener {
         LayoutInflater inflater = LayoutInflater.from(this);
         for (final Discovery.Host host : hosts) {
             View row = inflater.inflate(R.layout.item_host, hostsContainer, false);
-            TextView name = row.findViewById(R.id.tvHostName);
-            TextView addr = row.findViewById(R.id.tvHostAddr);
-            TextView meta = row.findViewById(R.id.tvHostMeta);
-            TextView badge = row.findViewById(R.id.tvHostBadge);
-            name.setText(host.name);
-            addr.setText(host.ip + ":" + host.port);
-            String screen = host.screenW > 0 && host.screenH > 0 ? host.screenW + "×" + host.screenH + "  ·  " : "";
-            meta.setText(screen + "点击填入地址");
-            if (host.allowControl) {
-                badge.setText("可控制");
-                badge.setBackgroundResource(R.drawable.bg_badge_green);
-                badge.setTextColor(getColor(R.color.green_dark));
-            } else {
-                badge.setText("仅观看");
-                badge.setBackgroundResource(R.drawable.bg_badge_blue);
-                badge.setTextColor(getColor(R.color.blue_dark));
-            }
-            row.setOnClickListener(v -> selectHost(host));
+            bindHostRow(row, host, true);
             hostsContainer.addView(row);
         }
         if (hosts.isEmpty()) {
@@ -413,19 +420,8 @@ public class HomeActivity extends Activity implements RemoteSession.Listener {
         LayoutInflater inflater = LayoutInflater.from(this);
         for (final Discovery.Host host : offline) {
             View row = inflater.inflate(R.layout.item_host, offlineContainer, false);
-            TextView name = row.findViewById(R.id.tvHostName);
-            TextView addr = row.findViewById(R.id.tvHostAddr);
-            TextView meta = row.findViewById(R.id.tvHostMeta);
-            TextView badge = row.findViewById(R.id.tvHostBadge);
-            name.setText(host.name);
-            addr.setText(host.ip + ":" + host.port);
-            meta.setText("上次发现的设备 · 点击填入地址");
-            meta.setTextColor(getColor(R.color.muted));
-            badge.setText("离线");
-            badge.setBackgroundResource(R.drawable.bg_badge_muted);
-            badge.setTextColor(getColor(R.color.muted));
+            bindHostRow(row, host, false);
             row.setAlpha(0.72f);
-            row.setOnClickListener(v -> selectHost(host));
             offlineContainer.addView(row);
         }
         tvOfflineEmpty.setVisibility(offline.isEmpty() ? View.VISIBLE : View.GONE);
@@ -457,7 +453,7 @@ public class HomeActivity extends Activity implements RemoteSession.Listener {
         } else if (index == 1) {
             scrollHome.post(() -> scrollHome.smoothScrollTo(0, Math.max(0, manualCard.getTop() - dp(8))));
         } else {
-            showAboutDialog();
+            startActivity(new Intent(this, MeActivity.class));
         }
     }
 
@@ -474,12 +470,61 @@ public class HomeActivity extends Activity implements RemoteSession.Listener {
                 .show();
     }
 
-    private void selectHost(Discovery.Host host) {
-        etIp.setText(host.ip);
-        etPort.setText(String.valueOf(host.port));
-        tvConnectStatus.setText("已选择 " + host.name + "，点击连接即可。");
-        tvConnectStatus.setTextColor(getColor(R.color.accent));
-        btnConnect.requestFocus();
+    private void bindHostRow(View row, final Discovery.Host host, final boolean online) {
+        TextView name = row.findViewById(R.id.tvHostName);
+        TextView addr = row.findViewById(R.id.tvHostAddr);
+        TextView meta = row.findViewById(R.id.tvHostMeta);
+        TextView badge = row.findViewById(R.id.tvHostBadge);
+        View show = row.findViewById(R.id.tvHostShow);
+        View copy = row.findViewById(R.id.tvHostCopy);
+        final String raw = AddressMask.formatHostPort(host.ip, host.port);
+        name.setText(host.name);
+        addr.setText(AddressMask.maskHostPort(host.ip, host.port));
+        if (online) {
+            String screen = host.screenW > 0 && host.screenH > 0 ? host.screenW + "×" + host.screenH + "  ·  " : "";
+            meta.setText(screen + "点击查看设备详情");
+            meta.setTextColor(getColor(R.color.accent));
+            if (host.allowControl) {
+                badge.setText("可控制");
+                badge.setBackgroundResource(R.drawable.bg_badge_green);
+                badge.setTextColor(getColor(R.color.green_dark));
+            } else {
+                badge.setText("仅观看");
+                badge.setBackgroundResource(R.drawable.bg_badge_blue);
+                badge.setTextColor(getColor(R.color.blue_dark));
+            }
+        } else {
+            meta.setText("上次发现的设备 · 点击查看设备详情");
+            meta.setTextColor(getColor(R.color.muted));
+            badge.setText("离线");
+            badge.setBackgroundResource(R.drawable.bg_badge_muted);
+            badge.setTextColor(getColor(R.color.muted));
+        }
+        final boolean[] shown = {false};
+        show.setOnClickListener(v -> {
+            shown[0] = !shown[0];
+            addr.setText(shown[0] ? raw : AddressMask.maskHostPort(host.ip, host.port));
+            ((TextView) show).setText(shown[0] ? "隐藏" : "显示");
+        });
+        copy.setOnClickListener(v -> {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("蓝桌", raw));
+            tvConnectStatus.setText("设备地址已复制到剪贴板。");
+            tvConnectStatus.setTextColor(getColor(R.color.green));
+        });
+        row.setOnClickListener(v -> openDeviceDetail(host, online));
+    }
+
+    private void openDeviceDetail(Discovery.Host host, boolean online) {
+        Intent intent = new Intent(this, DeviceDetailActivity.class);
+        intent.putExtra("name", host.name);
+        intent.putExtra("ip", host.ip);
+        intent.putExtra("port", host.port);
+        intent.putExtra("online", online);
+        intent.putExtra("allow_control", host.allowControl);
+        intent.putExtra("screen_w", host.screenW);
+        intent.putExtra("screen_h", host.screenH);
+        startActivity(intent);
     }
 
     private void setConnectingUi(boolean connecting) {
@@ -603,6 +648,8 @@ public class HomeActivity extends Activity implements RemoteSession.Listener {
         launchingViewer = true;
         setStatus("已连接，正在打开画面…", R.color.green);
         Intent intent = new Intent(this, ViewerActivity.class);
+        intent.putExtra("open_files", pendingOpenFiles);
+        pendingOpenFiles = false;
         startActivity(intent);
     }
 
