@@ -10,7 +10,7 @@
 #import <unistd.h>
 
 static NSString *const kLDAppName = @"LanDesk";
-static NSString *const kLDVersion = @"2.4.1";
+static NSString *const kLDVersion = @"2.5.0";
 static NSString *const kLDDiscoveryMagic = @"LANDESK_DISCOVER_V1";
 static const NSInteger kLDDiscoveryPort = 8766;
 static const NSUInteger kLDMaxFrameSize = 8 * 1024 * 1024;

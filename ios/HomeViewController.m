@@ -10,6 +10,52 @@ static UIColor *ldColor(uint32_t hex) {
                            alpha:1.0];
 }
 
+static NSString *ldMaskIp(NSString *value) {
+    NSString *text = value ? [value stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : @"";
+    if (text.length == 0) return text;
+    if ([text containsString:@":"]) return @"••••:••••:••••:••••";
+    NSArray<NSString *> *parts = [text componentsSeparatedByString:@"."];
+    if (parts.count == 4) {
+        NSCharacterSet *nonDigits = [[NSCharacterSet decimalDigitCharacterSet] invertedSet];
+        BOOL valid = YES;
+        for (NSString *part in parts) {
+            if (part.length == 0 || [part rangeOfCharacterFromSet:nonDigits].location != NSNotFound || [part integerValue] > 255) {
+                valid = NO;
+                break;
+            }
+        }
+        if (valid) return [NSString stringWithFormat:@"•••.•••.•••.%@", parts.lastObject];
+    }
+    return text;
+}
+
+static NSString *ldFormatHostPort(NSString *host, NSInteger port) {
+    NSString *text = host ? [host stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : @"";
+    if ([text containsString:@":"]) text = [NSString stringWithFormat:@"[%@]", text];
+    return port > 0 ? [NSString stringWithFormat:@"%@:%ld", text, (long)port] : text;
+}
+
+static NSString *ldMaskHostPort(NSString *host, NSInteger port) {
+    NSString *text = host ? [host stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : @"";
+    if (text.length == 0) return text;
+    if ([text hasPrefix:@"["]) {
+        NSRange end = [text rangeOfString:@"]"];
+        if (end.location != NSNotFound) return [NSString stringWithFormat:@"[%@]%@", ldMaskIp([text substringWithRange:NSMakeRange(1, end.location - 1)]), [text substringFromIndex:end.location + 1]];
+    }
+    NSInteger colons = [text componentsSeparatedByString:@":"].count - 1;
+    if (colons > 1) return port > 0 ? [NSString stringWithFormat:@"[%@]:%ld", ldMaskIp(text), (long)port] : ldMaskIp(text);
+    if (colons == 1) {
+        NSRange colon = [text rangeOfString:@":" options:NSBackwardsSearch];
+        NSString *tail = [text substringFromIndex:colon.location + 1];
+        if (tail.length > 0 && [[tail stringByTrimmingCharactersInSet:[[NSCharacterSet decimalDigitCharacterSet] invertedSet]] length] == 0) {
+            return [NSString stringWithFormat:@"%@:%@", ldMaskIp([text substringToIndex:colon.location]), tail];
+        }
+        return ldMaskIp(text);
+    }
+    if (port > 0) return [NSString stringWithFormat:@"%@:%ld", ldMaskIp(text), (long)port];
+    return ldMaskIp(text);
+}
+
 @interface HomeViewController () <LDSessionDelegate, UITextFieldDelegate>
 @property(nonatomic, strong) UIScrollView *scrollView;
 @property(nonatomic, strong) UIStackView *stackView;
@@ -45,6 +91,11 @@ static UIColor *ldColor(uint32_t hex) {
 @property(nonatomic, assign) BOOL showAllDevices;
 @property(nonatomic, assign) BOOL onlineCollapsed;
 @property(nonatomic, assign) BOOL offlineCollapsed;
+@property(nonatomic, strong) UIView *detailOverlay;
+@property(nonatomic, strong) NSDictionary *detailHost;
+@property(nonatomic, strong) UILabel *detailAddressLabel;
+@property(nonatomic, assign) BOOL detailAddressShown;
+@property(nonatomic, assign) BOOL detailOnline;
 @end
 
 @implementation HomeViewController
@@ -432,7 +483,7 @@ static UIColor *ldColor(uint32_t hex) {
         [stack.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-18.0],
     ]];
     [stack addArrangedSubview:[self labelWithText:@"蓝桌 LanDesk" size:20 weight:UIFontWeightBold color:ldColor(0xFFFFFF)]];
-    [stack addArrangedSubview:[self labelWithText:@"v2.4.1 · 苹果手机控制端" size:13 weight:UIFontWeightRegular color:ldColor(0x8E8E93)]];
+    [stack addArrangedSubview:[self labelWithText:@"v2.5.0 · 苹果手机控制端" size:13 weight:UIFontWeightRegular color:ldColor(0x8E8E93)]];
     [stack addArrangedSubview:[self labelWithText:@"仅作为控制端，不能被其他设备控制；支持控制 / 仅观看。" size:13 weight:UIFontWeightRegular color:ldColor(0x8E8E93)]];
     self.meFpsLabel = [self labelWithText:@"" size:13 weight:UIFontWeightMedium color:ldColor(0xFFFFFF)];
     [stack addArrangedSubview:self.meFpsLabel];
@@ -778,17 +829,242 @@ static UIColor *ldColor(uint32_t hex) {
 }
 
 - (void)deviceCardTapped:(UIButton *)sender {
-    NSArray<NSDictionary *> *list = sender.tag >= 0 && sender.tag < (NSInteger)self.discoveredHosts.count ? self.discoveredHosts : self.offlineDevices;
+    BOOL offline = [sender isDescendantOfView:self.offlineStack];
+    NSArray<NSDictionary *> *list = offline ? self.offlineDevices : self.discoveredHosts;
     NSInteger index = sender.tag;
     if (index < 0 || index >= (NSInteger)list.count) {
         return;
     }
     NSDictionary *host = list[index];
-    self.ipField.text = [NSString stringWithFormat:@"%@", host[@"ip"] ?: @""];
-    self.portField.text = [NSString stringWithFormat:@"%@", host[@"port"] ?: @"8765"];
+    [self showDeviceDetail:host online:!offline];
+}
+
+- (void)showDeviceDetail:(NSDictionary *)host online:(BOOL)online {
+    if (self.detailOverlay != nil) {
+        [self.detailOverlay removeFromSuperview];
+        self.detailOverlay = nil;
+    }
+    self.detailHost = host;
+    self.detailOnline = online;
+    self.detailAddressShown = NO;
+    NSString *name = host[@"name"] ?: @"电脑";
+    NSString *ip = host[@"ip"] ?: @"";
+    NSInteger port = [host[@"port"] integerValue];
+    if (port <= 0) port = 8765;
+
+    UIView *overlay = [[UIView alloc] init];
+    overlay.backgroundColor = ldColor(0x000000);
+    overlay.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:overlay];
+    self.detailOverlay = overlay;
+    [NSLayoutConstraint activateConstraints:@[
+        [overlay.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [overlay.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [overlay.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [overlay.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+    ]];
+
+    UIScrollView *scroll = [[UIScrollView alloc] init];
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    scroll.alwaysBounceVertical = YES;
+    [overlay addSubview:scroll];
+    [NSLayoutConstraint activateConstraints:@[
+        [scroll.topAnchor constraintEqualToAnchor:overlay.safeAreaLayoutGuide.topAnchor],
+        [scroll.leadingAnchor constraintEqualToAnchor:overlay.leadingAnchor],
+        [scroll.trailingAnchor constraintEqualToAnchor:overlay.trailingAnchor],
+        [scroll.bottomAnchor constraintEqualToAnchor:overlay.bottomAnchor],
+    ]];
+    UIStackView *root = [[UIStackView alloc] init];
+    root.axis = UILayoutConstraintAxisVertical;
+    root.spacing = 14.0;
+    root.translatesAutoresizingMaskIntoConstraints = NO;
+    [scroll addSubview:root];
+    [NSLayoutConstraint activateConstraints:@[
+        [root.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:8.0],
+        [root.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor constant:18.0],
+        [root.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor constant:-18.0],
+        [root.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-24.0],
+        [root.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-36.0],
+    ]];
+
+    UIStackView *top = [[UIStackView alloc] init];
+    top.axis = UILayoutConstraintAxisHorizontal;
+    top.alignment = UIStackViewAlignmentCenter;
+    top.spacing = 8.0;
+    UIButton *back = [self buttonWithTitle:@"‹ 返回" background:[UIColor clearColor] color:ldColor(0x0A84FF)];
+    back.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
+    [back.widthAnchor constraintEqualToConstant:64.0].active = YES;
+    [back.heightAnchor constraintEqualToConstant:36.0].active = YES;
+    [back addTarget:self action:@selector(dismissDeviceDetail) forControlEvents:UIControlEventTouchUpInside];
+    [top addArrangedSubview:back];
+    UILabel *title = [self labelWithText:name size:22 weight:UIFontWeightHeavy color:ldColor(0xFFFFFF)];
+    title.lineBreakMode = NSLineBreakByTruncatingTail;
+    [top addArrangedSubview:title];
+    UIView *spacer = [[UIView alloc] init];
+    [spacer setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    [top addArrangedSubview:spacer];
+    UILabel *badge = [self labelWithText:(online ? @"● 在线" : @"离线") size:12 weight:UIFontWeightBold color:(online ? ldColor(0x34C759) : ldColor(0x8E8E93))];
+    badge.backgroundColor = ldColor(0x1C1C1E);
+    badge.layer.cornerRadius = 11.0;
+    badge.layer.masksToBounds = YES;
+    badge.textAlignment = NSTextAlignmentCenter;
+    [badge.widthAnchor constraintEqualToConstant:64.0].active = YES;
+    [badge.heightAnchor constraintEqualToConstant:24.0].active = YES;
+    [top addArrangedSubview:badge];
+    [root addArrangedSubview:top];
+
+    UIView *preview = [[UIView alloc] init];
+    preview.backgroundColor = ldColor(0x0A84FF);
+    preview.layer.cornerRadius = 18.0;
+    preview.layer.masksToBounds = YES;
+    preview.translatesAutoresizingMaskIntoConstraints = NO;
+    [preview.heightAnchor constraintEqualToConstant:220.0].active = YES;
+    [root addArrangedSubview:preview];
+    UILabel *previewHint = [self labelWithText:(online ? @"远程桌面预览" : @"设备当前离线") size:14 weight:UIFontWeightMedium color:[UIColor colorWithWhite:1.0 alpha:0.82]];
+    previewHint.textAlignment = NSTextAlignmentCenter;
+    previewHint.translatesAutoresizingMaskIntoConstraints = NO;
+    [preview addSubview:previewHint];
+    UIButton *enter = [self buttonWithTitle:@"进入桌面  →" background:[UIColor whiteColor] color:ldColor(0x0A84FF)];
+    enter.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightBold];
+    enter.layer.cornerRadius = 23.0;
+    [enter addTarget:self action:@selector(detailControlTapped) forControlEvents:UIControlEventTouchUpInside];
+    enter.translatesAutoresizingMaskIntoConstraints = NO;
+    [preview addSubview:enter];
+    [NSLayoutConstraint activateConstraints:@[
+        [previewHint.topAnchor constraintEqualToAnchor:preview.topAnchor constant:24.0],
+        [previewHint.centerXAnchor constraintEqualToAnchor:preview.centerXAnchor],
+        [enter.centerXAnchor constraintEqualToAnchor:preview.centerXAnchor],
+        [enter.centerYAnchor constraintEqualToAnchor:preview.centerYAnchor],
+        [enter.widthAnchor constraintEqualToConstant:160.0],
+        [enter.heightAnchor constraintEqualToConstant:46.0],
+    ]];
+
+    UILabel *caption = [self labelWithText:(online ? @"点击“进入桌面”开始远程控制；连接后可在右侧工具栏打开键盘、显示桌面和操作面板。" : @"这台设备上次在线，可尝试进入桌面；若网络已变化请刷新发现。") size:12 weight:UIFontWeightRegular color:ldColor(0x8E8E93)];
+    [root addArrangedSubview:caption];
+
+    UIView *addressCard = [self cardView];
+    [root addArrangedSubview:addressCard];
+    UIStackView *addrRow = [[UIStackView alloc] init];
+    addrRow.axis = UILayoutConstraintAxisHorizontal;
+    addrRow.alignment = UIStackViewAlignmentCenter;
+    addrRow.spacing = 8.0;
+    addrRow.translatesAutoresizingMaskIntoConstraints = NO;
+    [addressCard addSubview:addrRow];
+    [NSLayoutConstraint activateConstraints:@[
+        [addrRow.topAnchor constraintEqualToAnchor:addressCard.topAnchor constant:12.0],
+        [addrRow.leadingAnchor constraintEqualToAnchor:addressCard.leadingAnchor constant:14.0],
+        [addrRow.trailingAnchor constraintEqualToAnchor:addressCard.trailingAnchor constant:-14.0],
+        [addrRow.bottomAnchor constraintEqualToAnchor:addressCard.bottomAnchor constant:-12.0],
+    ]];
+    [addrRow addArrangedSubview:[self labelWithText:@"设备地址" size:12 weight:UIFontWeightRegular color:ldColor(0x8E8E93)]];
+    self.detailAddressLabel = [self labelWithText:ldMaskHostPort(ip, port) size:15 weight:UIFontWeightBold color:ldColor(0xFFFFFF)];
+    [self.detailAddressLabel setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    [addrRow addArrangedSubview:self.detailAddressLabel];
+    UIButton *show = [self buttonWithTitle:@"显示" background:ldColor(0x2C2C2E) color:ldColor(0x0A84FF)];
+    show.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightBold];
+    show.layer.cornerRadius = 10.0;
+    [show.widthAnchor constraintEqualToConstant:44.0].active = YES;
+    [show.heightAnchor constraintEqualToConstant:28.0].active = YES;
+    [show addTarget:self action:@selector(detailToggleAddress) forControlEvents:UIControlEventTouchUpInside];
+    [addrRow addArrangedSubview:show];
+    UIButton *copy = [self buttonWithTitle:@"复制" background:ldColor(0x2C2C2E) color:ldColor(0x0A84FF)];
+    copy.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightBold];
+    copy.layer.cornerRadius = 10.0;
+    [copy.widthAnchor constraintEqualToConstant:44.0].active = YES;
+    [copy.heightAnchor constraintEqualToConstant:28.0].active = YES;
+    [copy addTarget:self action:@selector(detailCopyAddress) forControlEvents:UIControlEventTouchUpInside];
+    [addrRow addArrangedSubview:copy];
+
+    NSInteger sw = [host[@"screenW"] integerValue];
+    NSInteger sh = [host[@"screenH"] integerValue];
+    NSString *metaText = [NSString stringWithFormat:@"%@屏幕 %ld × %ld  ·  %@", @"", (long)sw, (long)sh, ([host[@"allowControl"] boolValue] ? @"允许控制" : @"仅观看")];
+    if (sw <= 0 || sh <= 0) metaText = [host[@"allowControl"] boolValue] ? @"允许控制" : @"仅观看";
+    [root addArrangedSubview:[self labelWithText:metaText size:12 weight:UIFontWeightRegular color:ldColor(0x8E8E93)]];
+
+    [root addArrangedSubview:[self labelWithText:@"快捷操作" size:16 weight:UIFontWeightBold color:ldColor(0xFFFFFF)]];
+    UIStackView *actions = [[UIStackView alloc] init];
+    actions.axis = UILayoutConstraintAxisHorizontal;
+    actions.spacing = 8.0;
+    actions.distribution = UIStackViewDistributionFillEqually;
+    [actions addArrangedSubview:[self detailActionButton:@"远程控制" subtitle:@"进入桌面" action:@selector(detailControlTapped)]];
+    [actions addArrangedSubview:[self detailActionButton:@"仅观看" subtitle:@"只看画面" action:@selector(detailViewTapped)]];
+    [actions addArrangedSubview:[self detailActionButton:@"发送文件" subtitle:@"传到电脑" action:@selector(detailFilesTapped)]];
+    [root addArrangedSubview:actions];
+
+    UIView *abilityCard = [self cardView];
+    [root addArrangedSubview:abilityCard];
+    UIStackView *ability = [[UIStackView alloc] init];
+    ability.axis = UILayoutConstraintAxisVertical;
+    ability.spacing = 10.0;
+    ability.translatesAutoresizingMaskIntoConstraints = NO;
+    [abilityCard addSubview:ability];
+    [NSLayoutConstraint activateConstraints:@[
+        [ability.topAnchor constraintEqualToAnchor:abilityCard.topAnchor constant:14.0],
+        [ability.leadingAnchor constraintEqualToAnchor:abilityCard.leadingAnchor constant:14.0],
+        [ability.trailingAnchor constraintEqualToAnchor:abilityCard.trailingAnchor constant:-14.0],
+        [ability.bottomAnchor constraintEqualToAnchor:abilityCard.bottomAnchor constant:-14.0],
+    ]];
+    [ability addArrangedSubview:[self labelWithText:@"远程能力" size:15 weight:UIFontWeightBold color:ldColor(0xFFFFFF)]];
+    [ability addArrangedSubview:[self labelWithText:@"文件传输 · 连接后在会话工具中发送文件" size:12 weight:UIFontWeightRegular color:ldColor(0x8E8E93)]];
+    [ability addArrangedSubview:[self labelWithText:@"键盘与鼠标 · 触摸指针、软键盘、电脑键盘与组合键" size:12 weight:UIFontWeightRegular color:ldColor(0x8E8E93)]];
+    [ability addArrangedSubview:[self labelWithText:@"剪贴板同步 · 自动双向同步；仅观看模式只接收" size:12 weight:UIFontWeightRegular color:ldColor(0x8E8E93)]];
+    [ability addArrangedSubview:[self labelWithText:@"屏幕缩放与全屏 · 横屏优先、画面缩放、真全屏" size:12 weight:UIFontWeightRegular color:ldColor(0x8E8E93)]];
+}
+
+- (UIView *)detailActionButton:(NSString *)title subtitle:(NSString *)subtitle action:(SEL)action {
+    UIButton *button = [self buttonWithTitle:title background:ldColor(0x1C1C1E) color:ldColor(0xFFFFFF)];
+    button.layer.borderWidth = 1.0;
+    button.layer.borderColor = ldColor(0x3A3A3C).CGColor;
+    button.layer.cornerRadius = 16.0;
+    button.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightBold];
+    [button.heightAnchor constraintEqualToConstant:74.0].active = YES;
+    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    return button;
+}
+
+- (void)dismissDeviceDetail {
+    [self.detailOverlay removeFromSuperview];
+    self.detailOverlay = nil;
+}
+
+- (void)detailToggleAddress {
+    if (self.detailHost == nil) return;
+    NSString *ip = self.detailHost[@"ip"] ?: @"";
+    NSInteger port = [self.detailHost[@"port"] integerValue];
+    if (port <= 0) port = 8765;
+    self.detailAddressShown = !self.detailAddressShown;
+    self.detailAddressLabel.text = self.detailAddressShown ? ldFormatHostPort(ip, port) : ldMaskHostPort(ip, port);
+}
+
+- (void)detailCopyAddress {
+    if (self.detailHost == nil) return;
+    NSString *ip = self.detailHost[@"ip"] ?: @"";
+    NSInteger port = [self.detailHost[@"port"] integerValue];
+    if (port <= 0) port = 8765;
+    [UIPasteboard generalPasteboard].string = ldFormatHostPort(ip, port);
+    [self dismissDeviceDetail];
+    [self setStatus:@"设备地址已复制到剪贴板。" color:ldColor(0x34C759)];
+}
+
+- (void)detailConnectMode:(NSString *)mode openFiles:(BOOL)openFiles {
+    if (self.detailHost == nil) return;
+    NSDictionary *host = self.detailHost;
+    NSString *ip = host[@"ip"] ?: @"";
+    NSInteger port = [host[@"port"] integerValue];
+    if (port <= 0) port = 8765;
+    self.ipField.text = ip;
+    self.portField.text = [NSString stringWithFormat:@"%ld", (long)port];
+    self.modeControl.selectedSegmentIndex = [mode isEqualToString:@"view"] ? 1 : 0;
+    [self updateModeDescription];
+    if (openFiles) [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"pending_open_files"];
+    [self dismissDeviceDetail];
     [self selectTab:1];
     [self connectTapped];
 }
+
+- (void)detailControlTapped { [self detailConnectMode:@"control" openFiles:NO]; }
+- (void)detailViewTapped { [self detailConnectMode:@"view" openFiles:NO]; }
+- (void)detailFilesTapped { [self detailConnectMode:@"control" openFiles:YES]; }
 
 #pragma mark - Manual connect
 

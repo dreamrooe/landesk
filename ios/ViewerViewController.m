@@ -530,6 +530,12 @@ static NSString *ldFormatSize(int64_t size) {
         [self showHint:@"单指拖动移动指针 · 单指点击=左键 · 双指点击=右键 · 单指长按=左键长按 · 双指长按=右键长按 · 三指滑动=滚轮 · 双指捏合=缩放" duration:5.0];
     }
     [self applyRotationMode];
+    if ([[NSUserDefaults standardUserDefaults] boolForKey:@"pending_open_files"]) {
+        [[NSUserDefaults standardUserDefaults] setBool:NO forKey:@"pending_open_files"];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [self pickFiles];
+        });
+    }
     if (self.pingTimer == nil) {
         self.pingTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 target:self selector:@selector(sendPing) userInfo:nil repeats:YES];
     }
@@ -1376,30 +1382,32 @@ static NSString *ldFormatSize(int64_t size) {
 
 - (void)buildBottomBar {
     self.bottomBar = [[UIView alloc] init];
-    self.bottomBar.backgroundColor = [UIColor colorWithWhite:0.03 alpha:0.96];
+    self.bottomBar.backgroundColor = [UIColor colorWithWhite:0.03 alpha:0.82];
+    self.bottomBar.layer.cornerRadius = 16.0;
+    self.bottomBar.layer.masksToBounds = YES;
     self.bottomBar.layer.borderWidth = 0.5;
     self.bottomBar.layer.borderColor = ldColor(0x3A3A3C).CGColor;
     self.bottomBar.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:self.bottomBar];
     UIStackView *stack = [[UIStackView alloc] init];
-    stack.axis = UILayoutConstraintAxisHorizontal;
+    stack.axis = UILayoutConstraintAxisVertical;
     stack.distribution = UIStackViewDistributionFillEqually;
     stack.alignment = UIStackViewAlignmentFill;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     [self.bottomBar addSubview:stack];
-    [stack addArrangedSubview:[self bottomBarItemWithTitle:@"展开所有窗口" image:@"square.grid.2x2" action:@selector(bottomTaskViewTapped)]];
-    [stack addArrangedSubview:[self bottomBarItemWithTitle:@"显示桌面" image:@"desktopcomputer" action:@selector(bottomShowDesktopTapped)]];
-    [stack addArrangedSubview:[self bottomBarItemWithTitle:@"键盘" image:@"keyboard" action:@selector(bottomKeyboardTapped)]];
     [stack addArrangedSubview:[self bottomBarItemWithTitle:@"操作" image:@"slider.horizontal.3" action:@selector(bottomToolsTapped)]];
+    [stack addArrangedSubview:[self bottomBarItemWithTitle:@"键盘" image:@"keyboard" action:@selector(bottomKeyboardTapped)]];
+    [stack addArrangedSubview:[self bottomBarItemWithTitle:@"显示桌面" image:@"desktopcomputer" action:@selector(bottomShowDesktopTapped)]];
+    [stack addArrangedSubview:[self bottomBarItemWithTitle:@"展开所有窗口" image:@"square.grid.2x2" action:@selector(bottomTaskViewTapped)]];
     [NSLayoutConstraint activateConstraints:@[
-        [self.bottomBar.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [self.bottomBar.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [self.bottomBar.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
-        [self.bottomBar.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-64.0],
-        [stack.topAnchor constraintEqualToAnchor:self.bottomBar.topAnchor constant:6.0],
+        [self.bottomBar.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-8.0],
+        [self.bottomBar.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],
+        [self.bottomBar.widthAnchor constraintEqualToConstant:64.0],
+        [self.bottomBar.heightAnchor constraintEqualToConstant:224.0],
+        [stack.topAnchor constraintEqualToAnchor:self.bottomBar.topAnchor constant:4.0],
         [stack.leadingAnchor constraintEqualToAnchor:self.bottomBar.leadingAnchor],
         [stack.trailingAnchor constraintEqualToAnchor:self.bottomBar.trailingAnchor],
-        [stack.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-4.0],
+        [stack.bottomAnchor constraintEqualToAnchor:self.bottomBar.bottomAnchor constant:-4.0],
     ]];
 }
 
@@ -2669,7 +2677,7 @@ static NSString *ldFormatSize(int64_t size) {
 - (void)buildMorePage {
     __weak typeof(self) weakSelf = self;
     [self addSectionLabel:@"关于" toStack:self.toolsContentStack];
-    LDSheetRow *aboutRow = [self sheetRowWithTitle:@"蓝桌 LanDesk" subtitle:@"版本 2.4.1" accessory:nil handler:nil];
+    LDSheetRow *aboutRow = [self sheetRowWithTitle:@"蓝桌 LanDesk" subtitle:@"版本 2.5.0" accessory:nil handler:nil];
     LDSheetRow *secureRow = [self sheetRowWithTitle:@"安全连接" subtitle:@"支持 TLS 加密与本地密码验证" accessory:nil handler:nil];
     [self.toolsContentStack addArrangedSubview:[self sheetGroupWithRows:@[aboutRow, secureRow]]];
 
