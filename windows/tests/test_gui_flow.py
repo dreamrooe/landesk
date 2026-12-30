@@ -128,7 +128,7 @@ def main():
     app._stop_host()
     pump(timeout=0.3)
     print("host stopped, running:", app.host_running, "status:", app.host_status_label.cget("text"))
-    app._on_close()
+    app._exit_app()
     print("RESULT: PASS")
     return 0
 

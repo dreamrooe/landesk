@@ -42,6 +42,11 @@ def default_config() -> dict:
         "last_port": DEFAULT_PORT,
         "last_mode": "control",
         "password": "",
+        "password_enabled": False,
+        "password_mode": "random",
+        "password_policy": "disconnect",
+        "password_custom": "",
+        "password_updated": 0.0,
         "totp_secret": "",
         "require_approval": False,
         "tls": False,
@@ -71,6 +76,8 @@ def default_config() -> dict:
         "watermark": "",
         "recording": False,
         "autostart": False,
+        "autostart_open_host": False,
+        "close_action": "ask",
         "history": [],
         "favorites": [],
         "devices": [],
@@ -107,13 +114,23 @@ def load_config() -> dict:
             for key in (
                 "allow_multi_control", "require_approval", "tls", "hardware", "adaptive_bitrate",
                 "audio", "mic", "privacy_screen", "host_mute", "auto_lock", "physical_input_lock",
-                "hide_wallpaper", "prevent_sleep", "recording", "autostart", "web_client",
+                "hide_wallpaper", "prevent_sleep", "recording", "autostart", "autostart_open_host", "web_client", "password_enabled",
             ):
                 if isinstance(data.get(key), bool):
                     cfg[key] = data[key]
-            for key in ("password", "totp_secret", "watermark", "device_alias", "language", "totp_code", "fingerprint"):
+            for key in ("password", "password_mode", "password_policy", "password_custom", "totp_secret", "watermark", "device_alias", "language", "totp_code", "fingerprint"):
                 if isinstance(data.get(key), str):
                     cfg[key] = data[key]
+            if not isinstance(data.get("password_enabled"), bool) and str(data.get("password") or "").strip():
+                cfg["password_enabled"] = True
+            if cfg.get("password_mode") not in ("random", "custom"):
+                cfg["password_mode"] = "random"
+            if cfg.get("password_policy") not in ("disconnect", "never", "hourly", "12h", "24h"):
+                cfg["password_policy"] = "disconnect"
+            if isinstance(data.get("password_updated"), (int, float)):
+                cfg["password_updated"] = float(data["password_updated"])
+            if data.get("close_action") in ("ask", "tray", "exit"):
+                cfg["close_action"] = data["close_action"]
             if isinstance(data.get("file_roots"), list):
                 cfg["file_roots"] = [str(item) for item in data["file_roots"] if isinstance(item, str)][:20]
             for key in ("bitrate_kbps", "bandwidth_limit_kbps", "high_latency_input_block_ms", "monitor", "web_port"):
@@ -150,6 +167,9 @@ def load_config() -> dict:
                         "alias": str(item.get("alias") or "").strip(),
                         "note": str(item.get("note") or "").strip(),
                         "last_time": float(item.get("last_time") or 0),
+                        "connect_count": int(item.get("connect_count") or 0),
+                        "mac": str(item.get("mac") or "").strip(),
+                        "last_result": str(item.get("last_result") or "").strip(),
                     })
                 cfg["devices"] = devices[:100]
     except (OSError, ValueError):

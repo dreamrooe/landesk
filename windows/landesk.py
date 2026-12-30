@@ -194,6 +194,7 @@ def main() -> None:
     parser.add_argument("--approve-all", action="store_true")
     parser.add_argument("--web", action="store_true", help="启用浏览器 Web 控制端")
     parser.add_argument("--web-port", type=int, default=0, help="Web 控制端端口（默认 8767）")
+    parser.add_argument("--autostart", action="store_true", help="由系统开机自启启动（默认最小化到托盘）")
     args = parser.parse_args()
     if args.version:
         print(f"{E.APP_NAME} {VERSION}（{E.EDITION_LABEL}）")
@@ -216,7 +217,7 @@ def main() -> None:
     except Exception:
         root = tk.Tk()
     init_theme(root)
-    LanDeskApp(root)
+    LanDeskApp(root, startup_from_autostart=bool(args.autostart))
     root.mainloop()
 
 

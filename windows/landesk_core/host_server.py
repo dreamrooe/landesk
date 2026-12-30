@@ -1030,6 +1030,7 @@ class HostServer:
             return
 
         requested_mode = normalize_mode(message.get("mode"))
+        conflict_choice = bool(message.get("conflict_choice", False))
         client_name = _sanitize_name(message.get("name"))
         requested_fps = normalize_fps(message.get("fps"), DEFAULT_FPS)
         requested_codec = normalize_codec(message.get("codec"), "jpeg")
@@ -1070,8 +1071,31 @@ class HostServer:
                 mode = "view"
                 reason = "被控端已关闭控制权限"
             elif self._controller_id is not None and not self.allow_multi_control:
-                mode = "view"
-                reason = "已有其他控制端正在操作"
+                current = self._clients.get(self._controller_id)
+                if conflict_choice and current is not None:
+                    try:
+                        await websocket.send(json.dumps({
+                            "type": "control_conflict",
+                            "current_controller": current.name,
+                            "options": ["view", "takeover"],
+                        }, ensure_ascii=False))
+                        raw_choice = await asyncio.wait_for(websocket.recv(), timeout=30.0)
+                        chosen = json.loads(raw_choice) if isinstance(raw_choice, str) else {}
+                    except Exception:
+                        chosen = {}
+                    decision = ""
+                    if isinstance(chosen, dict) and chosen.get("type") == "conflict_choice":
+                        decision = str(chosen.get("choice") or "")
+                    if decision == "takeover":
+                        await self._notify_and_kick(self._controller_id, client_name)
+                        mode = "control"
+                        self._controller_id = None
+                    else:
+                        mode = "view"
+                        reason = "你在冲突选择中选择了观看模式" if decision == "view" else "已有其他控制端正在操作"
+                else:
+                    mode = "view"
+                    reason = "已有其他控制端正在操作"
             else:
                 mode = "control"
                 if self._controller_id is None:
@@ -1109,6 +1133,8 @@ class HostServer:
             needs_keyframe=(requested_codec != "jpeg"),
         )
         self._clients[client_id] = client
+        if mode == "control" and self._controller_id is None:
+            self._controller_id = client_id
         if mode == "control" and self._config.get("physical_input_lock", False):
             self._physical_lock.set_locked(True)
         self._publish_clients()
@@ -1300,6 +1326,18 @@ class HostServer:
             return
         await self._close_client(client, 4002, "disconnected by host")
         await self._remove_client(client)
+
+    async def _notify_and_kick(self, client_id: int, new_name: str) -> None:
+        old = self._clients.get(client_id)
+        if old is None:
+            return
+        message = f"已被控制端 {new_name} 接管，连接断开"
+        try:
+            await self._send_json(old, {"type": "taken_over", "by": new_name, "message": message})
+            await self._safe_toast(old, message)
+        except Exception:
+            pass
+        await self._kick_client(client_id)
 
     def disconnect_client(self, client_id: int) -> None:
         self._schedule(self._kick_client(client_id))
@@ -1924,18 +1962,23 @@ class HostServer:
                 await self._safe_toast(client, "当前为仅观看模式或未授权电源操作")
                 return
             action = str(message.get("action") or "").lower()
+            delay = 0
+            try:
+                delay = max(0, int(message.get("delay") or 0))
+            except (TypeError, ValueError):
+                delay = 0
             ok = False
             if action == "lock":
                 ok = PowerController.lock()
             elif action == "shutdown":
-                ok = PowerController.shutdown(int(message.get("delay") or 0))
+                ok = PowerController.shutdown(delay)
             elif action == "reboot":
-                ok = PowerController.reboot(int(message.get("delay") or 0))
+                ok = PowerController.reboot(delay)
             elif action == "sleep":
                 ok = PowerController.sleep()
             elif action == "logoff":
                 ok = PowerController.logoff()
-            payload = {"type": "power_result", "action": action, "ok": bool(ok)}
+            payload = {"type": "power_result", "action": action, "ok": bool(ok), "delay": delay}
             self._audit.write("power", client=client.name, action=action, ok=bool(ok))
             if self.on_power is not None:
                 try:

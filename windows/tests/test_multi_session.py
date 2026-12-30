@@ -145,7 +145,7 @@ def main():
             except Exception:
                 pass
         try:
-            app._on_close()
+            app._exit_app()
         except Exception:
             pass
 

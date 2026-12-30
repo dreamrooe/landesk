@@ -124,6 +124,7 @@ class RemoteClient:
         on_cursor_state: Optional[Callable[[bool, bool], None]] = None,
         on_game_mode_changed: Optional[Callable[[dict], None]] = None,
         on_host_stats: Optional[Callable[[dict], None]] = None,
+        on_control_conflict: Optional[Callable[[str], str]] = None,
     ):
         self.on_frame = on_frame
         self.on_image = on_image
@@ -149,6 +150,7 @@ class RemoteClient:
         self.on_cursor_state = on_cursor_state
         self.on_game_mode_changed = on_game_mode_changed
         self.on_host_stats = on_host_stats
+        self.on_control_conflict = on_control_conflict
         self.info: dict = {}
         self.cursor_visible = True
         self.cursor_relative = False
@@ -384,6 +386,7 @@ class RemoteClient:
                     "mic": self._mic_enabled,
                     "app": APP_NAME,
                     "version": VERSION,
+                    "conflict_choice": True,
                 }
                 if self._password:
                     auth["response"] = __import__("hashlib").sha256(f"{nonce}:{self._password}".encode("utf-8")).hexdigest()
@@ -406,6 +409,18 @@ class RemoteClient:
                                 self.on_approval_pending(message)
                             except Exception:
                                 pass
+                        continue
+                    if candidate.get("type") == "control_conflict":
+                        current_name = str(candidate.get("current_controller") or "其他控制端")
+                        choice = "view"
+                        if self.on_control_conflict is not None:
+                            try:
+                                choice = str(self.on_control_conflict(current_name) or "view")
+                            except Exception:
+                                choice = "view"
+                        if choice not in ("view", "takeover"):
+                            choice = "view"
+                        await ws.send(json.dumps({"type": "conflict_choice", "choice": choice}, ensure_ascii=False))
                         continue
                     if candidate.get("type") == "error":
                         raise ConnectionError(str(candidate.get("message") or "连接被拒绝"))
