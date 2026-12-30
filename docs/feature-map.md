@@ -122,3 +122,7 @@
 | 后端可见化 | host hello/stats 增加 `capture_backend`（dxgi/mss/gdi）与 `capture_ms`；Windows 查看器、网页控制端网络浮层显示采集后端，非 DXGI 时提示“兼容采集模式，可能卡顿/缺开始菜单”；被控端状态栏同步显示 |
 | 验证 | DXGI 实际采集 1920×1080 并确认开始菜单可见；H.264 120 FPS 基准接收约 117.6 fps、丢帧 0；mss 回退约 41ms/帧，验证后端提示逻辑 |
 
+## v2.5.5 iOS 画面显示与 Windows 主控端延迟修复
+
+- iOS 默认请求 JPEG，`RemoteView` 使用 `UIImageView` 显示；后台解码、主线程设置图片，新增诊断浮层和 H.264→JPEG 回退同步；移除 iOS 16+ API 兼容 iOS 15.5。
+- Windows 查看端修正 Annex-B 关键帧识别，队列溢出/解码超时立即请求关键帧；host 队列满即强制关键帧，GOP 缩短至约 1 秒，sender 队列清空后不再退出，Rx 自适应阈值放宽。

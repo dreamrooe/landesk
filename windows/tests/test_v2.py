@@ -232,6 +232,21 @@ class VideoCodecTests(unittest.TestCase):
                 self.assertEqual(len(images), 1, f"{codec}/{color}")
                 self.assertEqual(images[0].size, (160, 90))
 
+    def test_gop_is_about_one_second(self):
+        frame = make_frame(160, 90)
+        encoder = VideoEncoder(160, 90, fps=30, codec="h264", hardware=False)
+        second_key = None
+        for index in range(40):
+            payload, keyframe = encoder.encode(frame)
+            self.assertTrue(payload)
+            if index == 0:
+                self.assertTrue(keyframe)
+            elif keyframe and second_key is None:
+                second_key = index
+                break
+        self.assertIsNotNone(second_key)
+        self.assertLessEqual(second_key, 31)
+
     def test_force_keyframe_reopens_encoder(self):
         frame = make_frame(160, 90)
         encoder = VideoEncoder(160, 90, fps=30, codec="h264", hardware=False)

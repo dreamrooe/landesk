@@ -98,9 +98,9 @@ class VideoEncoder:
         ctx.pix_fmt = self._pix_fmt()
         ctx.time_base = Fraction(1, self.fps)
         ctx.framerate = Fraction(self.fps, 1)
-        gop = max(30, min(240, self.fps * 2))
+        gop = max(30, min(240, self.fps))
         if self.low_latency:
-            gop = max(30, min(240, self.fps))
+            gop = max(30, min(120, max(30, self.fps // 2)))
         options = {}
         maxrate = max(0, int(self.bitrate_kbps or 0))
         if encoder_name == "libx264":

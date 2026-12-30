@@ -1252,7 +1252,10 @@ class HostServer:
                     queue = client.frame_queue
                     if queue is None:
                         continue
-                    frame = queue.get_nowait()
+                    try:
+                        frame = queue.get_nowait()
+                    except asyncio.QueueEmpty:
+                        continue
                     started = time.monotonic()
                     async with client.video_lock:
                         await client.websocket.send(frame)
@@ -1473,15 +1476,10 @@ class HostServer:
                     client.frames_dropped += 1
                     client.dropped_total += 1
                     client.rx_dropped += 1
-                    # The sender is behind: keep depth at one and let the
-                    # capture loop skip encoding until the wire drains.
-                    if client.rx_dropped >= 3:
-                        client.needs_keyframe = True
-                        client.rx_dropped = 0
-                        with self._h264_lock:
-                            encoder = self._encoders.get(codec)
-                            if encoder is not None:
-                                encoder.force_keyframe()
+                    # The sender is behind: drop the stale queued frame and ask
+                    # for an IDR immediately instead of waiting for GOP expiry.
+                    if not client.needs_keyframe:
+                        self._force_keyframe_for_client(client)
                     continue
                 queue.put_nowait(frame)
                 client.frame_event.set()
@@ -1589,6 +1587,20 @@ class HostServer:
             raise
 
     # ------------------------------------------------------------------- input
+    def _force_keyframe_for_client(self, client: ClientSession) -> None:
+        client.needs_keyframe = True
+        if client.frame_queue is not None:
+            while not client.frame_queue.empty():
+                try:
+                    client.frame_queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+        with self._h264_lock:
+            encoder = self._encoders.get(client.codec)
+            if encoder is not None:
+                encoder.force_keyframe()
+                self._keyframe_requests += 1
+
     def _handle_rx_report(self, client: ClientSession, message: dict) -> None:
         try:
             fps = float(message.get("rx_fps") or 0.0)
@@ -1601,19 +1613,17 @@ class HostServer:
         client.rx_dropped += max(0, dropped)
         now = time.monotonic()
         client.rx_last_report = now
-        if now - client.connected_at < 1.2:
-            return
         target = max(1, client.fps)
         adaptive = bool(self._config.get("adaptive_bitrate", True))
         need_keyframe = bool(message.get("need_keyframe"))
         if need_keyframe and client.codec != "jpeg":
-            client.needs_keyframe = True
-            with self._h264_lock:
-                encoder = self._encoders.get(client.codec)
-                if encoder is not None:
-                    encoder.force_keyframe()
-                    self._keyframe_requests += 1
-        bad = dropped > 1 or fps < target * 0.80 or decode_ms > max(35.0, 0.6 * (1000.0 / target))
+            self._force_keyframe_for_client(client)
+            client.rx_bad_reports = 0
+            client.rx_good_reports = 0
+            return
+        if now - client.connected_at < 1.2:
+            return
+        bad = dropped > 1 or fps < target * 0.75 or decode_ms > max(45.0, 0.8 * (1000.0 / target))
         if bad and not adaptive:
             return
         if bad:
