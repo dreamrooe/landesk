@@ -103,6 +103,31 @@ class RxAdaptiveTests(unittest.TestCase):
         self.assertEqual(self.client.effective_fps, 120)
         self.assertEqual(self.encoder.bitrate_kbps, 8000)
 
+    def test_need_keyframe_works_during_connect_guard(self):
+        self.client.connected_at = time.monotonic()
+        before = self.server._keyframe_requests
+        self.report(20.0, need_keyframe=True)
+        self.assertTrue(self.client.needs_keyframe)
+        self.assertEqual(self.server._keyframe_requests, before + 1)
+        self.assertEqual(self.client.effective_fps, 120)
+
+    def test_queue_full_forces_keyframe_immediately(self):
+        import asyncio
+        self.client.frame_queue = asyncio.Queue(maxsize=1)
+        self.client.frame_queue.put_nowait(b"stale")
+        self.client.needs_keyframe = False
+        before = self.server._keyframe_requests
+        self.server._distribute_frame("h264", b"frame", False)
+        self.assertTrue(self.client.needs_keyframe)
+        self.assertEqual(self.server._keyframe_requests, before + 1)
+        self.assertTrue(self.client.frame_queue.empty())
+
+    def test_moderate_lan_fps_jitter_does_not_degrade(self):
+        self.report(90.0)
+        self.report(90.0)
+        self.assertEqual(self.client.effective_fps, 120)
+        self.assertEqual(self.encoder.bitrate_kbps, 8000)
+
     def test_need_keyframe_emits_real_keyframe(self):
         frame = make_frame()
         self.assertTrue(self.server._encode_raw_frame(frame, 160, 90, 1))

@@ -10,7 +10,7 @@
 #import <unistd.h>
 
 static NSString *const kLDAppName = @"LanDesk";
-static NSString *const kLDVersion = @"2.5.4";
+static NSString *const kLDVersion = @"2.5.5";
 static NSString *const kLDDiscoveryMagic = @"LANDESK_DISCOVER_V1";
 static const NSInteger kLDDiscoveryPort = 8766;
 static const NSUInteger kLDMaxFrameSize = 8 * 1024 * 1024;
@@ -250,7 +250,7 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
         _nextTransferId = 1;
         _requestedFps = [LanDeskSession defaultFps];
         _videoLock = [[NSLock alloc] init];
-        _requestedCodec = @"h264";
+        _requestedCodec = @"jpeg";
         _h264NeedKeyframe = YES;
     }
     return self;
@@ -303,7 +303,7 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
     self.requestedMode = [mode isEqualToString:@"control"] ? @"control" : @"view";
     self.clientName = name.length > 0 ? name : @"苹果手机";
     self.requestedFps = [LanDeskSession normalizeFps:fps];
-    self.requestedCodec = @"h264";
+    self.requestedCodec = @"jpeg";
     _tlsFallbackTried = NO;
     _usingTLS = NO;
     [self resetH264State];
@@ -715,6 +715,7 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
     if (jpegLength == 0 || jpegLength > kLDMaxFrameSize || 20 + (NSUInteger)jpegLength > data.length) {
         return;
     }
+    _receivedFrameCount++;
     _statsFrames++;
     _statsBytes += data.length;
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
@@ -775,6 +776,7 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
         }
         UIImage *image = [UIImage imageWithData:frame.jpegData];
         if (image == nil) {
+            _decodeFailureCount++;
             if (!reportedDecodeError) {
                 reportedDecodeError = YES;
                 NSLog(@"[LanDesk] JPEG frame decode failed (%ld bytes)", (long)frame.jpegData.length);
@@ -787,6 +789,7 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
             }
             continue;
         }
+        _decodedFrameCount++;
         uint32_t seq = frame.seq;
         dispatch_async(dispatch_get_main_queue(), ^{
             if (gen != self->_generation) {
@@ -850,6 +853,7 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
     _h264Failed = YES;
     _h264NeedKeyframe = YES;
     [_videoLock unlock];
+    NSLog(@"[LanDesk] H.264 decode failed; switching host codec to JPEG");
     self.requestedCodec = @"jpeg";
     LDHelloInfo *current = self.info;
     if (current != nil) {

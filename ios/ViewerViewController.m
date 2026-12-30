@@ -375,6 +375,8 @@ static NSString *ldFormatSize(int64_t size) {
 @property(nonatomic, strong) UILabel *hostTitleLabel;
 @property(nonatomic, strong) UILabel *modeBadgeLabel;
 @property(nonatomic, strong) UILabel *statsLabel;
+@property(nonatomic, strong) UILabel *videoDebugLabel;
+@property(nonatomic, assign) CFAbsoluteTime lastVideoDebugLogTime;
 @property(nonatomic, strong) UIButton *keyboardButton;
 @property(nonatomic, strong) UIButton *zoomButton;
 @property(nonatomic, strong) UIButton *toolsButton;
@@ -472,7 +474,7 @@ static NSString *ldFormatSize(int64_t size) {
     self.clipboardSyncEnabled = YES;
     self.currentQuality = @"high";
     self.currentResolution = @"native";
-    self.currentCodec = @"h264";
+    self.currentCodec = @"jpeg";
     self.currentColorMode = @"420";
     self.currentMonitor = 0;
     self.monitorCount = 1;
@@ -654,6 +656,7 @@ static NSString *ldFormatSize(int64_t size) {
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     self.videoLayer.frame = self.view.bounds;
+    self.remoteView.frame = self.view.bounds;
     if (self.netPanelTopConstraint != nil) {
         CGFloat top = self.topBar.hidden ? self.view.safeAreaInsets.top + 52.0 : self.topBar.frame.size.height + 8.0;
         self.netPanelTopConstraint.constant = top;
@@ -721,15 +724,7 @@ static NSString *ldFormatSize(int64_t size) {
         [self performSelector:@selector(setNeedsUpdateOfSupportedInterfaceOrientations)];
     }
     NSInteger mode = [self rotationMode];
-    UIWindowScene *scene = self.view.window.windowScene;
-    if (scene != nil && mode != 0 && [scene respondsToSelector:@selector(requestGeometryUpdateWithPreferences:errorHandler:)]) {
-        Class preferencesClass = NSClassFromString(@"UIWindowSceneGeometryPreferencesIOS");
-        if (preferencesClass != nil) {
-            UIWindowSceneGeometryPreferencesIOS *preferences = [(UIWindowSceneGeometryPreferencesIOS *)[preferencesClass alloc] initWithInterfaceOrientations:[self supportedInterfaceOrientations]];
-            [scene requestGeometryUpdateWithPreferences:preferences errorHandler:^(NSError *error) {
-            }];
-        }
-    } else if (mode == 1) {
+    if (mode == 1) {
         [[UIDevice currentDevice] setValue:@(UIDeviceOrientationLandscapeLeft) forKey:@"orientation"];
         [UIViewController attemptRotationToDeviceOrientation];
     } else if (mode == 2) {
@@ -778,6 +773,23 @@ static NSString *ldFormatSize(int64_t size) {
         [self.topBar.topAnchor constraintEqualToAnchor:self.view.topAnchor],
         [self.topBar.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [self.topBar.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+    ]];
+
+    self.videoDebugLabel = [[UILabel alloc] init];
+    self.videoDebugLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    self.videoDebugLabel.numberOfLines = 2;
+    self.videoDebugLabel.font = [UIFont monospacedSystemFontOfSize:10 weight:UIFontWeightRegular];
+    self.videoDebugLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.92];
+    self.videoDebugLabel.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.48];
+    self.videoDebugLabel.layer.cornerRadius = 4.0;
+    self.videoDebugLabel.layer.masksToBounds = YES;
+    self.videoDebugLabel.userInteractionEnabled = NO;
+    self.videoDebugLabel.text = @"连接: 等待连接 · 编码: jpeg · 收帧: 0 · 解码: 0/0";
+    [self.view addSubview:self.videoDebugLabel];
+    [NSLayoutConstraint activateConstraints:@[
+        [self.videoDebugLabel.topAnchor constraintEqualToAnchor:self.topBar.bottomAnchor constant:4.0],
+        [self.videoDebugLabel.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:6.0],
+        [self.videoDebugLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.view.trailingAnchor constant:-6.0],
     ]];
 
     UIStackView *rows = [[UIStackView alloc] init];
@@ -1915,6 +1927,9 @@ static NSString *ldFormatSize(int64_t size) {
     self.videoFallbackRequested = NO;
     self.videoErrorShown = NO;
     [self.remoteView setFrameImage:image];
+    if (seq == 1 || (seq % 120) == 0) {
+        NSLog(@"[LanDesk] JPEG frame displayed seq=%u size=%.0fx%.0f", seq, image.size.width, image.size.height);
+    }
 }
 
 - (void)session:(LanDeskSession *)session didReceiveVideoSampleBuffer:(CMSampleBufferRef)sampleBuffer {
@@ -1935,10 +1950,11 @@ static NSString *ldFormatSize(int64_t size) {
 }
 
 - (void)videoWatchdogTick {
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    [self updateVideoDebugLabel];
     if (![self.currentCodec isEqualToString:@"h264"] || self.videoLayer.hidden) {
         return;
     }
-    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
     if (self.lastVideoFrameTime <= 0.0) {
         self.lastVideoFrameTime = now;
         return;
@@ -1948,12 +1964,51 @@ static NSString *ldFormatSize(int64_t size) {
         NSLog(@"[LanDesk] No H.264 frame rendered for 2.5s; fallback to JPEG");
         [[LanDeskSession sharedSession] fallbackToJpeg];
         [self showHint:@"H.264 画面无响应，已切换为图片模式" duration:4.0];
+        [self updateVideoDebugLabel];
         return;
     }
     if (self.videoFallbackRequested && !self.videoErrorShown && now - self.lastVideoFrameTime > 4.0) {
         self.videoErrorShown = YES;
         NSLog(@"[LanDesk] No JPEG frame received after H.264 fallback");
         [self showHint:@"暂未收到电脑画面，请检查连接或切换画质" duration:4.0];
+        [self updateVideoDebugLabel];
+    }
+}
+
+- (void)updateVideoDebugLabel {
+    LanDeskSession *session = [LanDeskSession sharedSession];
+    NSString *state = @"空闲";
+    switch (session.state) {
+        case LDSessionStateConnecting: state = @"连接中"; break;
+        case LDSessionStateAuthenticating: state = @"认证中"; break;
+        case LDSessionStateConnected: state = @"已连接"; break;
+        case LDSessionStateDisconnected: state = @"已断开"; break;
+        case LDSessionStateError: state = @"错误"; break;
+        default: state = @"空闲"; break;
+    }
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    double since = self.lastVideoFrameTime > 0.0 ? now - self.lastVideoFrameTime : 0.0;
+    NSString *warning = @"";
+    if (session.state == LDSessionStateConnected && since > 4.0) {
+        warning = [NSString stringWithFormat:@"\n⚠ 已 %.1fs 未收到画面，请检查编码或网络", since];
+    } else if (session.decodeFailureCount > 0 && session.decodedFrameCount == 0) {
+        warning = @"\n⚠ 画面解码失败，正在尝试 JPEG 回退";
+    }
+    self.videoDebugLabel.text = [NSString stringWithFormat:@"连接:%@ · 编码:%@ · 收帧:%lu · 解码:%lu/%lu · 缩放:%.1fx%@",
+                                 state, self.currentCodec,
+                                 (unsigned long)session.receivedFrameCount,
+                                 (unsigned long)session.decodedFrameCount,
+                                 (unsigned long)session.decodeFailureCount,
+                                 self.remoteView.zoom,
+                                 warning];
+    if (now - self.lastVideoDebugLogTime > 3.0) {
+        self.lastVideoDebugLogTime = now;
+        NSLog(@"[LanDesk] video state=%@ codec=%@ recv=%lu decoded=%lu failed=%lu zoom=%.2f since_frame=%.1fs",
+              state, self.currentCodec,
+              (unsigned long)session.receivedFrameCount,
+              (unsigned long)session.decodedFrameCount,
+              (unsigned long)session.decodeFailureCount,
+              self.remoteView.zoom, since);
     }
 }
 
@@ -2908,7 +2963,7 @@ static NSString *ldFormatSize(int64_t size) {
 - (void)buildMorePage {
     __weak typeof(self) weakSelf = self;
     [self addSectionLabel:@"关于" toStack:self.toolsContentStack];
-    LDSheetRow *aboutRow = [self sheetRowWithTitle:@"蓝桌 LanDesk" subtitle:@"版本 2.5.4" accessory:nil handler:nil];
+    LDSheetRow *aboutRow = [self sheetRowWithTitle:@"蓝桌 LanDesk" subtitle:@"版本 2.5.5" accessory:nil handler:nil];
     LDSheetRow *secureRow = [self sheetRowWithTitle:@"安全连接" subtitle:@"支持 TLS 加密与本地密码验证" accessory:nil handler:nil];
     [self.toolsContentStack addArrangedSubview:[self sheetGroupWithRows:@[aboutRow, secureRow]]];
 

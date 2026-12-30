@@ -2703,9 +2703,9 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
     private String appVersion() {
         try {
             PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
-            return info.versionName == null ? "2.5.4" : info.versionName;
+            return info.versionName == null ? "2.5.5" : info.versionName;
         } catch (Exception ignored) {
-            return "2.5.4";
+            return "2.5.5";
         }
     }
 }
