@@ -2,6 +2,7 @@
 
 #import <arpa/inet.h>
 #import <CoreMedia/CoreMedia.h>
+#import <ImageIO/ImageIO.h>
 #import <VideoToolbox/VideoToolbox.h>
 #import <ifaddrs.h>
 #import <net/if.h>
@@ -9,8 +10,31 @@
 #import <sys/socket.h>
 #import <unistd.h>
 
+static UIImage *ld_decode_jpeg_frame(NSData *data, NSInteger maxPixelSize) {
+    if (data.length == 0) {
+        return nil;
+    }
+    CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+    if (source == NULL) {
+        return [UIImage imageWithData:data];
+    }
+    NSDictionary *options = @{
+        (id)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+        (id)kCGImageSourceCreateThumbnailWithTransform: @YES,
+        (id)kCGImageSourceThumbnailMaxPixelSize: @(MAX(1, maxPixelSize)),
+    };
+    CGImageRef thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
+    CFRelease(source);
+    if (thumbnail == NULL) {
+        return [UIImage imageWithData:data];
+    }
+    UIImage *image = [UIImage imageWithCGImage:thumbnail];
+    CGImageRelease(thumbnail);
+    return image;
+}
+
 static NSString *const kLDAppName = @"LanDesk";
-static NSString *const kLDVersion = @"2.5.5";
+static NSString *const kLDVersion = @"2.5.6";
 static NSString *const kLDDiscoveryMagic = @"LANDESK_DISCOVER_V1";
 static const NSInteger kLDDiscoveryPort = 8766;
 static const NSUInteger kLDMaxFrameSize = 8 * 1024 * 1024;
@@ -181,6 +205,10 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
     NSLock *_frameLock;
     LDFrameData *_pendingFrame;
     BOOL _decoding;
+    NSUInteger _droppedFrames;
+    NSUInteger _rxDroppedSinceReport;
+    NSUInteger _rxDecodedSinceReport;
+    double _rxDecodeMsTotal;
     dispatch_queue_t _decodeQueue;
     dispatch_queue_t _fileQueue;
     NSCondition *_fileCondition;
@@ -230,7 +258,7 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
 }
 
 + (NSInteger)defaultFps {
-    return 120;
+    return 60;
 }
 
 + (NSInteger)normalizeFps:(NSInteger)fps {
@@ -248,6 +276,7 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
         _fileCondition = [[NSCondition alloc] init];
         _pendingTransferId = -1;
         _nextTransferId = 1;
+        _decodeMaxPixelSize = 2560;
         _requestedFps = [LanDeskSession defaultFps];
         _videoLock = [[NSLock alloc] init];
         _requestedCodec = @"jpeg";
@@ -310,6 +339,13 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
     _statsFrames = 0;
     _statsBytes = 0;
     _statsStart = CFAbsoluteTimeGetCurrent();
+    [_frameLock lock];
+    _pendingFrame = nil;
+    _droppedFrames = 0;
+    _rxDroppedSinceReport = 0;
+    _rxDecodedSinceReport = 0;
+    _rxDecodeMsTotal = 0.0;
+    [_frameLock unlock];
     [self notifyState:LDSessionStateConnecting message:@"正在连接…"];
 
     NSString *cleanHost = host;
@@ -463,6 +499,7 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
             @"name": self.clientName,
             @"fps": @(self.requestedFps),
             @"codec": self.requestedCodec,
+            @"resolution": @"720p",
             @"app": kLDAppName,
             @"version": kLDVersion,
             @"conflict_choice": @YES,
@@ -732,6 +769,22 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
                 [delegate session:self didUpdateStats:fps kbps:kbps];
             }
         });
+        [_frameLock lock];
+        NSInteger reportDropped = (NSInteger)_rxDroppedSinceReport;
+        NSUInteger reportDecoded = _rxDecodedSinceReport;
+        double reportDecodeMs = _rxDecodeMsTotal;
+        _rxDroppedSinceReport = 0;
+        _rxDecodedSinceReport = 0;
+        _rxDecodeMsTotal = 0.0;
+        [_frameLock unlock];
+        double avgDecodeMs = reportDecoded > 0 ? reportDecodeMs / (double)reportDecoded : 0.0;
+        [self sendJSON:@{
+            @"type": @"rx_report",
+            @"rx_fps": @((double)fps),
+            @"decode_ms": @(avgDecodeMs),
+            @"dropped": @(reportDropped),
+            @"need_keyframe": @NO,
+        }];
     }
     if (isH264) {
         NSData *payload = [data subdataWithRange:NSMakeRange(20, jpegLength)];
@@ -745,6 +798,10 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
     frame.height = (NSInteger)height;
     BOOL startDecode = NO;
     [_frameLock lock];
+    if (_pendingFrame != nil) {
+        _droppedFrames++;
+        _rxDroppedSinceReport++;
+    }
     _pendingFrame = frame;
     if (!_decoding) {
         _decoding = YES;
@@ -774,7 +831,15 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
         if (gen != _generation) {
             continue;
         }
-        UIImage *image = [UIImage imageWithData:frame.jpegData];
+        CFAbsoluteTime decodeStart = CFAbsoluteTimeGetCurrent();
+        UIImage *image = ld_decode_jpeg_frame(frame.jpegData, self.decodeMaxPixelSize);
+        double decodeMs = (CFAbsoluteTimeGetCurrent() - decodeStart) * 1000.0;
+        if (image != nil) {
+            [_frameLock lock];
+            _rxDecodedSinceReport++;
+            _rxDecodeMsTotal += decodeMs;
+            [_frameLock unlock];
+        }
         if (image == nil) {
             _decodeFailureCount++;
             if (!reportedDecodeError) {

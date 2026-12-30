@@ -80,6 +80,7 @@ from .security import (
     verify_totp,
 )
 from .video import H264_AVAILABLE, VIDEO_AVAILABLE, VideoEncoder
+from .virtual_display import VirtualDisplayManager, list_displays as list_display_adapters, preference_enabled
 from .web_client import WebClientServer
 from .winapi import (
     enumerate_monitors,
@@ -194,6 +195,7 @@ class ClientSession:
     ip: str
     requested_mode: str
     mode: str
+    client_version: str = ""
     reason: str = ""
     fps: int = DEFAULT_FPS
     codec: str = "jpeg"
@@ -319,7 +321,15 @@ class HostServer:
         self._physical_lock = PhysicalInputLock()
         self._prevent_sleep = PreventSleep()
         self._wallpaper = WallpaperHider()
-        self._monitors = enumerate_monitors()
+        self._virtual_display = VirtualDisplayManager(
+            resolution=str(config.get("virtual_display_resolution") or "1920x1080"),
+            refresh=int(config.get("virtual_display_refresh") or 60),
+        )
+        try:
+            self._virtual_display.recover_pending()
+        except Exception:
+            pass
+        self._monitors = self._enumerate_typed_monitors()
         self._annotations: list[dict] = []
         self._chat_history: list[dict] = []
         self._ready = threading.Event()
@@ -454,6 +464,99 @@ class HostServer:
     @property
     def monitors(self) -> list[dict]:
         return [dict(item) for item in self._monitors]
+
+    def _enumerate_typed_monitors(self) -> list[dict]:
+        monitors = enumerate_monitors()
+        adapters = {}
+        try:
+            adapters = {item.device: item for item in list_display_adapters()}
+        except Exception:
+            adapters = {}
+        for item in monitors:
+            adapter = adapters.get(str(item.get("device") or ""))
+            item["virtual"] = bool(getattr(adapter, "virtual", False))
+            item["name"] = str(getattr(adapter, "name", "") or "")
+            item["monitor"] = str(getattr(adapter, "monitor", "") or "")
+        return monitors
+
+    def refresh_monitors(self) -> list[dict]:
+        self._monitors = self._enumerate_typed_monitors()
+        return self.monitors
+
+    def virtual_display_status(self) -> dict:
+        return self._virtual_display.status()
+
+    def _virtual_monitor_index(self) -> Optional[int]:
+        target = str(self._virtual_display.status().get("device") or "")
+        for index, item in enumerate(self._monitors):
+            if not item.get("virtual"):
+                continue
+            if not target or str(item.get("device") or "") == target:
+                return index
+        for index, item in enumerate(self._monitors):
+            if item.get("virtual"):
+                return index
+        return None
+
+    def _maybe_enable_virtual_display(self) -> dict:
+        with self._config_lock:
+            enabled = preference_enabled(self._config.get("virtual_display", "auto"))
+            resolution = str(self._config.get("virtual_display_resolution") or "1920x1080")
+            refresh = int(self._config.get("virtual_display_refresh") or 60)
+        if not enabled:
+            return {"ok": False, "disabled": True}
+        if os.environ.get("LANDESK_TEST_MODE"):
+            return {"ok": False, "disabled": True, "test_mode": True}
+        result = self._virtual_display.enable(resolution, refresh)
+        self.refresh_monitors()
+        return result
+
+    def _maybe_disable_virtual_display(self) -> None:
+        result = self._virtual_display.disable(restore=True)
+        self.refresh_monitors()
+        if not result.get("ok"):
+            self._audit.write("virtual_display_restore_failed", error=str(result.get("error") or ""))
+        elif result.get("restored"):
+            self._audit.write("virtual_display_restored")
+
+    def set_virtual_display(self, enabled: bool, resolution: Optional[str] = None,
+                            refresh: Optional[int] = None) -> dict:
+        with self._config_lock:
+            self._config["virtual_display"] = "auto" if enabled else "off"
+            if resolution:
+                self._config["virtual_display_resolution"] = str(resolution)
+            if refresh:
+                try:
+                    self._config["virtual_display_refresh"] = int(refresh)
+                except (TypeError, ValueError):
+                    pass
+        if resolution or refresh:
+            self._virtual_display.configure(resolution, refresh)
+        if not enabled:
+            self._maybe_disable_virtual_display()
+            for item in list(self._clients.values()):
+                if item.monitor >= len(self._monitors):
+                    item.monitor = 0
+            self._apply_capture_settings()
+            return {"ok": True, "enabled": False}
+        return {"ok": True, "enabled": True}
+
+    def set_virtual_display_options(self, resolution: Optional[str] = None,
+                                    refresh: Optional[int] = None) -> None:
+        with self._config_lock:
+            if resolution:
+                self._config["virtual_display_resolution"] = str(resolution)
+            if refresh:
+                try:
+                    self._config["virtual_display_refresh"] = int(refresh)
+                except (TypeError, ValueError):
+                    pass
+        self._virtual_display.configure(resolution, refresh)
+
+    def restore_virtual_display_topology(self) -> dict:
+        result = self._virtual_display.disable(restore=True)
+        self.refresh_monitors()
+        return result
 
     def _has_permission(self, key: str) -> bool:
         with self._config_lock:
@@ -925,6 +1028,14 @@ class HostServer:
             self._discovery.stop()
         self._stop_web_client()
         self._injector.release_all()
+        try:
+            await asyncio.to_thread(self._maybe_disable_virtual_display)
+        except Exception:
+            pass
+        try:
+            await asyncio.to_thread(self._maybe_disable_virtual_display)
+        except Exception:
+            pass
 
     async def _shutdown_async(self) -> None:
         for server in list(self._servers):
@@ -1103,11 +1214,19 @@ class HostServer:
         else:
             mode = "view"
 
+        if preference_enabled(self._config.get("virtual_display", "auto")):
+            try:
+                await asyncio.to_thread(self._maybe_enable_virtual_display)
+            except Exception:
+                pass
         requested_monitor = message.get("monitor", 0)
         try:
             requested_monitor = int(requested_monitor)
         except (TypeError, ValueError):
             requested_monitor = 0
+        virtual_monitor = self._virtual_monitor_index()
+        if virtual_monitor is not None and preference_enabled(self._config.get("virtual_display", "auto")):
+            requested_monitor = virtual_monitor
         if requested_monitor < 0 or requested_monitor >= len(self._monitors):
             requested_monitor = 0
         client = ClientSession(
@@ -1116,6 +1235,7 @@ class HostServer:
             name=client_name,
             ip=remote_ip,
             requested_mode=requested_mode,
+            client_version=str(message.get("version") or ""),
             mode=mode,
             reason=reason,
             fps=requested_fps,
@@ -1154,6 +1274,9 @@ class HostServer:
         cx, cy = get_cursor_pos()
         cursor_visible, cursor_x, cursor_y, cursor_clipped = get_cursor_state()
         cursor_relative = not cursor_visible
+        display_is_virtual = bool(
+            0 <= client.monitor < len(self._monitors) and self._monitors[client.monitor].get("virtual")
+        )
         hello = {
             "type": "hello_ok",
             "client_id": client_id,
@@ -1181,6 +1304,11 @@ class HostServer:
             "permissions": self.permissions,
             "monitors": self.monitors,
             "monitor": client.monitor,
+            "virtual_display": self._virtual_display.status(),
+            "virtual_display_available": bool(self._virtual_display.status().get("available")),
+            "virtual_display_enabled": preference_enabled(self._config.get("virtual_display", "auto")),
+            "virtual_display_active": display_is_virtual,
+            "display_mode": "virtual" if display_is_virtual else "physical",
             "capture_backend": getattr(self._capturer, "backend", "unknown"),
             "capture_ms": round(float(getattr(self._capturer, "capture_ms", 0.0) or 0.0), 2),
             "audio_available": AUDIO_AVAILABLE,
@@ -1312,6 +1440,10 @@ class HostServer:
         if not self._clients:
             self._capture_worker.set_active(False)
             self._adjust_quality(100, 0.0)
+            try:
+                await asyncio.to_thread(self._maybe_disable_virtual_display)
+            except Exception:
+                pass
             if self._config.get("auto_lock", False):
                 PowerController.lock()
                 self._audit.write("auto_lock")
@@ -1546,6 +1678,7 @@ class HostServer:
                 capture_ms = round(float(getattr(self._capturer, "capture_ms", 0.0) or 0.0), 2)
                 stats = {
                     "type": "stats",
+                    "version": VERSION,
                     "fps": fps,
                     "capture_fps": capture_fps,
                     "encoded_fps": encoded_fps,
@@ -1567,7 +1700,42 @@ class HostServer:
                 }
                 for client in clients:
                     try:
-                        await self._send_json(client, stats)
+                        client_stats = dict(stats)
+                        client_stats["effective_fps"] = client.effective_fps
+                        client_stats["client_fps"] = client.fps
+                        client_stats["needs_keyframe"] = client.needs_keyframe
+                        client_stats["queue_dropped"] = client.frames_dropped
+                        client_stats["rx_fps"] = client.rx_fps
+                        client_stats["rx_decode_ms"] = client.rx_decode_ms
+                        client_stats["rx_dropped"] = client.rx_dropped
+                        await self._send_json(client, client_stats)
+                    except Exception:
+                        pass
+                if str(os.environ.get("LANDESK_DIAG_LOG", "")).strip().lower() in ("1", "true", "yes", "on"):
+                    try:
+                        base = os.environ.get("LOCALAPPDATA") or str(Path.home())
+                        log_path = Path(base) / "LanDesk" / "logs" / "host_diag.log"
+                        log_path.parent.mkdir(parents=True, exist_ok=True)
+                        try:
+                            if log_path.exists() and log_path.stat().st_size > 2 * 1024 * 1024:
+                                os.replace(log_path, log_path.with_name("host_diag.prev.log"))
+                        except OSError:
+                            pass
+                        client_parts = []
+                        for client in clients:
+                            client_parts.append(
+                                f"{client.id}:{client.codec}:v={client.client_version or '?'}:eff={client.effective_fps}/{client.fps}:"
+                                f"q={client.frame_queue.qsize() if client.frame_queue else 0}:drop={client.frames_dropped}:"
+                                f"kf={int(client.needs_keyframe)}:rxfps={client.rx_fps:.0f}:rxdec={client.rx_decode_ms:.1f}"
+                            )
+                        line = (
+                            f"{time.strftime('%Y-%m-%d %H:%M:%S')} fps={encoded_fps:.1f} target={target_fps} "
+                            f"capture={capture_backend} cap_ms={capture_ms:.2f} enc_ms={stats['encode_ms']:.2f} "
+                            f"raw_drop={stats['raw_dropped']} rebuilds={self._encoder_rebuilds} kf_req={self._keyframe_requests} "
+                            f"kbps={kbps:.1f} dropped={dropped} clients={';'.join(client_parts)}"
+                        )
+                        with log_path.open("a", encoding="utf-8") as fh:
+                            fh.write(line + "\n")
                     except Exception:
                         pass
                 controller = next((c for c in clients if c.id == self._controller_id), None)
@@ -1793,8 +1961,49 @@ class HostServer:
                     for encoder in self._encoders.values():
                         encoder.force_keyframe()
                 self._publish_clients()
+                virtual = bool(self._monitors[monitor].get("virtual"))
                 try:
-                    await self._send_json(client, {"type": "monitor_changed", "monitor": monitor})
+                    await self._send_json(client, {
+                        "type": "monitor_changed",
+                        "monitor": monitor,
+                        "display_mode": "virtual" if virtual else "physical",
+                    })
+                except Exception:
+                    pass
+            return
+        if kind == "set_virtual_display":
+            if not self._is_controller(client):
+                return
+            enabled = bool(message.get("enabled"))
+            resolution = message.get("resolution")
+            refresh = message.get("refresh")
+            self.set_virtual_display(enabled, resolution, refresh)
+            result = {"ok": True, "enabled": enabled}
+            if enabled:
+                result = await asyncio.to_thread(self._maybe_enable_virtual_display)
+            else:
+                await asyncio.to_thread(self._maybe_disable_virtual_display)
+            self.refresh_monitors()
+            virtual_index = self._virtual_monitor_index()
+            if enabled and result.get("ok") and virtual_index is not None:
+                client.monitor = virtual_index
+            if not enabled:
+                for item in list(self._clients.values()):
+                    if item.monitor >= len(self._monitors):
+                        item.monitor = 0
+            self._apply_capture_settings()
+            payload = {
+                "type": "virtual_display_changed",
+                "status": self._virtual_display.status(),
+                "monitors": self.monitors,
+                "monitor": client.monitor,
+                "display_mode": "virtual" if (0 <= client.monitor < len(self._monitors) and self._monitors[client.monitor].get("virtual")) else "physical",
+                "ok": bool(result.get("ok")),
+                "message": str(result.get("message") or ""),
+            }
+            for item in list(self._clients.values()):
+                try:
+                    await self._send_json(item, payload)
                 except Exception:
                     pass
             return
