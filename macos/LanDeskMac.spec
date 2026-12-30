@@ -58,8 +58,8 @@ app = BUNDLE(
     icon=None,
     bundle_identifier="com.landesk.mac",
     info_plist={
-        "CFBundleShortVersionString": "2.5.3",
-        "CFBundleVersion": "2.5.3",
+        "CFBundleShortVersionString": "2.5.4",
+        "CFBundleVersion": "2.5.4",
         "LSMinimumSystemVersion": "12.0",
         "NSHighResolutionCapable": True,
         "NSScreenCaptureUsageDescription": "LanDesk 需要屏幕录制权限才能把本机画面分享给其他设备。",

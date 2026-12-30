@@ -1,4 +1,4 @@
-# 蓝桌局域网版（LanDesk LAN）v2.5.3
+# 蓝桌局域网版（LanDesk LAN）v2.5.4
 
 > **分支导航**：[主线总览](https://github.com/dreamrooe/landesk/blob/main/README.md) · [公网版 public](https://github.com/dreamrooe/landesk/tree/public) · [局域网版 lan](https://github.com/dreamrooe/landesk/tree/lan)
 
@@ -7,6 +7,8 @@
 v2.4.1 按 PC 端反馈继续打磨主界面与全屏远控：新增独立“远程求助”页、主界面一屏显示不滚动、设备列表选中高亮与双击直连、全屏悬浮球可拖动/贴边收起、全屏 Alt+Tab 与 Windows 键转发到被控端、控制中心刷新率生效与 iOS 滑动开关、远控窗口自由缩放、关闭按钮悬停无白边、最小化只到任务栏。
 
 > 公网版在 `public` 分支，包含局域网版的全部功能，并额外支持公网 IPv6 直连、IPv6 地址复制/粘贴和加密提醒。局域网版只监听和显示局域网地址，不开放公网 IPv6 连接。
+
+> **重要提示**：2.5.2 / 2.5.3 用户因旧更新器自身缺陷，需手动下载 2.5.4 的 `LanDesk-Windows.exe` 覆盖一次，之后的在线更新正常。
 
 ## 在线更新（Windows / Android）
 
@@ -25,6 +27,13 @@ v2.4.1 按 PC 端反馈继续打磨主界面与全屏远控：新增独立“远
 ![正在下载更新](docs/screenshots/update-downloading.png)
 
 ![已是最新版本](docs/screenshots/update-latest.png)
+
+## v2.5.4 新增与修复
+
+- **Windows 在线更新器修复**：更新器复制自身到独立临时路径 `LanDeskUpdater-<pid>.exe` 后运行，不再把目标 `LanDesk-Windows.exe` 当作更新进程，解决替换时因目标 EXE 被占用导致的 `[WinError 5] 拒绝访问`。
+- **替换与提示增强**：等待旧进程退出超过 120 秒时明确失败且不盲目替换；替换重试约 60 秒，针对 WinError 5/32 给出占用或权限提示；替换失败时保留新版本文件，并尽量在目标目录保留 `LanDesk-Windows-new.exe` 供手动覆盖。
+- **重要提示**：2.5.2 / 2.5.3 用户因旧更新器自身缺陷，需手动下载 2.5.4 的 `LanDesk-Windows.exe` 覆盖一次，之后的在线更新正常。
+- **版本号**：Windows / Android / iOS / macOS 统一升级为 2.5.4（Android versionCode 15，iOS build 15）。
 
 ## v2.5.3 新增与修复
 
@@ -239,14 +248,14 @@ v2.4.1 按 PC 端反馈继续打磨主界面与全屏远控：新增独立“远
 
 ## 成品下载（GitHub Releases）
 
-成品不提交到源码仓库，统一放在 [Releases v2.5.3-lan](https://github.com/dreamrooe/landesk/releases/tag/v2.5.3-lan)：
+成品不提交到源码仓库，统一放在 [Releases v2.5.4-lan](https://github.com/dreamrooe/landesk/releases/tag/v2.5.4-lan)：
 
-- [LanDesk-Windows.exe](https://github.com/dreamrooe/landesk/releases/download/v2.5.3-lan/LanDesk-Windows.exe)：Windows 单文件程序（被控端 + 控制端 + 网页服务，仅 IPv4 监听），Windows 10/11 x64。
-- [LanDesk-Android.apk](https://github.com/dreamrooe/landesk/releases/download/v2.5.3-lan/LanDesk-Android.apk)：安卓安装包（手机 + 电视通用，仅接受局域网 IPv4 地址）。
-- [LanDesk-iOS.ipa](https://github.com/dreamrooe/landesk/releases/download/v2.5.3-lan/LanDesk-iOS.ipa)：苹果控制端（TrollStore / 巨魔，iOS 14.0+，arm64，仅接受局域网 IPv4 地址）。
-- [allow_firewall.bat](https://github.com/dreamrooe/landesk/releases/download/v2.5.3-lan/allow_firewall.bat)：Windows 防火墙放行脚本（TCP 8765、UDP 8766、TCP 8767，专用网络和公用网络）。
-- [USAGE-zh.txt](https://github.com/dreamrooe/landesk/releases/download/v2.5.3-lan/USAGE-zh.txt)：局域网版使用说明。
-- [LanDesk-2.5.3-lan.zip](https://github.com/dreamrooe/landesk/releases/download/v2.5.3-lan/LanDesk-2.5.3-lan.zip)：以上文件打包合集。
+- [LanDesk-Windows.exe](https://github.com/dreamrooe/landesk/releases/download/v2.5.4-lan/LanDesk-Windows.exe)：Windows 单文件程序（被控端 + 控制端 + 网页服务，仅 IPv4 监听），Windows 10/11 x64。
+- [LanDesk-Android.apk](https://github.com/dreamrooe/landesk/releases/download/v2.5.4-lan/LanDesk-Android.apk)：安卓安装包（手机 + 电视通用，仅接受局域网 IPv4 地址）。
+- [LanDesk-iOS.ipa](https://github.com/dreamrooe/landesk/releases/download/v2.5.4-lan/LanDesk-iOS.ipa)：苹果控制端（TrollStore / 巨魔，iOS 14.0+，arm64，仅接受局域网 IPv4 地址）。
+- [allow_firewall.bat](https://github.com/dreamrooe/landesk/releases/download/v2.5.4-lan/allow_firewall.bat)：Windows 防火墙放行脚本（TCP 8765、UDP 8766、TCP 8767，专用网络和公用网络）。
+- [USAGE-zh.txt](https://github.com/dreamrooe/landesk/releases/download/v2.5.4-lan/USAGE-zh.txt)：局域网版使用说明。
+- [LanDesk-2.5.3-lan.zip](https://github.com/dreamrooe/landesk/releases/download/v2.5.4-lan/LanDesk-2.5.3-lan.zip)：以上文件打包合集。
 
 源码在 `windows/`、`android/`、`ios/`、`macos/`；本地构建输出目录 `dist/` 已加入 `.gitignore`。
 
