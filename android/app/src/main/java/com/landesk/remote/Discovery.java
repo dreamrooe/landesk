@@ -60,15 +60,27 @@ public final class Discovery {
             socket.setBroadcast(true);
             socket.setSoTimeout(200);
             byte[] probe = Protocol.DISCOVERY_MAGIC.getBytes(StandardCharsets.US_ASCII);
+            List<InetAddress> targets = new ArrayList<>();
             for (String target : broadcastTargets()) {
                 try {
-                    socket.send(new DatagramPacket(probe, probe.length, InetAddress.getByName(target), Protocol.DISCOVERY_PORT));
+                    targets.add(InetAddress.getByName(target));
                 } catch (Exception ignored) {
                 }
             }
             long deadline = System.currentTimeMillis() + Math.max(300, timeoutMs);
+            long nextProbe = 0L;
             byte[] buffer = new byte[4096];
             while (System.currentTimeMillis() < deadline) {
+                long now = System.currentTimeMillis();
+                if (now >= nextProbe) {
+                    for (InetAddress target : targets) {
+                        try {
+                            socket.send(new DatagramPacket(probe, probe.length, target, Protocol.DISCOVERY_PORT));
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    nextProbe = now + 400L;
+                }
                 DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
                 try {
                     socket.receive(packet);

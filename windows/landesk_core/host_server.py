@@ -1181,6 +1181,8 @@ class HostServer:
             "permissions": self.permissions,
             "monitors": self.monitors,
             "monitor": client.monitor,
+            "capture_backend": getattr(self._capturer, "backend", "unknown"),
+            "capture_ms": round(float(getattr(self._capturer, "capture_ms", 0.0) or 0.0), 2),
             "audio_available": AUDIO_AVAILABLE,
             "audio": client.audio,
             "mic": client.mic,
@@ -1542,11 +1544,15 @@ class HostServer:
                 fps = encoded_fps
                 target_fps = self.target_fps
                 quality = self.quality
+                capture_backend = getattr(self._capturer, "backend", "unknown")
+                capture_ms = round(float(getattr(self._capturer, "capture_ms", 0.0) or 0.0), 2)
                 stats = {
                     "type": "stats",
                     "fps": fps,
                     "capture_fps": capture_fps,
                     "encoded_fps": encoded_fps,
+                    "capture_backend": capture_backend,
+                    "capture_ms": capture_ms,
                     "encode_ms": round(self._capture_worker.encode_ms, 2),
                     "raw_dropped": self._capture_worker.raw_dropped,
                     "target_fps": target_fps,
@@ -1575,6 +1581,8 @@ class HostServer:
                         "clients": len(clients),
                         "controller": controller.name if controller else "",
                         "kbps": kbps,
+                        "capture_backend": capture_backend,
+                        "capture_ms": capture_ms,
                     }
                 )
         except asyncio.CancelledError:

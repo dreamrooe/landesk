@@ -373,6 +373,10 @@ class SessionPane:
         self._net_fps = 0.0
         self._net_capture_fps = 0.0
         self._net_encoded_fps = 0.0
+        self._net_capture_backend = str(info.get("capture_backend") or "")
+        self._net_capture_ms = float(info.get("capture_ms") or 0.0)
+        self._net_capture_warning = ""
+        self._net_capture_backend_warned = False
         self._net_kbps = 0.0
         self._net_dropped = 0
         self._net_target_fps = self.fps
@@ -1178,9 +1182,10 @@ class SessionPane:
         mbps = self._net_kbps * 8.0 / 1024.0
         quality = _QUALITY_SHORT.get(self._net_quality, self._net_quality)
         encoder = self._net_encoder or "未命名"
+        backend = self._net_capture_backend.upper() if self._net_capture_backend else "未知"
         return (
-            f"接收 {self._net_fps:.0f} fps\n"
-            f"编码 {self._net_encoded_fps:.0f} · 采集 {self._net_capture_fps:.0f} fps\n"
+            f"接收 {self._net_fps:.0f} fps · 采集 {self._net_capture_fps:.0f} fps\n"
+            f"编码 {self._net_encoded_fps:.0f} fps · 采集后端 {backend} · {self._net_capture_ms:.1f} ms\n"
             f"{mbps:.1f} Mbps\n{self._latency_ms:.0f} ms · 丢帧 {self._net_dropped}\n"
             f"画质 {quality} · {encoder}"
         )
@@ -1211,8 +1216,11 @@ class SessionPane:
         if self._net_unstable_count >= 3:
             self._draw_net_text(x, y, "降低画质", "#7DD3FC", T.font(9, "bold"))
             y -= 20
-        if self._net_warning:
-            self._draw_net_text(x, y, self._net_warning, "#FFD60A", T.font(9, "bold"))
+        warning = self._net_warning
+        if self._net_capture_warning:
+            warning = f"{warning} · {self._net_capture_warning}" if warning else self._net_capture_warning
+        if warning:
+            self._draw_net_text(x, y, warning, "#FFD60A", T.font(9, "bold"))
             y -= 22
         self._draw_net_text(x, y, self._net_panel_text(), "#FFFFFF", T.font(9))
         try:
@@ -1776,8 +1784,22 @@ class SessionPane:
                         self._net_capture_fps = float(payload.get("capture_fps") or 0.0)
                     if payload.get("encoded_fps") is not None:
                         self._net_encoded_fps = float(payload.get("encoded_fps") or 0.0)
+                    if payload.get("capture_ms") is not None:
+                        self._net_capture_ms = float(payload.get("capture_ms") or 0.0)
                 except (TypeError, ValueError):
                     pass
+                capture_backend = str(payload.get("capture_backend") or "")
+                if capture_backend and capture_backend != self._net_capture_backend:
+                    self._net_capture_backend = capture_backend
+                    if capture_backend == "dxgi":
+                        self._net_capture_warning = ""
+                        self._net_capture_backend_warned = False
+                    else:
+                        self._net_capture_warning = "兼容采集模式，可能卡顿/缺开始菜单"
+                        self._net_capture_backend_warned = False
+                if self._net_capture_warning and not self._net_capture_backend_warned:
+                    self._net_capture_backend_warned = True
+                    self._show_net_panel(8000)
                 try:
                     self._net_dropped = int(payload.get("dropped") or 0)
                 except (TypeError, ValueError):

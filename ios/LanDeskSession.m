@@ -10,7 +10,7 @@
 #import <unistd.h>
 
 static NSString *const kLDAppName = @"LanDesk";
-static NSString *const kLDVersion = @"2.5.2";
+static NSString *const kLDVersion = @"2.5.3";
 static NSString *const kLDDiscoveryMagic = @"LANDESK_DISCOVER_V1";
 static const NSInteger kLDDiscoveryPort = 8766;
 static const NSUInteger kLDMaxFrameSize = 8 * 1024 * 1024;
@@ -758,6 +758,7 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
 }
 
 - (void)decodeLoopForGeneration:(NSInteger)gen {
+    BOOL reportedDecodeError = NO;
     while (YES) {
         LDFrameData *frame = nil;
         [_frameLock lock];
@@ -774,6 +775,16 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
         }
         UIImage *image = [UIImage imageWithData:frame.jpegData];
         if (image == nil) {
+            if (!reportedDecodeError) {
+                reportedDecodeError = YES;
+                NSLog(@"[LanDesk] JPEG frame decode failed (%ld bytes)", (long)frame.jpegData.length);
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    id<LDSessionDelegate> delegate = self.delegate;
+                    if ([delegate respondsToSelector:@selector(session:didReceiveToast:)]) {
+                        [delegate session:self didReceiveToast:@"画面解码失败，请尝试切换视频编码"];
+                    }
+                });
+            }
             continue;
         }
         uint32_t seq = frame.seq;
@@ -968,6 +979,12 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
     CMSetAttachment(sampleBuffer, kCMSampleAttachmentKey_DisplayImmediately, kCFBooleanTrue, kCMAttachmentMode_ShouldPropagate);
     CFRetain(sampleBuffer);
     dispatch_async(dispatch_get_main_queue(), ^{
+        id<LDSessionDelegate> delegate = self.delegate;
+        if ([delegate respondsToSelector:@selector(session:didReceiveVideoSampleBuffer:)]) {
+            [delegate session:self didReceiveVideoSampleBuffer:sampleBuffer];
+            CFRelease(sampleBuffer);
+            return;
+        }
         AVSampleBufferDisplayLayer *layer = self.videoLayer;
         if (layer == nil) {
             CFRelease(sampleBuffer);
@@ -1536,19 +1553,23 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
         }
         const char *probe = "LANDESK_DISCOVER_V1";
         size_t probeLength = strlen(probe);
-        for (NSString *target in targets) {
-            struct sockaddr_in addr;
-            memset(&addr, 0, sizeof(addr));
-            addr.sin_family = AF_INET;
-            addr.sin_port = htons(kLDDiscoveryPort);
-            if (inet_pton(AF_INET, target.UTF8String, &addr.sin_addr) == 1) {
-                sendto(sock, probe, probeLength, 0, (struct sockaddr *)&addr, sizeof(addr));
-            }
-        }
-
         NSMutableDictionary<NSString *, NSDictionary *> *found = [NSMutableDictionary dictionary];
-        CFAbsoluteTime deadline = CFAbsoluteTimeGetCurrent() + 1.2;
+        CFAbsoluteTime deadline = CFAbsoluteTimeGetCurrent() + 1.4;
+        CFAbsoluteTime nextProbe = 0;
         while (CFAbsoluteTimeGetCurrent() < deadline) {
+            CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+            if (now >= nextProbe) {
+                for (NSString *target in targets) {
+                    struct sockaddr_in addr;
+                    memset(&addr, 0, sizeof(addr));
+                    addr.sin_family = AF_INET;
+                    addr.sin_port = htons(kLDDiscoveryPort);
+                    if (inet_pton(AF_INET, target.UTF8String, &addr.sin_addr) == 1) {
+                        sendto(sock, probe, probeLength, 0, (struct sockaddr *)&addr, sizeof(addr));
+                    }
+                }
+                nextProbe = now + 0.4;
+            }
             char buffer[4096];
             struct sockaddr_in from;
             socklen_t fromLength = sizeof(from);

@@ -408,6 +408,7 @@ static NSString *ldFormatSize(int64_t size) {
 @property(nonatomic, assign) CGFloat latencyMs;
 @property(nonatomic, strong) UIView *netPanel;
 @property(nonatomic, strong) UIView *bottomBar;
+@property(nonatomic, strong, nullable) UIButton *bottomBarHandle;
 @property(nonatomic, strong) UILabel *netLabel;
 @property(nonatomic, strong) UILabel *netWarnLabel;
 @property(nonatomic, strong) UIButton *netLowerButton;
@@ -420,6 +421,10 @@ static NSString *ldFormatSize(int64_t size) {
 @property(nonatomic, assign) NSInteger netUnstableCount;
 @property(nonatomic, assign) BOOL netInitialShown;
 @property(nonatomic, strong, nullable) NSTimer *netHideTimer;
+@property(nonatomic, strong, nullable) NSTimer *videoWatchdogTimer;
+@property(nonatomic, assign) CFAbsoluteTime lastVideoFrameTime;
+@property(nonatomic, assign) BOOL videoFallbackRequested;
+@property(nonatomic, assign) BOOL videoErrorShown;
 @property(nonatomic, strong, nullable) UIView *toolsOverlay;
 @property(nonatomic, strong, nullable) UIView *toolsSheet;
 @property(nonatomic, strong, nullable) UILabel *toolsTitleLabel;
@@ -446,6 +451,7 @@ static NSString *ldFormatSize(int64_t size) {
     [_hintTimer invalidate];
     [_pingTimer invalidate];
     [_netHideTimer invalidate];
+    [_videoWatchdogTimer invalidate];
     if (self.gamepadController != nil) {
         self.gamepadController.extendedGamepad.valueChangedHandler = nil;
     }
@@ -538,6 +544,9 @@ static NSString *ldFormatSize(int64_t size) {
     }
     if (self.pingTimer == nil) {
         self.pingTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 target:self selector:@selector(sendPing) userInfo:nil repeats:YES];
+    }
+    if (self.videoWatchdogTimer == nil) {
+        self.videoWatchdogTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 target:self selector:@selector(videoWatchdogTick) userInfo:nil repeats:YES];
     }
 }
 
@@ -655,6 +664,9 @@ static NSString *ldFormatSize(int64_t size) {
         constraint.constant = buttonWidth;
     }
     self.rowsTrailingConstraint.constant = compact ? -8.0 : -12.0;
+    if (self.bottomBarHandle != nil && !self.bottomBarHandle.hidden) {
+        [self clampBottomBarHandle];
+    }
 }
 
 - (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
@@ -756,7 +768,7 @@ static NSString *ldFormatSize(int64_t size) {
         [self.remoteView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
         [self.remoteView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
     ]];
-    [self.view.layer insertSublayer:self.videoLayer above:self.remoteView.layer];
+    [self.view.layer insertSublayer:self.videoLayer below:self.remoteView.layer];
 
     self.topBar = [[UIView alloc] init];
     self.topBar.backgroundColor = [UIColor colorWithWhite:0.04 alpha:0.94];
@@ -1200,6 +1212,8 @@ static NSString *ldFormatSize(int64_t size) {
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
     [self.keyboardField resignFirstResponder];
+    [self.videoWatchdogTimer invalidate];
+    self.videoWatchdogTimer = nil;
 }
 
 - (void)applyInfo:(LDHelloInfo *)info {
@@ -1209,9 +1223,15 @@ static NSString *ldFormatSize(int64_t size) {
     self.remoteView.controlEnabled = [self.mode isEqualToString:@"control"];
     if ([info.codec isEqualToString:@"h264"] && info.frameW > 0 && info.frameH > 0) {
         self.videoLayer.hidden = NO;
+        if (self.lastVideoFrameTime <= 0.0) {
+            self.lastVideoFrameTime = CFAbsoluteTimeGetCurrent();
+        }
         [self.remoteView setVideoActive:YES size:CGSizeMake(info.frameW, info.frameH)];
     } else if (![info.codec isEqualToString:@"h264"]) {
         self.videoLayer.hidden = YES;
+        self.lastVideoFrameTime = CFAbsoluteTimeGetCurrent();
+        self.videoFallbackRequested = NO;
+        self.videoErrorShown = NO;
         [self.remoteView setVideoActive:NO size:CGSizeZero];
     }
     self.remoteView.cursorX = info.cursorX;
@@ -1395,6 +1415,14 @@ static NSString *ldFormatSize(int64_t size) {
     stack.alignment = UIStackViewAlignmentFill;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     [self.bottomBar addSubview:stack];
+    UIButton *collapse = [UIButton buttonWithType:UIButtonTypeCustom];
+    [collapse setTitle:@"▶" forState:UIControlStateNormal];
+    [collapse setTitleColor:ldColor(0xFFFFFF) forState:UIControlStateNormal];
+    collapse.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
+    collapse.backgroundColor = [UIColor clearColor];
+    collapse.accessibilityLabel = @"收起侧边栏";
+    [collapse addTarget:self action:@selector(collapseBottomBar) forControlEvents:UIControlEventTouchUpInside];
+    [stack addArrangedSubview:collapse];
     [stack addArrangedSubview:[self bottomBarItemWithTitle:@"操作" image:@"slider.horizontal.3" action:@selector(bottomToolsTapped)]];
     [stack addArrangedSubview:[self bottomBarItemWithTitle:@"键盘" image:@"keyboard" action:@selector(bottomKeyboardTapped)]];
     [stack addArrangedSubview:[self bottomBarItemWithTitle:@"显示桌面" image:@"desktopcomputer" action:@selector(bottomShowDesktopTapped)]];
@@ -1403,12 +1431,85 @@ static NSString *ldFormatSize(int64_t size) {
         [self.bottomBar.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-8.0],
         [self.bottomBar.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],
         [self.bottomBar.widthAnchor constraintEqualToConstant:64.0],
-        [self.bottomBar.heightAnchor constraintEqualToConstant:224.0],
+        [self.bottomBar.heightAnchor constraintEqualToConstant:250.0],
         [stack.topAnchor constraintEqualToAnchor:self.bottomBar.topAnchor constant:4.0],
         [stack.leadingAnchor constraintEqualToAnchor:self.bottomBar.leadingAnchor],
         [stack.trailingAnchor constraintEqualToAnchor:self.bottomBar.trailingAnchor],
         [stack.bottomAnchor constraintEqualToAnchor:self.bottomBar.bottomAnchor constant:-4.0],
     ]];
+    self.bottomBarHandle = [UIButton buttonWithType:UIButtonTypeCustom];
+    self.bottomBarHandle.frame = CGRectMake(0, 0, 44.0, 44.0);
+    [self.bottomBarHandle setTitle:@"◀" forState:UIControlStateNormal];
+    [self.bottomBarHandle setTitleColor:ldColor(0xFFFFFF) forState:UIControlStateNormal];
+    self.bottomBarHandle.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightBold];
+    self.bottomBarHandle.backgroundColor = [UIColor colorWithWhite:0.05 alpha:0.92];
+    self.bottomBarHandle.layer.cornerRadius = 22.0;
+    self.bottomBarHandle.layer.borderWidth = 0.5;
+    self.bottomBarHandle.layer.borderColor = ldColor(0x3A3A3C).CGColor;
+    self.bottomBarHandle.accessibilityLabel = @"展开侧边栏";
+    self.bottomBarHandle.hidden = YES;
+    [self.bottomBarHandle addTarget:self action:@selector(expandBottomBar) forControlEvents:UIControlEventTouchUpInside];
+    UIPanGestureRecognizer *handlePan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(bottomBarHandlePanned:)];
+    [self.bottomBarHandle addGestureRecognizer:handlePan];
+    [self.view addSubview:self.bottomBarHandle];
+}
+
+- (void)collapseBottomBar {
+    if (self.bottomBar == nil || self.bottomBarHandle == nil) {
+        return;
+    }
+    self.bottomBar.hidden = YES;
+    self.bottomBarHandle.hidden = NO;
+    [self.view bringSubviewToFront:self.bottomBarHandle];
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    CGFloat width = 44.0;
+    CGFloat height = 44.0;
+    CGFloat maxX = MAX(0.0, self.view.bounds.size.width - width - 4.0);
+    CGFloat maxY = MAX(0.0, self.view.bounds.size.height - height - 4.0);
+    if ([defaults objectForKey:@"viewer_tool_handle_x"] != nil) {
+        self.bottomBarHandle.frame = CGRectMake(MIN(maxX, MAX(0.0, [defaults doubleForKey:@"viewer_tool_handle_x"])),
+                                                MIN(maxY, MAX(0.0, [defaults doubleForKey:@"viewer_tool_handle_y"])),
+                                                width, height);
+    } else {
+        self.bottomBarHandle.frame = CGRectMake(MAX(0.0, self.view.bounds.size.width - width - 8.0),
+                                                MAX(0.0, (self.view.bounds.size.height - height) / 2.0),
+                                                width, height);
+    }
+}
+
+- (void)expandBottomBar {
+    self.bottomBar.hidden = NO;
+    self.bottomBarHandle.hidden = YES;
+    [self.view bringSubviewToFront:self.bottomBar];
+    [self updateMouseButtonsVisibility];
+}
+
+- (void)clampBottomBarHandle {
+    if (self.bottomBarHandle == nil) {
+        return;
+    }
+    CGRect frame = self.bottomBarHandle.frame;
+    CGFloat maxX = MAX(0.0, self.view.bounds.size.width - frame.size.width - 4.0);
+    CGFloat maxY = MAX(0.0, self.view.bounds.size.height - frame.size.height - 4.0);
+    frame.origin.x = MIN(maxX, MAX(0.0, frame.origin.x));
+    frame.origin.y = MIN(maxY, MAX(0.0, frame.origin.y));
+    self.bottomBarHandle.frame = frame;
+}
+
+- (void)bottomBarHandlePanned:(UIPanGestureRecognizer *)pan {
+    CGPoint translation = [pan translationInView:self.view];
+    CGRect frame = self.bottomBarHandle.frame;
+    frame.origin.x += translation.x;
+    frame.origin.y += translation.y;
+    self.bottomBarHandle.frame = frame;
+    [pan setTranslation:CGPointZero inView:self.view];
+    [self clampBottomBarHandle];
+    if (pan.state == UIGestureRecognizerStateEnded || pan.state == UIGestureRecognizerStateCancelled) {
+        NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+        [defaults setDouble:self.bottomBarHandle.frame.origin.x forKey:@"viewer_tool_handle_x"];
+        [defaults setDouble:self.bottomBarHandle.frame.origin.y forKey:@"viewer_tool_handle_y"];
+        [defaults synchronize];
+    }
 }
 
 - (void)bottomTaskViewTapped {
@@ -1808,16 +1909,52 @@ static NSString *ldFormatSize(int64_t size) {
 }
 
 - (void)session:(LanDeskSession *)session didReceiveFrame:(UIImage *)image seq:(uint32_t)seq {
+    self.currentCodec = @"jpeg";
     self.videoLayer.hidden = YES;
+    self.lastVideoFrameTime = CFAbsoluteTimeGetCurrent();
+    self.videoFallbackRequested = NO;
+    self.videoErrorShown = NO;
     [self.remoteView setFrameImage:image];
 }
 
 - (void)session:(LanDeskSession *)session didReceiveVideoSampleBuffer:(CMSampleBufferRef)sampleBuffer {
+    self.currentCodec = @"h264";
     self.videoLayer.hidden = NO;
+    self.lastVideoFrameTime = CFAbsoluteTimeGetCurrent();
+    self.videoErrorShown = NO;
     if (self.videoLayer.status == AVQueuedSampleBufferRenderingStatusFailed || self.videoLayer.requiresFlushToResumeDecoding) {
         [self.videoLayer flush];
     }
     [self.videoLayer enqueueSampleBuffer:sampleBuffer];
+    if (self.videoLayer.status == AVQueuedSampleBufferRenderingStatusFailed && !self.videoFallbackRequested) {
+        self.videoFallbackRequested = YES;
+        NSLog(@"[LanDesk] AVSampleBufferDisplayLayer failed; fallback to JPEG");
+        [[LanDeskSession sharedSession] fallbackToJpeg];
+        [self showHint:@"H.264 解码异常，已切换为图片模式" duration:4.0];
+    }
+}
+
+- (void)videoWatchdogTick {
+    if (![self.currentCodec isEqualToString:@"h264"] || self.videoLayer.hidden) {
+        return;
+    }
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (self.lastVideoFrameTime <= 0.0) {
+        self.lastVideoFrameTime = now;
+        return;
+    }
+    if (!self.videoFallbackRequested && now - self.lastVideoFrameTime > 2.5) {
+        self.videoFallbackRequested = YES;
+        NSLog(@"[LanDesk] No H.264 frame rendered for 2.5s; fallback to JPEG");
+        [[LanDeskSession sharedSession] fallbackToJpeg];
+        [self showHint:@"H.264 画面无响应，已切换为图片模式" duration:4.0];
+        return;
+    }
+    if (self.videoFallbackRequested && !self.videoErrorShown && now - self.lastVideoFrameTime > 4.0) {
+        self.videoErrorShown = YES;
+        NSLog(@"[LanDesk] No JPEG frame received after H.264 fallback");
+        [self showHint:@"暂未收到电脑画面，请检查连接或切换画质" duration:4.0];
+    }
 }
 
 - (void)session:(LanDeskSession *)session didChangeVideoSize:(CGSize)size {
@@ -2771,7 +2908,7 @@ static NSString *ldFormatSize(int64_t size) {
 - (void)buildMorePage {
     __weak typeof(self) weakSelf = self;
     [self addSectionLabel:@"关于" toStack:self.toolsContentStack];
-    LDSheetRow *aboutRow = [self sheetRowWithTitle:@"蓝桌 LanDesk" subtitle:@"版本 2.5.2" accessory:nil handler:nil];
+    LDSheetRow *aboutRow = [self sheetRowWithTitle:@"蓝桌 LanDesk" subtitle:@"版本 2.5.3" accessory:nil handler:nil];
     LDSheetRow *secureRow = [self sheetRowWithTitle:@"安全连接" subtitle:@"支持 TLS 加密与本地密码验证" accessory:nil handler:nil];
     [self.toolsContentStack addArrangedSubview:[self sheetGroupWithRows:@[aboutRow, secureRow]]];
 

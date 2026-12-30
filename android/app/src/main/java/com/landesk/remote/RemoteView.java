@@ -252,6 +252,7 @@ public class RemoteView extends View {
 
     public void setPointerMode(boolean enabled) {
         pointerMode = enabled;
+        invalidate();
     }
 
     public boolean isPointerMode() {
@@ -458,6 +459,9 @@ public class RemoteView extends View {
             if (baseRect.isEmpty()) {
                 computeBaseRect();
             }
+            if (pointerMode) {
+                drawCursor(canvas);
+            }
             return;
         }
         canvas.drawColor(Color.BLACK);
@@ -470,6 +474,9 @@ public class RemoteView extends View {
             }
         } else {
             canvas.drawText("正在等待电脑画面…", getWidth() / 2f, getHeight() / 2f, textPaint);
+        }
+        if (pointerMode) {
+            drawCursor(canvas);
         }
     }
 
@@ -766,17 +773,18 @@ public class RemoteView extends View {
                         invalidate();
                     } else {
                         float sensitivity = 1.25f;
+                        float width = dstRect.isEmpty() ? getWidth() : dstRect.width();
+                        float height = dstRect.isEmpty() ? getHeight() : dstRect.height();
                         if (cursorRelative) {
                             RemoteSession.getInstance().sendMouseMoveRelative(dx * sensitivity, dy * sensitivity);
-                        } else {
-                            float width = dstRect.isEmpty() ? getWidth() : dstRect.width();
-                            float height = dstRect.isEmpty() ? getHeight() : dstRect.height();
-                            cursorX = clamp01(cursorX + dx * sensitivity / Math.max(1f, width));
-                            cursorY = clamp01(cursorY + dy * sensitivity / Math.max(1f, height));
-                            RemoteSession.getInstance().sendMouseMove(cursorX, cursorY);
-                            ensureCursorVisible();
-                            invalidate();
                         }
+                        cursorX = clamp01(cursorX + dx * sensitivity / Math.max(1f, width));
+                        cursorY = clamp01(cursorY + dy * sensitivity / Math.max(1f, height));
+                        if (!cursorRelative) {
+                            RemoteSession.getInstance().sendMouseMove(cursorX, cursorY);
+                        }
+                        ensureCursorVisible();
+                        invalidate();
                     }
                 }
                 lastX = x;

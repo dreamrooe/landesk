@@ -205,6 +205,7 @@ button.danger{background:var(--red);border-color:var(--red);color:#fff}button:di
   let gamepadLoop = null, lastGamepadState = "";
   let latencyMs = 0, netFps = 0, netKbps = 0, netDropped = 0, netTargetFps = 60, netQuality = "high";
   let netUnstableCount = 0, netPanelTimer = null, pingTimer = null;
+  let netCaptureBackend = "", netCaptureMs = 0;
   const PUBLIC_IPV6 = __PUBLIC_IPV6__;
   const qualityNames = { low: "流畅", medium: "均衡", high: "清晰", ultra: "超清", custom: "自定义" };
   const resolutionNames = { native: "原始分辨率", "4k": "超高清", "1440p": "2K", "1080p": "全高清", "720p": "高清", "540p": "标清" };
@@ -263,7 +264,7 @@ button.danger{background:var(--red);border-color:var(--red);color:#fff}button:di
     $("gameModeBtn").textContent = gameMode ? "游戏模式：开" : "游戏模式：关";
     $("gameModeBtn").classList.toggle("primary", gameMode);
   };
-  const netPanelText = () => "延迟 " + Math.round(latencyMs) + " ms · " + Math.round(netFps) + " FPS · " + Math.round(netKbps) + " KB/s · " + (netKbps * 8 / 1024).toFixed(1) + " Mbps · 丢帧 " + netDropped + " · 画质 " + (qualityNames[netQuality] || netQuality);
+  const netPanelText = () => "延迟 " + Math.round(latencyMs) + " ms · " + Math.round(netFps) + " FPS · " + Math.round(netKbps) + " KB/s · " + (netKbps * 8 / 1024).toFixed(1) + " Mbps · 丢帧 " + netDropped + " · 画质 " + (qualityNames[netQuality] || netQuality) + " · 采集后端 " + (netCaptureBackend ? netCaptureBackend.toUpperCase() : "未知") + " · " + netCaptureMs.toFixed(1) + " ms" + (netCaptureBackend && netCaptureBackend !== "dxgi" ? " · 兼容采集模式，可能卡顿/缺开始菜单" : "");
   const hideNetPanel = () => { $("netPanel").style.display = "none"; };
   const showNetPanel = (duration) => {
     $("netText").textContent = netPanelText();
@@ -342,7 +343,7 @@ button.danger{background:var(--red);border-color:var(--red);color:#fff}button:di
           type: "auth", role: "controller", mode: $("modeInput").value, name: "网页控制端",
           fps: 60, codec: "jpeg", quality: $("quality").value, resolution: $("resolution").value,
           color_mode: "420", hardware: false, bitrate_kbps: Number($("bitrateInput").value || 0), custom_crf: Number($("customCrfInput").value || 20), monitor: 0, audio: false, mic: false,
-          app: "LanDesk", version: "2.5.2", conflict_choice: true
+          app: "LanDesk", version: "2.5.3", conflict_choice: true
         };
         const pw = $("passwordInput").value;
         if (pw) auth.password = pw;
@@ -409,6 +410,8 @@ button.danger{background:var(--red);border-color:var(--red);color:#fff}button:di
         netDropped = Number(msg.dropped || 0);
         netTargetFps = Number(msg.target_fps || netTargetFps);
         if (msg.quality) netQuality = msg.quality;
+        if (msg.capture_backend) netCaptureBackend = String(msg.capture_backend);
+        if (msg.capture_ms !== undefined) netCaptureMs = Number(msg.capture_ms || 0);
         status((msg.fps || 0).toFixed(0) + " FPS · " + (msg.kbps || 0).toFixed(0) + " KB/s · " + (msg.clients || 0) + " 个连接");
         updateNetStatus();
         break;

@@ -191,7 +191,7 @@ class LanDeskApp:
         self._update_download_in_progress = False
         self._update_cancel_event = None
         self._clients_snapshot: list[dict] = []
-        self._host_status = {"fps": 0, "target_fps": DEFAULT_FPS, "quality": 90, "clients": 0, "controller": "", "kbps": 0}
+        self._host_status = {"fps": 0, "target_fps": DEFAULT_FPS, "quality": 90, "clients": 0, "controller": "", "kbps": 0, "capture_backend": "", "capture_ms": 0.0}
         self._discovered: list[dict] = []
         self._self_filter = (self.host_name, int(self.cfg.get("port", DEFAULT_PORT)))
         self._host_events: queue.Queue = queue.Queue()
@@ -2831,14 +2831,20 @@ class LanDeskApp:
         fps = float(self._host_status.get("fps") or 0)
         quality = int(self._host_status.get("quality") or 100)
         quality_text = f" · 画质 {quality}%" if quality < 100 else ""
+        backend = str(self._host_status.get("capture_backend") or "")
+        backend_text = ""
+        if backend:
+            backend_text = f" · 采集 {backend.upper()}"
+            if backend != "dxgi":
+                backend_text += "（兼容模式，可能卡顿/缺开始菜单）"
         if clients == 0:
             set_status("已开启 · 等待连接", T.ACCENT)
             self.header_pill.configure(text="被控中 · 等待连接", fg=T.ACCENT_DARK, bg="#DBEAFE")
         elif controller:
-            set_status(f"正在被控 · {clients} 个连接 · {fps:.0f} FPS{quality_text}", T.GREEN)
+            set_status(f"正在被控 · {clients} 个连接 · {fps:.0f} FPS{quality_text}{backend_text}", T.GREEN if backend in ("", "dxgi") else T.ACCENT_DARK)
             self.header_pill.configure(text=f"正在被控 · {clients} 个连接", fg="#166534", bg="#DCFCE7")
         else:
-            set_status(f"正在观看 · {clients} 个连接 · {fps:.0f} FPS{quality_text}", T.BLUE)
+            set_status(f"正在观看 · {clients} 个连接 · {fps:.0f} FPS{quality_text}{backend_text}", T.BLUE if backend in ("", "dxgi") else T.ACCENT_DARK)
             self.header_pill.configure(text=f"正在观看 · {clients} 个连接", fg=T.ACCENT_DARK, bg="#DBEAFE")
         self._refresh_hero()
         self._update_uu_reminder()
@@ -2929,7 +2935,7 @@ class LanDeskApp:
         self.server = server
         self.host_running = True
         self._clients_snapshot = []
-        self._host_status = {"fps": 0, "target_fps": DEFAULT_FPS, "quality": 90, "clients": 0, "controller": "", "kbps": 0}
+        self._host_status = {"fps": 0, "target_fps": DEFAULT_FPS, "quality": 90, "clients": 0, "controller": "", "kbps": 0, "capture_backend": "", "capture_ms": 0.0}
         self._refresh_host_ui()
         self._set_host_note(
             "被控已开启。局域网 IPv4 和公网 IPv6 地址均可连接；若其他设备连不上，请在防火墙中允许蓝桌访问网络。"
@@ -2945,7 +2951,7 @@ class LanDeskApp:
         self.server = None
         self.host_running = False
         self._clients_snapshot = []
-        self._host_status = {"fps": 0, "target_fps": DEFAULT_FPS, "quality": 90, "clients": 0, "controller": "", "kbps": 0}
+        self._host_status = {"fps": 0, "target_fps": DEFAULT_FPS, "quality": 90, "clients": 0, "controller": "", "kbps": 0, "capture_backend": "", "capture_ms": 0.0}
         if server is not None:
             try:
                 server.stop()

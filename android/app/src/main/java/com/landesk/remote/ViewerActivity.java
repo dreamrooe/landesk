@@ -130,6 +130,14 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
     private boolean pendingOpenFiles = false;
     private int rotationMode = 0;
     private int topBarInsetRight = 0;
+    private LinearLayout bottomBar;
+    private Button btnBottomCollapse;
+    private Button btnBottomExpand;
+    private int bottomHandleDownX;
+    private int bottomHandleDownY;
+    private int bottomHandleStartLeft;
+    private int bottomHandleStartTop;
+    private boolean bottomHandleMoved;
     private boolean gameMode = false;
     private boolean gamepadAvailable = false;
     private boolean gamepadHintShown = false;
@@ -218,6 +226,9 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         btnTools = findViewById(R.id.btnTools);
         btnCollapseBar = findViewById(R.id.btnCollapseBar);
         btnExpandBar = findViewById(R.id.btnExpandBar);
+        bottomBar = findViewById(R.id.bottomBar);
+        btnBottomCollapse = findViewById(R.id.btnBottomCollapse);
+        btnBottomExpand = findViewById(R.id.btnBottomExpand);
         keyboardBar = findViewById(R.id.keyboardBar);
         btnKbPhone = findViewById(R.id.btnKbPhone);
         btnKbPc = findViewById(R.id.btnKbPc);
@@ -263,6 +274,44 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         btnTools.setOnClickListener(v -> showToolsDialog());
         btnCollapseBar.setOnClickListener(v -> collapseTopBar());
         btnExpandBar.setOnClickListener(v -> expandTopBar());
+        btnBottomCollapse.setOnClickListener(v -> collapseBottomBar());
+        btnBottomExpand.setOnClickListener(v -> expandBottomBar());
+        btnBottomExpand.setOnTouchListener((v, event) -> {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    bottomHandleDownX = (int) event.getRawX();
+                    bottomHandleDownY = (int) event.getRawY();
+                    bottomHandleMoved = false;
+                    FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) v.getLayoutParams();
+                    bottomHandleStartLeft = lp.leftMargin;
+                    bottomHandleStartTop = lp.topMargin;
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    int dx = (int) event.getRawX() - bottomHandleDownX;
+                    int dy = (int) event.getRawY() - bottomHandleDownY;
+                    if (!bottomHandleMoved && Math.hypot(dx, dy) > dp(6)) {
+                        bottomHandleMoved = true;
+                    }
+                    if (bottomHandleMoved) {
+                        placeBottomHandle(bottomHandleStartLeft + dx, bottomHandleStartTop + dy);
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (bottomHandleMoved) {
+                        FrameLayout.LayoutParams up = (FrameLayout.LayoutParams) v.getLayoutParams();
+                        getSharedPreferences("viewer", MODE_PRIVATE).edit()
+                                .putInt("tool_handle_x", up.leftMargin)
+                                .putInt("tool_handle_y", up.topMargin)
+                                .apply();
+                    } else if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+                        v.performClick();
+                    }
+                    return true;
+                default:
+                    return false;
+            }
+        });
         Button bottomTaskView = findViewById(R.id.btnBottomTaskView);
         Button bottomShowDesktop = findViewById(R.id.btnBottomShowDesktop);
         Button bottomKeyboard = findViewById(R.id.btnBottomKeyboard);
@@ -1206,6 +1255,54 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
             netPanel.bringToFront();
         }
         enterImmersiveMode();
+    }
+
+    private void collapseBottomBar() {
+        if (bottomBar == null || btnBottomExpand == null) {
+            return;
+        }
+        bottomBar.setVisibility(View.GONE);
+        btnBottomExpand.setVisibility(View.VISIBLE);
+        btnBottomExpand.bringToFront();
+        View parent = (View) btnBottomExpand.getParent();
+        int parentW = parent == null ? getResources().getDisplayMetrics().widthPixels : parent.getWidth();
+        int parentH = parent == null ? getResources().getDisplayMetrics().heightPixels : parent.getHeight();
+        int handleW = btnBottomExpand.getWidth() > 0 ? btnBottomExpand.getWidth() : dp(44);
+        int handleH = btnBottomExpand.getHeight() > 0 ? btnBottomExpand.getHeight() : dp(44);
+        SharedPreferences prefs = getSharedPreferences("viewer", MODE_PRIVATE);
+        int x = prefs.contains("tool_handle_x") ? prefs.getInt("tool_handle_x", 0) : Math.max(0, parentW - handleW - dp(8));
+        int y = prefs.contains("tool_handle_y") ? prefs.getInt("tool_handle_y", 0) : Math.max(0, (parentH - handleH) / 2);
+        btnBottomExpand.post(() -> placeBottomHandle(x, y));
+    }
+
+    private void expandBottomBar() {
+        if (bottomBar == null || btnBottomExpand == null) {
+            return;
+        }
+        btnBottomExpand.setVisibility(View.GONE);
+        bottomBar.setVisibility(View.VISIBLE);
+        bottomBar.bringToFront();
+    }
+
+    private void placeBottomHandle(int x, int y) {
+        if (btnBottomExpand == null) {
+            return;
+        }
+        View parent = (View) btnBottomExpand.getParent();
+        if (parent == null) {
+            return;
+        }
+        int handleW = btnBottomExpand.getWidth() > 0 ? btnBottomExpand.getWidth() : dp(44);
+        int handleH = btnBottomExpand.getHeight() > 0 ? btnBottomExpand.getHeight() : dp(44);
+        int maxX = Math.max(0, parent.getWidth() - handleW);
+        int maxY = Math.max(0, parent.getHeight() - handleH);
+        int left = Math.max(0, Math.min(maxX, x));
+        int top = Math.max(0, Math.min(maxY, y));
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) btnBottomExpand.getLayoutParams();
+        lp.gravity = Gravity.TOP | Gravity.START;
+        lp.leftMargin = left;
+        lp.topMargin = top;
+        btnBottomExpand.setLayoutParams(lp);
     }
 
     private void setupKeyboardBar() {
@@ -2606,9 +2703,9 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
     private String appVersion() {
         try {
             PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
-            return info.versionName == null ? "2.5.2" : info.versionName;
+            return info.versionName == null ? "2.5.3" : info.versionName;
         } catch (Exception ignored) {
-            return "2.5.2";
+            return "2.5.3";
         }
     }
 }

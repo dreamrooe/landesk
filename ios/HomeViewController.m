@@ -87,6 +87,7 @@ static NSString *ldMaskHostPort(NSString *host, NSInteger port) {
 @property(nonatomic, strong) NSArray<NSDictionary *> *knownHosts;
 @property(nonatomic, strong) NSArray<NSDictionary *> *offlineDevices;
 @property(nonatomic, assign) BOOL discovering;
+@property(nonatomic, strong, nullable) NSTimer *discoveryTimer;
 @property(nonatomic, assign) BOOL launchingViewer;
 @property(nonatomic, assign) BOOL showAllDevices;
 @property(nonatomic, assign) BOOL onlineCollapsed;
@@ -101,6 +102,8 @@ static NSString *ldMaskHostPort(NSString *host, NSInteger port) {
 @implementation HomeViewController
 
 - (void)dealloc {
+    [_discoveryTimer invalidate];
+    _discoveryTimer = nil;
     if ([LanDeskSession sharedSession].delegate == self) {
         [LanDeskSession sharedSession].delegate = nil;
     }
@@ -158,6 +161,26 @@ static NSString *ldMaskHostPort(NSString *host, NSInteger port) {
             [self setConnectingUI:NO];
         }
     }
+    [self startDiscovery];
+    [self startDiscoveryTimer];
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    [self stopDiscoveryTimer];
+}
+
+- (void)startDiscoveryTimer {
+    [self stopDiscoveryTimer];
+    self.discoveryTimer = [NSTimer scheduledTimerWithTimeInterval:4.5 target:self selector:@selector(discoveryTick) userInfo:nil repeats:YES];
+}
+
+- (void)stopDiscoveryTimer {
+    [self.discoveryTimer invalidate];
+    self.discoveryTimer = nil;
+}
+
+- (void)discoveryTick {
     [self startDiscovery];
 }
 
@@ -483,7 +506,7 @@ static NSString *ldMaskHostPort(NSString *host, NSInteger port) {
         [stack.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-18.0],
     ]];
     [stack addArrangedSubview:[self labelWithText:@"蓝桌局域网版" size:20 weight:UIFontWeightBold color:ldColor(0xFFFFFF)]];
-    [stack addArrangedSubview:[self labelWithText:@"v2.5.2 · 苹果手机控制端" size:13 weight:UIFontWeightRegular color:ldColor(0x8E8E93)]];
+    [stack addArrangedSubview:[self labelWithText:@"v2.5.3 · 苹果手机控制端" size:13 weight:UIFontWeightRegular color:ldColor(0x8E8E93)]];
     [stack addArrangedSubview:[self labelWithText:@"仅作为控制端，不能被其他设备控制；支持控制 / 仅观看。" size:13 weight:UIFontWeightRegular color:ldColor(0x8E8E93)]];
     self.meFpsLabel = [self labelWithText:@"" size:13 weight:UIFontWeightMedium color:ldColor(0xFFFFFF)];
     [stack addArrangedSubview:self.meFpsLabel];
@@ -1155,6 +1178,8 @@ static NSString *ldMaskHostPort(NSString *host, NSInteger port) {
         return;
     }
     self.discovering = YES;
+    self.discoveryStatusLabel.text = @"正在刷新…";
+    self.discoveryStatusLabel.textColor = ldColor(0x0A84FF);
     [self rebuildDeviceLists];
     __weak typeof(self) weakSelf = self;
     [LDDiscovery discoverWithCompletion:^(NSArray<NSDictionary *> *hosts) {
@@ -1168,6 +1193,8 @@ static NSString *ldMaskHostPort(NSString *host, NSInteger port) {
 }
 
 - (void)refreshTapped {
+    self.discoveryStatusLabel.text = @"正在刷新…";
+    self.discoveryStatusLabel.textColor = ldColor(0x0A84FF);
     [self startDiscovery];
 }
 
