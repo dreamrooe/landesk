@@ -1,4 +1,4 @@
-# 蓝桌（LanDesk）公网版 v2.5.2
+# 蓝桌（LanDesk）公网版 v2.5.3
 
 > **分支导航**：[主线总览](https://github.com/dreamrooe/landesk/blob/main/README.md) · [公网版 public](https://github.com/dreamrooe/landesk/tree/public) · [局域网版 lan](https://github.com/dreamrooe/landesk/tree/lan)
 
@@ -25,6 +25,17 @@ v2.4.1 按 PC 端反馈继续打磨主界面与全屏远控：新增独立“远
 ![正在下载更新](docs/screenshots/update-downloading.png)
 
 ![已是最新版本](docs/screenshots/update-latest.png)
+
+## v2.5.3 新增与修复
+
+- **手机端刷新与自动发现**：Android 在线设备区与 iOS 设备列表新增“刷新”按钮和“正在刷新… / 发现 N 台电脑 / 未发现设备”状态；设备页前台每 4.5 秒轻量重扫局域网，进入页面立即刷新，退到后台停止，电脑后上线也能自动发现。
+- **悬浮工具栏收起/展开**：Android / iOS 右侧悬浮工具栏新增三角箭头收起按钮；收起后只保留可拖动的悬浮球/把手，可任意拖动并记住位置，点击即可展开，原有操作/键盘/显示桌面/展开所有窗口按钮保持可用。
+- **鼠标指针模式**：Android / iOS 在鼠标指针模式下叠加绘制可见指针，支持触控移动、相对移动、缩放、全屏和平移后的坐标同步。
+- **iOS 画面修复**：修正 RemoteView 与视频层层级关系；H.264 无帧或解码失败时自动回退 JPEG 并给出提示，JPEG 解码失败也会提示并记录诊断日志。
+- **Windows 采集后端恢复**：dxcam/DXGI 失败后每秒退避重试重建，显示模式变化自动重建；多显示器按所选 monitor 传递 dxcam `output_idx`；恢复后自动切回 DXGI。
+- **采集后端可见化**：host hello/stats 增加 `capture_backend` 与 `capture_ms`；Windows 查看器、网页控制端网络浮层显示采集后端和耗时；非 DXGI 时提示“兼容采集模式，可能卡顿/缺开始菜单”，被控端状态栏同步显示。
+- **版本号**：Windows / Android / iOS / macOS 统一升级为 2.5.3（Android versionCode 14，iOS build 14）。
+- **说明**：iOS / macOS 不提供应用内在线更新，继续通过 Releases 手动下载。
 
 ## v2.5.2 新增与修复
 
@@ -245,14 +256,14 @@ v2.4.1 按 PC 端反馈继续打磨主界面与全屏远控：新增独立“远
 
 ## 成品下载（GitHub Releases）
 
-成品不提交到源码仓库，统一放在 [Releases v2.5.2](https://github.com/dreamrooe/landesk/releases/tag/v2.5.2)：
+成品不提交到源码仓库，统一放在 [Releases v2.5.3](https://github.com/dreamrooe/landesk/releases/tag/v2.5.3)：
 
-- [LanDesk-Windows.exe](https://github.com/dreamrooe/landesk/releases/download/v2.5.2/LanDesk-Windows.exe)：Windows 单文件程序（被控端 + 控制端 + 网页服务），Windows 10/11 x64。
-- [LanDesk-Android.apk](https://github.com/dreamrooe/landesk/releases/download/v2.5.2/LanDesk-Android.apk)：安卓安装包（手机 + 电视通用）。
-- [LanDesk-iOS.ipa](https://github.com/dreamrooe/landesk/releases/download/v2.5.2/LanDesk-iOS.ipa)：苹果控制端（TrollStore / 巨魔，iOS 14.0+，arm64）。
-- [allow_firewall.bat](https://github.com/dreamrooe/landesk/releases/download/v2.5.2/allow_firewall.bat)：Windows 防火墙放行脚本（TCP 8765、UDP 8766、TCP 8767，专用网络和公用网络）。
-- [USAGE-zh.txt](https://github.com/dreamrooe/landesk/releases/download/v2.5.2/USAGE-zh.txt)：简明使用说明。
-- [LanDesk-2.5.2.zip](https://github.com/dreamrooe/landesk/releases/download/v2.5.2/LanDesk-2.5.2.zip)：以上文件打包合集。
+- [LanDesk-Windows.exe](https://github.com/dreamrooe/landesk/releases/download/v2.5.3/LanDesk-Windows.exe)：Windows 单文件程序（被控端 + 控制端 + 网页服务），Windows 10/11 x64。
+- [LanDesk-Android.apk](https://github.com/dreamrooe/landesk/releases/download/v2.5.3/LanDesk-Android.apk)：安卓安装包（手机 + 电视通用）。
+- [LanDesk-iOS.ipa](https://github.com/dreamrooe/landesk/releases/download/v2.5.3/LanDesk-iOS.ipa)：苹果控制端（TrollStore / 巨魔，iOS 14.0+，arm64）。
+- [allow_firewall.bat](https://github.com/dreamrooe/landesk/releases/download/v2.5.3/allow_firewall.bat)：Windows 防火墙放行脚本（TCP 8765、UDP 8766、TCP 8767，专用网络和公用网络）。
+- [USAGE-zh.txt](https://github.com/dreamrooe/landesk/releases/download/v2.5.3/USAGE-zh.txt)：简明使用说明。
+- [LanDesk-2.5.3.zip](https://github.com/dreamrooe/landesk/releases/download/v2.5.3/LanDesk-2.5.3.zip)：以上文件打包合集。
 
 源码在 `windows/`、`android/`、`ios/`、`macos/`；本地构建输出目录 `dist/` 已加入 `.gitignore`。
 

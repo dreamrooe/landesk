@@ -116,12 +116,49 @@ class ScreenCapturer:
         self.watermark = watermark
         self._dxcam = None
         self._dxcam_failed = False
+        self._dxcam_retry_at = 0.0
+        self._dxcam_output_idx: Optional[int] = None
         self._mss = None
         self._mss_failed = False
+        self._backend = "dxgi" if dxcam is not None and np is not None else ("mss" if mss is not None and np is not None else "gdi")
+        self._capture_ms = 0.0
+
+    @property
+    def backend(self) -> str:
+        return self._backend or "unknown"
+
+    @property
+    def capture_ms(self) -> float:
+        return self._capture_ms
+
+    def _release_dxcam(self, failed: bool) -> None:
+        cam = self._dxcam
+        self._dxcam = None
+        self._dxcam_output_idx = None
+        if cam is not None:
+            for name in ("release", "stop"):
+                fn = getattr(cam, name, None)
+                if callable(fn):
+                    try:
+                        fn()
+                    except Exception:
+                        pass
+                    break
+        if failed:
+            self._dxcam_failed = True
+            self._dxcam_retry_at = time.monotonic() + 1.0
+        else:
+            self._dxcam_failed = False
+            self._dxcam_retry_at = 0.0
 
     def set_monitor(self, index: Optional[int]) -> None:
+        changed = self.monitor_index != index
         self.monitor_index = index
-        self._dxcam_failed = False
+        if changed:
+            self._release_dxcam(False)
+        else:
+            self._dxcam_failed = False
+            self._dxcam_retry_at = 0.0
         self._mss_failed = False
 
     def set_target_width(self, width: Optional[int]) -> None:
@@ -221,30 +258,36 @@ class ScreenCapturer:
         frame[y0:y1, x0:x1, :3] = (region * (1.0 - alpha) + colors * alpha).astype(np.uint8)
 
     def _capture_dxcam_raw(self, vx: int, vy: int, vw: int, vh: int):
-        if dxcam is None or np is None or self.monitor_index not in (None, 0):
+        if dxcam is None or np is None:
             return None
-        if self._dxcam_failed:
+        if self._dxcam_failed and time.monotonic() < self._dxcam_retry_at:
             return None
+        output_idx = int(self.monitor_index) if self.monitor_index is not None and int(self.monitor_index) >= 0 else 0
+        if self._dxcam is not None and self._dxcam_output_idx != output_idx:
+            self._release_dxcam(False)
         if self._dxcam is None:
             try:
-                self._dxcam = dxcam.create(output_idx=0, output_color="BGRA", processor_backend="numpy")
+                self._dxcam = dxcam.create(output_idx=output_idx, output_color="BGRA", processor_backend="numpy")
+                self._dxcam_output_idx = output_idx
+                self._dxcam_failed = False
+                self._dxcam_retry_at = 0.0
+                _debug_log(f"dxcam created output_idx={output_idx}")
             except Exception as exc:
-                _debug_log(f"dxcam create failed: {exc!r}")
-                self._dxcam_failed = True
+                _debug_log(f"dxcam create failed: output_idx={output_idx} {exc!r}")
+                self._release_dxcam(True)
                 return None
         try:
             frame = self._dxcam.grab(new_frame_only=False)
         except Exception as exc:
-            _debug_log(f"dxcam grab failed: {exc!r}")
-            self._dxcam_failed = True
-            self._dxcam = None
+            _debug_log(f"dxcam grab failed: output_idx={output_idx} {exc!r}")
+            self._release_dxcam(True)
             return None
         if frame is None:
             return None
         height, width = frame.shape[:2]
-        if vx != 0 or vy != 0 or width != vw or height != vh:
-            _debug_log(f"dxcam size mismatch: frame={width}x{height} virtual={vw}x{vh} origin={vx},{vy}")
-            self._dxcam_failed = True
+        if width != vw or height != vh:
+            _debug_log(f"dxcam size mismatch: frame={width}x{height} virtual={vw}x{vh} origin={vx},{vy} output_idx={output_idx}")
+            self._release_dxcam(True)
             return None
         if self.draw_cursor and get_cursor_visible():
             cx, cy = get_cursor_pos()
@@ -317,17 +360,27 @@ class ScreenCapturer:
         return np.asarray(image), image.width, image.height
 
     def capture_raw(self):
+        started = time.perf_counter()
         vx, vy, vw, vh = self._capture_rect()
-        backend = os.environ.get("LANDESK_CAPTURE_BACKEND", "auto").strip().lower()
-        if backend in ("auto", "dxcam"):
+        wanted = os.environ.get("LANDESK_CAPTURE_BACKEND", "auto").strip().lower()
+        result = None
+        backend_name = "unknown"
+        if wanted in ("auto", "dxcam"):
             result = self._capture_dxcam_raw(vx, vy, vw, vh)
             if result is not None:
-                return result
-        if backend in ("auto", "mss"):
+                backend_name = "dxgi"
+        if result is None and wanted in ("auto", "mss"):
             result = self._capture_mss_raw(vx, vy, vw, vh)
             if result is not None:
-                return result
-        return self._capture_pil_raw(vx, vy, vw, vh)
+                backend_name = "mss"
+        if result is None:
+            result = self._capture_pil_raw(vx, vy, vw, vh)
+            if result is not None:
+                backend_name = "gdi"
+        if result is not None:
+            self._backend = backend_name
+        self._capture_ms = (time.perf_counter() - started) * 1000.0
+        return result
 
     def capture(self) -> Optional[tuple[bytes, int, int]]:
         result = self.capture_raw()

@@ -224,7 +224,7 @@ def _request_json(url: str, timeout: float = 15.0):
         url,
         headers={
             "Accept": "application/vnd.github+json",
-            "User-Agent": "LanDesk-Updater/2.5.2",
+            "User-Agent": "LanDesk-Updater/2.5.3",
             "X-GitHub-Api-Version": "2022-11-28",
         },
     )
@@ -234,7 +234,7 @@ def _request_json(url: str, timeout: float = 15.0):
 
 
 def _request_text(url: str, timeout: float = 15.0) -> str:
-    request = urllib.request.Request(url, headers={"User-Agent": "LanDesk-Updater/2.5.2"})
+    request = urllib.request.Request(url, headers={"User-Agent": "LanDesk-Updater/2.5.3"})
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return response.read().decode("utf-8", errors="replace")
 
@@ -339,7 +339,7 @@ class Updater:
         for attempt in range(max(0, retries) + 1):
             part = target.with_name(target.name + ".part")
             try:
-                request = urllib.request.Request(url, headers={"User-Agent": "LanDesk-Updater/2.5.2"})
+                request = urllib.request.Request(url, headers={"User-Agent": "LanDesk-Updater/2.5.3"})
                 with urllib.request.urlopen(request, timeout=60.0) as response:
                     total = int(response.headers.get("Content-Length") or 0)
                     downloaded = 0

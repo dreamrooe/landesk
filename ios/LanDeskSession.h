@@ -95,6 +95,7 @@ typedef NS_ENUM(NSInteger, LDSessionState) {
 - (void)disconnect;
 - (BOOL)setFps:(NSInteger)fps;
 - (void)setVideoLayer:(nullable AVSampleBufferDisplayLayer *)layer;
+- (void)fallbackToJpeg;
 
 - (void)sendMouseMove:(CGFloat)nx ny:(CGFloat)ny;
 - (void)sendMouseMoveRelativeX:(CGFloat)dx y:(CGFloat)dy;
