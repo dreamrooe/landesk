@@ -1,6 +1,7 @@
 """Unit tests for the GitHub Releases updater (no real network, no replacement)."""
 
 import hashlib
+import os
 import io
 import json
 import tempfile
@@ -211,6 +212,25 @@ class DownloadAndApplyTests(unittest.TestCase):
         self.assertIn("4321", command)
         self.assertIn("--autostart", command)
 
+    def test_frozen_apply_command_uses_separate_updater_copy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "LanDesk.exe"
+            src.write_bytes(b"current-exe")
+            target = Path(tmp) / "installed" / "LanDesk.exe"
+            target.parent.mkdir()
+            target.write_bytes(b"old")
+            updater_dir = Path(tmp) / "updates"
+            with patch.object(up.sys, "frozen", True, create=True), \
+                 patch.object(up.sys, "executable", str(src)), \
+                 patch.object(up, "updates_dir", return_value=updater_dir):
+                command = build_apply_command(str(Path(tmp) / "new.exe"), str(target), 4321, autostart=True)
+            updater_exe = Path(command[0])
+            self.assertNotEqual(updater_exe.resolve(), target.resolve())
+            self.assertTrue(updater_exe.exists())
+            self.assertTrue(updater_exe.name.startswith("LanDeskUpdater-"))
+            self.assertEqual(updater_exe.read_bytes(), b"current-exe")
+            self.assertIn("--apply-update", command)
+
     def test_apply_update_replaces_file_without_launching_process(self):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "LanDesk.exe"
@@ -224,6 +244,68 @@ class DownloadAndApplyTests(unittest.TestCase):
             self.assertEqual(target.read_bytes(), b"new-binary")
             popen.assert_called_once()
             self.assertEqual(popen.call_args.args[0][0], str(target))
+
+    def test_apply_update_retries_after_access_denied(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "LanDesk.exe"
+            target.write_bytes(b"old")
+            new = Path(tmp) / "new.exe"
+            new.write_bytes(b"new-binary")
+            denied = PermissionError(13, "denied")
+            denied.winerror = 5
+            real_replace = os.replace
+            calls = {"count": 0}
+
+            def flaky_replace(src, dst):
+                calls["count"] += 1
+                if calls["count"] == 1:
+                    raise denied
+                return real_replace(src, dst)
+
+            with patch.object(up, "_wait_for_process_exit", return_value=True), \
+                 patch.object(up.os, "replace", side_effect=flaky_replace), \
+                 patch.object(up.subprocess, "Popen", return_value=MagicMock()):
+                ok = apply_update(str(new), str(target), 99999, replace_timeout=0.05, retry_interval=0.01)
+            self.assertTrue(ok)
+            self.assertEqual(calls["count"], 2)
+            self.assertEqual(target.read_bytes(), b"new-binary")
+
+    def test_apply_update_failure_preserves_new_exe_and_reports_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "LanDesk.exe"
+            target.write_bytes(b"old")
+            new = Path(tmp) / "updates" / "new.exe"
+            new.parent.mkdir()
+            new.write_bytes(b"new-binary")
+            with patch.object(up, "_wait_for_process_exit", return_value=True), \
+                 patch.object(up.os, "replace", side_effect=PermissionError(13, "denied")), \
+                 patch.object(up, "_open_folder") as open_folder, \
+                 patch.object(up, "_show_error_box") as show_error:
+                ok = apply_update(str(new), str(target), 99999, replace_timeout=0.02, retry_interval=0.01)
+            self.assertFalse(ok)
+            self.assertTrue(new.exists())
+            fallback = target.with_name("LanDesk-new.exe")
+            self.assertTrue(fallback.exists())
+            self.assertEqual(fallback.read_bytes(), b"new-binary")
+            message = show_error.call_args.args[0]
+            self.assertIn(str(fallback), message)
+            open_folder.assert_called_once()
+
+    def test_apply_update_fails_when_old_process_does_not_exit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "LanDesk.exe"
+            target.write_bytes(b"old")
+            new = Path(tmp) / "new.exe"
+            new.write_bytes(b"new-binary")
+            with patch.object(up, "_wait_for_process_exit", return_value=False), \
+                 patch.object(up, "_open_folder") as open_folder, \
+                 patch.object(up, "_show_error_box") as show_error:
+                ok = apply_update(str(new), str(target), 99999, wait_timeout=0.01)
+            self.assertFalse(ok)
+            self.assertEqual(target.read_bytes(), b"old")
+            self.assertTrue(new.exists())
+            self.assertIn(str(new), show_error.call_args.args[0])
+            open_folder.assert_called_once()
 
     def test_target_directory_writable(self):
         with tempfile.TemporaryDirectory() as tmp:
