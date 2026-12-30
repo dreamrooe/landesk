@@ -122,6 +122,21 @@
 | 后端可见化 | host hello/stats 增加 `capture_backend`（dxgi/mss/gdi）与 `capture_ms`；Windows 查看器、网页控制端网络浮层显示采集后端，非 DXGI 时提示“兼容采集模式，可能卡顿/缺开始菜单”；被控端状态栏同步显示 |
 | 验证 | DXGI 实际采集 1920×1080 并确认开始菜单可见；H.264 120 FPS 基准接收约 117.6 fps、丢帧 0；mss 回退约 41ms/帧，验证后端提示逻辑 |
 
+
+
+## v2.5.6 虚拟显示器、延迟诊断与 iOS JPEG 优化
+
+| 能力 | 行为 |
+| --- | --- |
+| 虚拟显示器自动优先 | Windows 被控端默认自动优先使用已安装的虚拟显示适配器（GameViewer / ToDesk / 向日葵 / Parsec 等）；无适配器静默回退物理屏 |
+| 远程专用扩展屏 | 连接时自动启用虚拟扩展屏，不改变物理主屏；设置中可关闭自动模式并选择 1920×1080 / 2560×1440 |
+| 拓扑恢复 | 显示拓扑保存到 `%APPDATA%\LanDeskirtual_display_state.json`；断开、退出、异常重启后恢复；恢复失败保留状态并提示手动恢复 |
+| 控制端切换 | 显示器菜单显示虚拟屏标识，支持启用/关闭虚拟显示器；显示器列表实时更新 |
+| Windows 延迟诊断 | 版本不一致红条；网络浮层客户端延迟/丢帧/等待关键帧；`viewer_diag.log`；被控端 `LANDESK_DIAG_LOG=1` 写 `host_diag.log` |
+| Windows 呈现调度 | 活跃画面 2ms 轮询、空闲 8ms；降低收帧到显示延迟 |
+| iOS JPEG | 默认 720p / 60fps；ImageIO 缩略图降采样；只保留最新帧并统计丢弃；`rx_report`；主线程合并刷新 |
+| 版本 | Windows / Android / iOS / macOS 2.5.6；Android versionCode 17；iOS build 17 |
+
 ## v2.5.5 iOS 画面显示与 Windows 主控端延迟修复
 
 - iOS 默认请求 JPEG，`RemoteView` 使用 `UIImageView` 显示；后台解码、主线程设置图片，新增诊断浮层和 H.264→JPEG 回退同步；移除 iOS 16+ API 兼容 iOS 15.5。

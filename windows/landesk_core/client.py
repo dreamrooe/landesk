@@ -152,6 +152,10 @@ class RemoteClient:
         self.on_host_stats = on_host_stats
         self.on_control_conflict = on_control_conflict
         self.info: dict = {}
+        self.host_monitors: list = []
+        self.host_virtual_display: dict = {}
+        self.host_virtual_message = ""
+        self.host_virtual_ok = True
         self.cursor_visible = True
         self.cursor_relative = False
         self.game_mode = False
@@ -187,6 +191,13 @@ class RemoteClient:
         self._decode_ms_total = 0.0
         self._decode_samples = 0
         self._last_seq = 0
+        self._diag_frame_times = collections.deque(maxlen=600)
+        self._diag_decode_samples = collections.deque(maxlen=300)
+        self._diag_await_count = 0
+        self._diag_await_started = 0.0
+        self._diag_await_total = 0.0
+        self._diag_dropped_frames = 0
+        self.host_stats: dict = {}
         self._rx_started = time.monotonic()
         self._report_task: Optional[asyncio.Task] = None
         self._pending_mouse: Optional[dict] = None
@@ -568,6 +579,7 @@ class RemoteClient:
         self._rx_frames += 1
         self._stats_bytes += len(raw)
         now = time.monotonic()
+        self._diag_frame_times.append(now)
         elapsed = now - self._stats_started
         if elapsed >= 1.0:
             fps = self._stats_frames / elapsed
@@ -593,6 +605,53 @@ class RemoteClient:
                 self.on_frame(payload, width, height, seq)
             except Exception:
                 pass
+
+    def _mark_await_keyframe(self) -> None:
+        if not self._await_keyframe:
+            self._await_keyframe = True
+            self._diag_await_count += 1
+            self._diag_await_started = time.monotonic()
+
+    def _clear_await_keyframe(self) -> None:
+        if self._await_keyframe:
+            self._await_keyframe = False
+            if self._diag_await_started:
+                self._diag_await_total += max(0.0, time.monotonic() - self._diag_await_started)
+                self._diag_await_started = 0.0
+
+    def diag_snapshot(self) -> dict:
+        now = time.monotonic()
+        cutoff = now - 1.0
+        times = [item for item in self._diag_frame_times if item >= cutoff]
+        gaps = [(times[i] - times[i - 1]) * 1000.0 for i in range(1, len(times))]
+        decode = [ms for ts, ms in self._diag_decode_samples if ts >= cutoff]
+
+        def pct(values, ratio):
+            if not values:
+                return 0.0
+            ordered = sorted(values)
+            return ordered[min(len(ordered) - 1, int(round((len(ordered) - 1) * ratio)))]
+
+        await_total = self._diag_await_total
+        if self._await_keyframe and self._diag_await_started:
+            await_total += max(0.0, now - self._diag_await_started)
+        return {
+            "recv_fps": float(len(times)),
+            "recv_gap_p50_ms": round(pct(gaps, 0.50), 2),
+            "recv_gap_p95_ms": round(pct(gaps, 0.95), 2),
+            "recv_gap_max_ms": round(max(gaps) if gaps else 0.0, 2),
+            "decode_p50_ms": round(pct(decode, 0.50), 2),
+            "decode_p95_ms": round(pct(decode, 0.95), 2),
+            "overflow_count": int(self._decode_overflows),
+            "await_keyframe_count": int(self._diag_await_count),
+            "await_keyframe_ms": round(await_total * 1000.0, 1),
+            "awaiting_keyframe": bool(self._await_keyframe),
+            "rx_dropped": int(self._rx_dropped),
+            "host_stats": dict(self.host_stats),
+            "codec": str(self._codec or ""),
+            "requested_fps": int(self.fps),
+            "frame_queue": len(self._decode_queue),
+        }
 
     def _start_decode_worker(self) -> None:
         if self._decode_thread is not None and self._decode_thread.is_alive():
@@ -677,15 +736,17 @@ class RemoteClient:
             if self._await_keyframe:
                 if not self._is_keyframe_payload(payload):
                     self._rx_dropped += 1
+                    self._diag_dropped_frames += 1
                     return
-                self._await_keyframe = False
+                self._clear_await_keyframe()
                 self._decode_queue.clear()
             self._decode_queue.append((codec, seq, width, height, payload))
             if len(self._decode_queue) > 3:
                 self._decode_queue.clear()
-                self._await_keyframe = True
+                self._mark_await_keyframe()
                 self._need_keyframe_report = True
                 self._rx_dropped += 1
+                self._diag_dropped_frames += 1
                 self._decode_overflows += 1
                 self._request_keyframe_now()
             self._decode_cond.notify()
@@ -710,12 +771,14 @@ class RemoteClient:
             elapsed_ms = (time.perf_counter() - started) * 1000.0
             self._decode_ms_total += elapsed_ms
             self._decode_samples += 1
+            self._diag_decode_samples.append((time.monotonic(), elapsed_ms))
             if codec != "jpeg" and elapsed_ms > max(28.0, 1500.0 / max(1, self.fps)):
                 with self._decode_cond:
                     self._decode_queue.clear()
-                    self._await_keyframe = True
+                    self._mark_await_keyframe()
                     self._need_keyframe_report = True
                     self._rx_dropped += 1
+                    self._diag_dropped_frames += 1
                     self._decode_overflows += 1
                 self._request_keyframe_now()
             for image in images:
@@ -908,6 +971,7 @@ class RemoteClient:
                 except Exception:
                     pass
         elif kind == "stats":
+            self.host_stats = dict(message)
             encoder_name = str(message.get("encoder_name") or "")
             if encoder_name:
                 self.info["encoder_name"] = encoder_name
@@ -942,6 +1006,20 @@ class RemoteClient:
                 except Exception:
                     pass
         elif kind == "monitor_changed":
+            monitor = int(message.get("monitor") or 0)
+            self.info["monitor"] = monitor
+            if self.on_monitor_changed is not None:
+                try:
+                    self.on_monitor_changed(monitor)
+                except Exception:
+                    pass
+        elif kind == "virtual_display_changed":
+            if isinstance(message.get("monitors"), list):
+                self.host_monitors = list(message["monitors"])
+            if isinstance(message.get("status"), dict):
+                self.host_virtual_display = dict(message["status"])
+            self.host_virtual_message = str(message.get("message") or "")
+            self.host_virtual_ok = bool(message.get("ok", True))
             monitor = int(message.get("monitor") or 0)
             self.info["monitor"] = monitor
             if self.on_monitor_changed is not None:
@@ -1156,6 +1234,15 @@ class RemoteClient:
     def set_monitor(self, monitor: int) -> None:
         self._monitor = max(0, int(monitor))
         self._send({"type": "set_monitor", "monitor": self._monitor})
+
+    def set_virtual_display(self, enabled: bool, resolution: Optional[str] = None,
+                            refresh: Optional[int] = None) -> None:
+        payload = {"type": "set_virtual_display", "enabled": bool(enabled)}
+        if resolution:
+            payload["resolution"] = str(resolution)
+        if refresh:
+            payload["refresh"] = int(refresh)
+        self._send(payload)
 
     def set_audio(self, enabled: bool) -> None:
         self._audio_enabled = bool(enabled)
