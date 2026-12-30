@@ -149,6 +149,7 @@ public class HomeActivity extends Activity implements RemoteSession.Listener {
             }
             return false;
         });
+        UpdateChecker.autoCheckOnLaunch(this);
     }
 
     private int dp(int value) {

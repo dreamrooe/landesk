@@ -78,6 +78,7 @@ def default_config() -> dict:
         "autostart": False,
         "autostart_open_host": False,
         "close_action": "ask",
+        "update_auto_check": True,
         "history": [],
         "favorites": [],
         "devices": [],
@@ -114,7 +115,7 @@ def load_config() -> dict:
             for key in (
                 "allow_multi_control", "require_approval", "tls", "hardware", "adaptive_bitrate",
                 "audio", "mic", "privacy_screen", "host_mute", "auto_lock", "physical_input_lock",
-                "hide_wallpaper", "prevent_sleep", "recording", "autostart", "autostart_open_host", "web_client", "password_enabled",
+                "hide_wallpaper", "prevent_sleep", "recording", "autostart", "autostart_open_host", "update_auto_check", "web_client", "password_enabled",
             ):
                 if isinstance(data.get(key), bool):
                     cfg[key] = data[key]

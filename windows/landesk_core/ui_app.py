@@ -57,6 +57,15 @@ from .security import (
 )
 from .tray import TrayIcon
 from .ui_viewer import ViewerWindow
+from .updater import (
+    RELEASES_PAGE,
+    WINDOWS_ASSET,
+    UpdateCancelled,
+    UpdateError,
+    Updater,
+    spawn_apply_update,
+    target_directory_writable,
+)
 from .winapi import (
     ensure_taskbar_window,
     flash_window,
@@ -177,6 +186,10 @@ class LanDeskApp:
         self._tray: Optional[TrayIcon] = None
         self._tray_after_id = None
         self._startup_from_autostart = bool(startup_from_autostart)
+        self._update_checking = False
+        self._update_info = None
+        self._update_download_in_progress = False
+        self._update_cancel_event = None
         self._clients_snapshot: list[dict] = []
         self._host_status = {"fps": 0, "target_fps": DEFAULT_FPS, "quality": 90, "clients": 0, "controller": "", "kbps": 0}
         self._discovered: list[dict] = []
@@ -214,6 +227,10 @@ class LanDeskApp:
         self._on_mode_change(save=False)
         self._poll_events()
         self._init_tray()
+        try:
+            self.root.after(2500, self._auto_check_updates)
+        except tk.TclError:
+            pass
         if self._startup_from_autostart:
             try:
                 self.root.withdraw()
@@ -2061,6 +2078,7 @@ class LanDeskApp:
         save_row.pack(fill="x", padx=18, pady=(10, 12))
         T.make_label(save_row, "移动设备传输文件存储路径", size=10, weight="bold", fg="#111827", bg="#FFFFFF").pack(anchor="w")
         T.make_label(save_row, str(receive_dir()), size=8, fg="#7C8494", bg="#FFFFFF").pack(anchor="w", pady=(3, 0))
+        self._build_update_section(general)
 
         security = make_panel("security")
         self._uu_toggle_row(security, "允许远程控制", "关闭后，新的连接只能观看，无法操作本机。", self.allow_control_var, command=self._on_allow_control_toggle)
@@ -4211,6 +4229,262 @@ class LanDeskApp:
             webbrowser.open("https://github.com/dreamrooe/landesk/releases")
         except Exception:
             pass
+
+    # ------------------------------------------------------------------ update
+    def _build_update_section(self, parent: tk.Frame) -> None:
+        card = tk.Frame(parent, bg="#FFFFFF")
+        card.pack(fill="x", padx=18, pady=(4, 14))
+        tk.Frame(card, bg="#F0F2F5", height=1).pack(fill="x")
+        inner = tk.Frame(card, bg="#FFFFFF")
+        inner.pack(fill="x", pady=10)
+        head = tk.Frame(inner, bg="#FFFFFF")
+        head.pack(fill="x")
+        left = tk.Frame(head, bg="#FFFFFF")
+        left.pack(side="left", fill="x", expand=True)
+        T.make_label(left, "在线更新", size=10, weight="bold", fg="#1C1C1E", bg="#FFFFFF").pack(anchor="w")
+        T.make_label(left, "通过 GitHub Releases 官方更新源检查 Windows 版本；每天最多自动检查一次，手动检查不受限。", size=8, fg="#7C8494", bg="#FFFFFF", wraplength=500, justify="left").pack(anchor="w", pady=(3, 0))
+        self.update_check_btn = T.make_button(head, "检查更新", lambda: self._check_for_updates(manual=True), kind="primary", small=True)
+        self.update_check_btn.pack(side="right", anchor="center")
+        self.update_current_label = T.make_label(inner, f"当前版本：v{VERSION}（{E.EDITION_LABEL}）", size=9, fg="#4B5563", bg="#FFFFFF")
+        self.update_current_label.pack(anchor="w", pady=(8, 0))
+        self.update_latest_label = T.make_label(inner, "最新版本：尚未检查", size=9, fg="#4B5563", bg="#FFFFFF")
+        self.update_latest_label.pack(anchor="w", pady=(2, 0))
+        self.update_status_label = T.make_label(inner, "当前已是最新版本或尚未检查。", size=8, fg="#7C8494", bg="#FFFFFF")
+        self.update_status_label.pack(anchor="w", pady=(2, 0))
+        auto_var = tk.BooleanVar(value=bool(self.cfg.get("update_auto_check", True)))
+        self._uu_toggle_row(card, "自动检查更新", "启动后静默检查（每天最多一次）；发现新版本才弹窗提示。", auto_var, command=self._uu_set_cfg_bool("update_auto_check", auto_var))
+        self.update_auto_var = auto_var
+
+    def _auto_check_updates(self) -> None:
+        if getattr(self, "_uu_demo", False):
+            return
+        if os.environ.get("LANDESK_TEST_MODE") == "1":
+            return
+        if not bool(self.cfg.get("update_auto_check", True)):
+            return
+        self._check_for_updates(manual=False)
+
+    def _check_for_updates(self, manual: bool = True) -> None:
+        if self._update_checking:
+            if manual:
+                self._set_update_status("正在检查更新，请稍候…")
+            return
+        self._update_checking = True
+        try:
+            if hasattr(self, "update_check_btn"):
+                self.update_check_btn.configure(state="disabled")
+        except Exception:
+            pass
+        self._set_update_status("正在检查更新…" if manual else "正在静默检查更新…")
+        def worker():
+            info = None
+            error = None
+            try:
+                info = Updater(E.EDITION).check(manual=manual)
+            except Exception as exc:
+                error = exc
+            try:
+                self.root.after(0, lambda: self._update_check_finished(info, error, manual))
+            except tk.TclError:
+                pass
+        threading.Thread(target=worker, name="LanDeskUpdateCheck", daemon=True).start()
+
+    def _set_update_status(self, text: str) -> None:
+        try:
+            if hasattr(self, "update_status_label"):
+                self.update_status_label.configure(text=text)
+        except Exception:
+            pass
+
+    def _update_check_finished(self, info, error, manual: bool) -> None:
+        self._update_checking = False
+        try:
+            if hasattr(self, "update_check_btn"):
+                self.update_check_btn.configure(state="normal")
+        except Exception:
+            pass
+        if error is not None:
+            message = str(error) or "无法连接更新服务"
+            self._set_update_status(f"检查失败：{message}")
+            if manual:
+                if messagebox.askyesno("检查更新失败", f"{message}\n\n是否打开发布页手动查看？", parent=self.root):
+                    try:
+                        webbrowser.open(RELEASES_PAGE)
+                    except Exception:
+                        pass
+            return
+        if info is None:
+            try:
+                if hasattr(self, "update_latest_label"):
+                    self.update_latest_label.configure(text=f"最新版本：v{VERSION}（已是最新版本）")
+            except Exception:
+                pass
+            self._set_update_status("已是最新版本。")
+            if manual:
+                messagebox.showinfo("检查更新", "已是最新版本。", parent=self.root)
+            return
+        self._update_info = info
+        try:
+            if hasattr(self, "update_latest_label"):
+                self.update_latest_label.configure(text=f"最新版本：v{info.version}")
+        except Exception:
+            pass
+        self._set_update_status(f"发现新版本 v{info.version}。")
+        self._show_update_dialog(info)
+
+    def _show_update_dialog(self, info) -> None:
+        win = tk.Toplevel(self.root)
+        win.title("发现新版本")
+        win.configure(bg="#F5F6F8")
+        self.center_window(win, 620, 430)
+        win.transient(self.root)
+        win.grab_set()
+        body = tk.Frame(win, bg="#FFFFFF")
+        body.pack(fill="both", expand=True, padx=16, pady=16)
+        T.make_label(body, f"发现新版本 v{info.version}", size=14, weight="bold", fg="#111827", bg="#FFFFFF").pack(anchor="w")
+        T.make_label(body, f"当前版本 v{VERSION}  →  最新版本 v{info.version}", size=9, fg="#7C8494", bg="#FFFFFF").pack(anchor="w", pady=(4, 10))
+        notes_box = tk.Text(body, height=10, wrap="word", bg="#F7F8FA", fg="#374151", relief="flat", bd=0, font=T.font(9), padx=10, pady=8)
+        notes_box.pack(fill="both", expand=True)
+        notes_box.insert("1.0", str(info.notes or "暂无更新说明").strip())
+        notes_box.configure(state="disabled")
+        row = tk.Frame(body, bg="#FFFFFF")
+        row.pack(fill="x", pady=(12, 0))
+        def open_page():
+            url = str(getattr(info, "html_url", "") or RELEASES_PAGE)
+            if not url.startswith("https://github.com/dreamrooe/landesk/"):
+                url = RELEASES_PAGE
+            try:
+                webbrowser.open(url)
+            except Exception:
+                pass
+        def start_download():
+            try:
+                win.grab_release()
+                win.destroy()
+            except tk.TclError:
+                pass
+            self._download_and_install(info)
+        T.make_button(row, "下载并更新", start_download, kind="primary", small=True).pack(side="left")
+        T.make_button(row, "稍后", lambda: (win.grab_release(), win.destroy()), kind="secondary", small=True).pack(side="left", padx=(8, 0))
+        T.make_button(row, "打开发布页", open_page, kind="ghost", small=True).pack(side="right")
+        win.protocol("WM_DELETE_WINDOW", lambda: (win.grab_release(), win.destroy()))
+
+    def _download_and_install(self, info) -> None:
+        if self._update_download_in_progress:
+            return
+        self._update_download_in_progress = True
+        cancel_event = threading.Event()
+        self._update_cancel_event = cancel_event
+        win = tk.Toplevel(self.root)
+        win.title("正在下载更新")
+        win.configure(bg="#F5F6F8")
+        self.center_window(win, 520, 280)
+        win.transient(self.root)
+        win.grab_set()
+        self._update_dialog = win
+        body = tk.Frame(win, bg="#FFFFFF")
+        body.pack(fill="both", expand=True, padx=16, pady=16)
+        T.make_label(body, f"正在下载 v{info.version}", size=13, weight="bold", fg="#111827", bg="#FFFFFF").pack(anchor="w")
+        T.make_label(body, f"更新文件：{WINDOWS_ASSET}", size=9, fg="#7C8494", bg="#FFFFFF").pack(anchor="w", pady=(4, 14))
+        self._update_progress_var = tk.DoubleVar(value=0.0)
+        self._update_progressbar = ttk.Progressbar(body, variable=self._update_progress_var, maximum=100.0)
+        self._update_progressbar.pack(fill="x")
+        self._update_percent_label = T.make_label(body, "0% · 准备下载…", size=9, fg="#4B5563", bg="#FFFFFF")
+        self._update_percent_label.pack(anchor="w", pady=(8, 0))
+        self._update_download_status = T.make_label(body, "下载过程中可以取消，不会影响当前正在使用。", size=8, fg="#7C8494", bg="#FFFFFF")
+        self._update_download_status.pack(anchor="w", pady=(4, 12))
+        row = tk.Frame(body, bg="#FFFFFF")
+        row.pack(fill="x")
+        def cancel():
+            cancel_event.set()
+            try:
+                self._update_download_status.configure(text="正在取消下载…")
+            except tk.TclError:
+                pass
+            if hasattr(self, "_update_cancel_btn"):
+                self._update_cancel_btn.configure(state="disabled")
+        self._update_cancel_btn = T.make_button(row, "取消下载", cancel, kind="secondary", small=True)
+        self._update_cancel_btn.pack(side="right")
+        win.protocol("WM_DELETE_WINDOW", cancel)
+
+        def progress(downloaded, total):
+            try:
+                self.root.after(0, lambda d=downloaded, t=total: self._update_download_progress(d, t))
+            except tk.TclError:
+                pass
+
+        def worker():
+            path = None
+            error = None
+            try:
+                path = Updater(E.EDITION).download(info, WINDOWS_ASSET, progress=progress, cancel_event=cancel_event)
+            except Exception as exc:
+                error = exc
+            try:
+                self.root.after(0, lambda: self._update_download_finished(info, path, error))
+            except tk.TclError:
+                pass
+        threading.Thread(target=worker, name="LanDeskUpdateDownload", daemon=True).start()
+
+    def _update_download_progress(self, downloaded: int, total: int) -> None:
+        if not getattr(self, "_update_download_in_progress", False):
+            return
+        try:
+            if total > 0:
+                percent = min(100.0, downloaded * 100.0 / total)
+                self._update_progress_var.set(percent)
+                self._update_percent_label.configure(text=f"{percent:.0f}% · {downloaded / 1048576:.1f} / {total / 1048576:.1f} MB")
+            else:
+                self._update_percent_label.configure(text=f"已下载 {downloaded / 1048576:.1f} MB")
+        except tk.TclError:
+            pass
+
+    def _update_download_finished(self, info, path, error) -> None:
+        self._update_download_in_progress = False
+        dialog = getattr(self, "_update_dialog", None)
+        if dialog is not None:
+            try:
+                dialog.grab_release()
+                dialog.destroy()
+            except tk.TclError:
+                pass
+            self._update_dialog = None
+        if error is not None:
+            if isinstance(error, UpdateCancelled):
+                self._set_update_status("已取消下载。")
+                return
+            message = str(error) or "下载失败"
+            self._set_update_status(f"下载失败：{message}")
+            if messagebox.askyesno("下载更新失败", f"{message}\n\n是否打开发布页手动下载？", parent=self.root):
+                try:
+                    webbrowser.open(getattr(info, "html_url", "") or RELEASES_PAGE)
+                except Exception:
+                    pass
+            return
+        self._set_update_status(f"v{info.version} 下载完成，准备安装。")
+        self._install_update_file(info, path)
+
+    def _install_update_file(self, info, path) -> None:
+        path = Path(path)
+        if not getattr(sys, "frozen", False):
+            messagebox.showinfo("更新已下载", f"新版本已下载到：\n{path}\n\n当前为源码运行模式，未执行自动替换，请手动使用新版本。", parent=self.root)
+            try:
+                os.startfile(str(path.parent))
+            except Exception:
+                pass
+            return
+        target = Path(sys.executable).resolve()
+        if not target_directory_writable(target):
+            messagebox.showwarning("无法自动更新", "当前程序目录没有写入权限，无法自动替换正在运行的程序。\n已打开发布包所在目录，请手动复制覆盖。", parent=self.root)
+            try:
+                os.startfile(str(path.parent))
+            except Exception:
+                pass
+            return
+        if spawn_apply_update(path, target, os.getpid(), autostart=self._startup_from_autostart):
+            self._exit_app()
+        else:
+            messagebox.showerror("无法启动更新程序", "无法启动更新替换进程，请前往发布页手动下载。", parent=self.root)
 
     # -------------------------------------------------------------------- close
     def _tray_tooltip(self) -> str:
