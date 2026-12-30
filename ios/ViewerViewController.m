@@ -370,6 +370,8 @@ static NSString *ldFormatSize(int64_t size) {
 
 @interface ViewerViewController () <LDSessionDelegate, RemoteViewDelegate, UIDocumentPickerDelegate, UITextFieldDelegate>
 @property(nonatomic, strong) RemoteView *remoteView;
+@property(nonatomic, strong, nullable) UIImage *pendingDisplayImage;
+@property(nonatomic, assign) BOOL displayFrameScheduled;
 @property(nonatomic, strong) AVSampleBufferDisplayLayer *videoLayer;
 @property(nonatomic, strong) UIView *topBar;
 @property(nonatomic, strong) UILabel *hostTitleLabel;
@@ -667,6 +669,10 @@ static NSString *ldFormatSize(int64_t size) {
         constraint.constant = buttonWidth;
     }
     self.rowsTrailingConstraint.constant = compact ? -8.0 : -12.0;
+    CGFloat longSide = MAX(self.view.bounds.size.width, self.view.bounds.size.height);
+    CGFloat scale = UIScreen.mainScreen.scale;
+    NSInteger maxPixel = (NSInteger)MAX(720.0, longSide * scale);
+    [LanDeskSession sharedSession].decodeMaxPixelSize = maxPixel;
     if (self.bottomBarHandle != nil && !self.bottomBarHandle.hidden) {
         [self clampBottomBarHandle];
     }
@@ -1926,9 +1932,25 @@ static NSString *ldFormatSize(int64_t size) {
     self.lastVideoFrameTime = CFAbsoluteTimeGetCurrent();
     self.videoFallbackRequested = NO;
     self.videoErrorShown = NO;
-    [self.remoteView setFrameImage:image];
+    self.pendingDisplayImage = image;
+    if (!self.displayFrameScheduled) {
+        self.displayFrameScheduled = YES;
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            ViewerViewController *strongSelf = weakSelf;
+            if (strongSelf == nil) {
+                return;
+            }
+            strongSelf.displayFrameScheduled = NO;
+            UIImage *latest = strongSelf.pendingDisplayImage;
+            strongSelf.pendingDisplayImage = nil;
+            if (latest != nil) {
+                [strongSelf.remoteView setFrameImage:latest];
+            }
+        });
+    }
     if (seq == 1 || (seq % 120) == 0) {
-        NSLog(@"[LanDesk] JPEG frame displayed seq=%u size=%.0fx%.0f", seq, image.size.width, image.size.height);
+        NSLog(@"[LanDesk] JPEG frame coalesced seq=%u size=%.0fx%.0f", seq, image.size.width, image.size.height);
     }
 }
 
@@ -2963,7 +2985,7 @@ static NSString *ldFormatSize(int64_t size) {
 - (void)buildMorePage {
     __weak typeof(self) weakSelf = self;
     [self addSectionLabel:@"关于" toStack:self.toolsContentStack];
-    LDSheetRow *aboutRow = [self sheetRowWithTitle:@"蓝桌 LanDesk" subtitle:@"版本 2.5.5" accessory:nil handler:nil];
+    LDSheetRow *aboutRow = [self sheetRowWithTitle:@"蓝桌 LanDesk" subtitle:@"版本 2.5.6" accessory:nil handler:nil];
     LDSheetRow *secureRow = [self sheetRowWithTitle:@"安全连接" subtitle:@"支持 TLS 加密与本地密码验证" accessory:nil handler:nil];
     [self.toolsContentStack addArrangedSubview:[self sheetGroupWithRows:@[aboutRow, secureRow]]];
 

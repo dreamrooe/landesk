@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import collections
 import io
+import os
 import queue
 import threading
 import time
 import tkinter as tk
+from pathlib import Path
 from tkinter import filedialog, font as tkfont, messagebox, simpledialog
 from typing import Optional
 
@@ -33,6 +36,7 @@ from .protocol import (
     normalize_quality,
     normalize_resolution,
     tk_keysym_to_key,
+    VERSION,
 )
 from .security import SessionRecorder
 from .winapi import (
@@ -78,6 +82,21 @@ _QUALITY_SHORT_REV = {v: k for k, v in _QUALITY_SHORT.items()}
 _RESOLUTION_SHORT = {"native": "原始", "4k": "超高清", "1440p": "2K", "1080p": "全高清", "720p": "高清", "540p": "标清"}
 _RESOLUTION_SHORT_REV = {v: k for k, v in _RESOLUTION_SHORT.items()}
 _CODEC_SHORT = {"jpeg": "图片", "h264": "标准", "hevc": "高效", "av1": "新一代"}
+
+
+def _version_tuple(value: str) -> tuple:
+    try:
+        parts = str(value or "").strip().lower().lstrip("v").split("-")[0].split(".")
+        return tuple(int(part) for part in parts[:3])
+    except Exception:
+        return (0, 0, 0)
+
+
+def _diag_pct(values, ratio: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    return float(ordered[min(len(ordered) - 1, int(round((len(ordered) - 1) * ratio)))])
 _CODEC_SHORT_REV = {v: k for k, v in _CODEC_SHORT.items()}
 _COLOR_SHORT = {"420": "标准色彩", "444": "全色彩"}
 _COLOR_SHORT_REV = {v: k for k, v in _COLOR_SHORT.items()}
@@ -306,6 +325,9 @@ class SessionPane:
         self.fps = normalize_fps(info.get("fps"), DEFAULT_FPS)
         self.monitors = info.get("monitors") if isinstance(info.get("monitors"), list) else []
         self.monitor = int(info.get("monitor") or 0)
+        self._virtual_available = bool(info.get("virtual_display_available"))
+        self._virtual_active = bool(info.get("virtual_display_active"))
+        self._virtual_enabled = bool(info.get("virtual_display_enabled"))
         self.codec = str(info.get("codec") or "h264")
         self.quality = normalize_quality(info.get("quality_preset") or info.get("quality"), "high")
         self.resolution = str(info.get("resolution") or "native")
@@ -416,6 +438,18 @@ class SessionPane:
         self._placeholder_visible = False
         self._dnd_enabled = False
         self._last_frame_size = (1280, 720)
+        self._host_version = str(info.get("version") or "")
+        self._net_effective_fps = 0
+        self._net_client_latency_ms = 0.0
+        self._net_await_count = 0
+        self._diag_present_times = collections.deque(maxlen=1200)
+        self._diag_present_latencies = collections.deque(maxlen=1200)
+        self._diag_poll_times = collections.deque(maxlen=1200)
+        self._diag_after = None
+        self._diag_last_logged = 0.0
+        self._diag_last_frame_at = 0.0
+        self._diag_prev_overflow = 0
+        self._diag_prev_await = 0
         self._last_clipboard_image = None
         self._clipboard_tick = 0
         try:
@@ -465,6 +499,8 @@ class SessionPane:
         self.win.after(80, self._focus_canvas)
         self.win.after(4, self._poll)
         self.win.after(500, self._poll_clipboard)
+        self.win.after(1000, self._diag_tick)
+
 
     # ------------------------------------------------------------------- UI
     def _build_control_center(self) -> None:
@@ -602,18 +638,34 @@ class SessionPane:
         except tk.TclError:
             pass
 
+    def _monitor_display_label(self, index: int) -> str:
+        label = f"显示屏 {index + 1}"
+        monitors = self.monitors if isinstance(self.monitors, list) else []
+        if 0 <= index < len(monitors) and isinstance(monitors[index], dict):
+            item = monitors[index]
+            name = str(item.get("name") or item.get("device") or item.get("monitor") or "")
+            if name and not name.startswith("\\\\.\\"):
+                label += f" ({name})"
+            if item.get("virtual"):
+                label += " · 虚拟屏"
+        return label
+
+    def _toggle_virtual_display(self) -> None:
+        if not self._virtual_available and not self._virtual_active:
+            self._show_toast("被控端未检测到虚拟显示适配器")
+            return
+        if not hasattr(self.client, "set_virtual_display"):
+            return
+        target = not self._virtual_active
+        self.client.set_virtual_display(target)
+        self._show_toast("正在启用虚拟显示器…" if target else "正在关闭虚拟显示器并恢复显示拓扑…")
+
     def _refresh_control_center(self) -> None:
         if not hasattr(self, "control_panel"):
             return
         try:
-            monitors = self.monitors if isinstance(self.monitors, list) else []
             index = max(0, int(getattr(self, "monitor", 0) or 0))
-            label = f"显示屏 {index + 1}"
-            if index < len(monitors) and isinstance(monitors[index], dict):
-                name = str(monitors[index].get("device") or monitors[index].get("name") or "")
-                if name and not name.startswith("\\\\.\\"):
-                    label += f" ({name})"
-            self._set_control_row("display", text=label)
+            self._set_control_row("display", text=self._monitor_display_label(index))
             self._set_control_row("quality", shortcut=f"{_QUALITY_SHORT.get(self.quality, self.quality)} · {self.fps}帧")
             mic_on = self.mode == "control" and self.mic_enabled
             self._set_control_row("sound", shortcut=f"音频{'已启用' if self.audio_enabled else '已停用'} · 麦克风{'已启用' if mic_on else '已停用'}")
@@ -761,16 +813,17 @@ class SessionPane:
         count = max(1, len(monitors))
         current = max(0, int(getattr(self, "monitor", 0) or 0))
         for i in range(count):
-            name = ""
-            if i < len(monitors) and isinstance(monitors[i], dict):
-                name = str(monitors[i].get("device") or monitors[i].get("name") or "")
-            label = f"显示屏 {i + 1}"
-            if name and not name.startswith("\\\\.\\"):
-                label += f" ({name})"
+            label = self._monitor_display_label(i)
             items.append({"label": label, "check": i == current, "command": lambda i=i: self._on_monitor_change(str(i + 1))})
         if count > 1:
             items.append({"separator": True})
             items.append({"label": "切换下一个屏幕", "shortcut": "Ctrl+Alt+←", "command": lambda: getattr(self.shell, "_on_display_tab_click", lambda: None)()})
+        if self._virtual_available or self._virtual_active:
+            items.append({"separator": True})
+            items.append({
+                "label": "关闭虚拟显示器" if self._virtual_active else "启用虚拟显示器（远程专用）",
+                "command": self._toggle_virtual_display,
+            })
         return items
 
     def _fps_menu_items(self) -> list:
@@ -1183,11 +1236,15 @@ class SessionPane:
         quality = _QUALITY_SHORT.get(self._net_quality, self._net_quality)
         encoder = self._net_encoder or "未命名"
         backend = self._net_capture_backend.upper() if self._net_capture_backend else "未知"
+        verdict = f"客户端延迟 {self._net_client_latency_ms:.0f} ms · 丢帧 {self._net_dropped} · 等待关键帧 {self._net_await_count} 次"
+        version_line = f"本机 v{VERSION} · 被控端 v{self._host_version or '未知'}"
         return (
             f"接收 {self._net_fps:.0f} fps · 采集 {self._net_capture_fps:.0f} fps\n"
-            f"编码 {self._net_encoded_fps:.0f} fps · 采集后端 {backend} · {self._net_capture_ms:.1f} ms\n"
+            f"编码 {self._net_encoded_fps:.0f} fps · 有效 {self._net_effective_fps} fps · 采集后端 {backend} · {self._net_capture_ms:.1f} ms\n"
             f"{mbps:.1f} Mbps\n{self._latency_ms:.0f} ms · 丢帧 {self._net_dropped}\n"
-            f"画质 {quality} · {encoder}"
+            f"{verdict}\n"
+            f"画质 {quality} · {encoder}\n"
+            f"{version_line}"
         )
 
     def _draw_net_text(self, x: float, y: float, text: str, fill: str, font, anchor: str = "se", justify: str = "left") -> None:
@@ -1444,7 +1501,14 @@ class SessionPane:
         banner_text = ""
         banner_fg = T.ACCENT_DARK
         banner_bg = "#DBEAFE"
-        if self.mode == "view":
+        host_version = self._host_version or str(self.info.get("version") or "")
+        version_mismatch = bool(host_version) and (
+            host_version != VERSION or _version_tuple(host_version) < _version_tuple("2.5.5")
+        )
+        if version_mismatch:
+            banner_text = f"版本不一致：本机 v{VERSION}，被控端 v{host_version}。请将两端升级到同一新版本（至少 v2.5.5），否则可能延迟、卡顿或画面异常。"
+            banner_fg, banner_bg = "#991B1B", "#FEE2E2"
+        elif self.mode == "view":
             if self.requested_mode == "control" and self.reason:
                 banner_text = f"已降为仅观看：{self.reason}"
                 banner_fg, banner_bg = "#92400E", "#FEF3C7"
@@ -1461,7 +1525,13 @@ class SessionPane:
             self.banner.pack_forget()
         self._apply_canvas_cursor()
         if not self._closed:
-            if E.SUPPORTS_PUBLIC_IPV6 and self.ipv6 and self.encrypted:
+            vstatus = self.info.get("virtual_display") if isinstance(self.info, dict) else None
+            verror = str(vstatus.get("error") or "") if isinstance(vstatus, dict) else ""
+            if self._virtual_enabled and not self._virtual_available:
+                self._set_status("被控端未检测到虚拟显示适配器，当前使用物理屏采集。", T.MUTED)
+            elif self._virtual_enabled and verror:
+                self._set_status(f"虚拟显示器不可用，已回退物理屏：{verror}", T.AMBER)
+            elif E.SUPPORTS_PUBLIC_IPV6 and self.ipv6 and self.encrypted:
                 self._set_status("已通过公网 IPv6 地址加密连接，数据传输已加密。", T.GREEN)
             else:
                 self._set_status(self._default_hint(), T.MUTED)
@@ -1496,15 +1566,16 @@ class SessionPane:
         self._push_frame_payload(image, width, height, seq)
 
     def _push_frame_payload(self, payload, width: int, height: int, seq: int) -> None:
+        item = (payload, width, height, seq, time.perf_counter())
         try:
-            self._frame_queue.put_nowait((payload, width, height, seq))
+            self._frame_queue.put_nowait(item)
         except queue.Full:
             try:
                 self._frame_queue.get_nowait()
             except queue.Empty:
                 pass
             try:
-                self._frame_queue.put_nowait((payload, width, height, seq))
+                self._frame_queue.put_nowait(item)
             except queue.Full:
                 pass
 
@@ -1529,13 +1600,13 @@ class SessionPane:
             thread.join(timeout=1.0)
         self._render_thread = None
 
-    def _submit_render(self, payload) -> None:
+    def _submit_render(self, payload, seq: int = 0, recv_time: float = 0.0) -> None:
         cw = max(1, self.canvas.winfo_width())
         ch = max(1, self.canvas.winfo_height())
         if cw <= 1 or ch <= 1:
             return
         with self._render_cond:
-            self._render_input = (payload, cw, ch, bool(self._fullscreen))
+            self._render_input = (payload, cw, ch, bool(self._fullscreen), int(seq), float(recv_time))
             self._render_cond.notify()
 
     @staticmethod
@@ -1565,7 +1636,7 @@ class SessionPane:
                     self._render_cond.wait(0.2)
                 if self._render_stop.is_set():
                     return
-                payload, cw, ch, fullscreen = self._render_input
+                payload, cw, ch, fullscreen, seq, recv_time = self._render_input
                 self._render_input = None
             try:
                 array = None
@@ -1603,7 +1674,7 @@ class SessionPane:
                             ox = (cw - dw) // 2
                             oy = (ch - dh) // 2
                             with self._render_cond:
-                                self._render_ready = (image, dw, dh, ox, oy)
+                                self._render_ready = (image, dw, dh, ox, oy, seq, recv_time)
                             continue
                 if array is None:
                     continue
@@ -1622,7 +1693,7 @@ class SessionPane:
                     ox = (cw - dw) // 2
                     oy = (ch - dh) // 2
                     with self._render_cond:
-                        self._render_ready = ("native", bgra, dw, dh, ox, oy)
+                        self._render_ready = ("native", bgra, dw, dh, ox, oy, seq, recv_time)
                     continue
                 if bgra is None:
                     if array_fmt in ("bgr24", "bgra"):
@@ -1636,12 +1707,12 @@ class SessionPane:
                 ox = (cw - dw) // 2
                 oy = (ch - dh) // 2
                 with self._render_cond:
-                    self._render_ready = (image, dw, dh, ox, oy)
+                    self._render_ready = (image, dw, dh, ox, oy, seq, recv_time)
             except Exception as exc:
                 import traceback
                 self._render_error = traceback.format_exc(limit=3)
 
-    def _present_native(self, bgra, dw, dh, ox, oy) -> None:
+    def _present_native(self, bgra, dw, dh, ox, oy, seq: int = 0, recv_time: float = 0.0) -> None:
         native = getattr(self, "_native_video", None)
         if native is None or not getattr(native, "hwnd", None):
             return
@@ -1655,6 +1726,9 @@ class SessionPane:
             self.canvas.delete("placeholder")
             self._placeholder_visible = False
         now = time.perf_counter()
+        self._diag_present_times.append(now)
+        if recv_time > 0.0:
+            self._diag_present_latencies.append((now, max(0.0, (now - recv_time) * 1000.0)))
         if self._render_last_at:
             gap = (now - self._render_last_at) * 1000.0
             if gap > self._render_max_gap_ms:
@@ -1675,7 +1749,7 @@ class SessionPane:
         except Exception:
             pass
 
-    def _present_image(self, image, dw, dh, ox, oy) -> None:
+    def _present_image(self, image, dw, dh, ox, oy, seq: int = 0, recv_time: float = 0.0) -> None:
         self._last_frame_size = image.size
         if self._recorder is not None:
             try:
@@ -1711,6 +1785,9 @@ class SessionPane:
             return
         self._display_rect = (ox, oy, dw, dh)
         now = time.perf_counter()
+        self._diag_present_times.append(now)
+        if recv_time > 0.0:
+            self._diag_present_latencies.append((now, max(0.0, (now - recv_time) * 1000.0)))
         if self._render_last_at:
             gap = (now - self._render_last_at) * 1000.0
             if gap > self._render_max_gap_ms:
@@ -1721,6 +1798,7 @@ class SessionPane:
     def _poll(self) -> None:
         if self._closed:
             return
+        self._diag_poll_times.append(time.perf_counter())
         try:
             while True:
                 kind, args = self._event_queue.get_nowait()
@@ -1737,10 +1815,11 @@ class SessionPane:
             pass
         moving = bool(getattr(self.shell, "_moving", False) or getattr(self.shell, "_resizing", False))
         if latest is not None:
-            payload, _width, _height, _seq = latest
+            payload, _width, _height, _seq, _recv_time = latest
+            self._diag_last_frame_at = time.perf_counter()
             self._last_jpeg = payload
             if not moving and self._resize_after is None and self.canvas.winfo_width() > 1 and self.canvas.winfo_height() > 1:
-                self._submit_render(payload)
+                self._submit_render(payload, _seq, _recv_time)
         ready = None
         with self._render_cond:
             if self._render_ready is not None:
@@ -1749,16 +1828,127 @@ class SessionPane:
         presented = False
         if ready is not None and not moving:
             if isinstance(ready, tuple) and ready and ready[0] == "native":
-                _tag, bgra, dw, dh, ox, oy = ready
-                self._present_native(bgra, dw, dh, ox, oy)
+                _tag, bgra, dw, dh, ox, oy, seq, recv_time = ready
+                self._present_native(bgra, dw, dh, ox, oy, seq, recv_time)
             else:
-                image, dw, dh, ox, oy = ready
-                self._present_image(image, dw, dh, ox, oy)
+                image, dw, dh, ox, oy, seq, recv_time = ready
+                self._present_image(image, dw, dh, ox, oy, seq, recv_time)
             presented = True
-        if presented:
-            self._poll_after = self.win.after(1, self._poll)
-        else:
-            self._poll_after = self.win.after(4, self._poll)
+        recent_frame = (time.perf_counter() - self._diag_last_frame_at) < 0.5
+        self._poll_after = self.win.after(2 if (presented or recent_frame) else 8, self._poll)
+
+    def _diag_tick(self) -> None:
+        if self._closed:
+            return
+        self._diag_after = None
+        try:
+            now = time.perf_counter()
+            snapshot = {}
+            if hasattr(self.client, "diag_snapshot"):
+                try:
+                    snapshot = self.client.diag_snapshot() or {}
+                except Exception:
+                    snapshot = {}
+            recent_present = [t for t in self._diag_present_times if now - t <= 1.0]
+            present_fps = len(recent_present)
+            present_gaps_ms = [
+                (recent_present[i] - recent_present[i - 1]) * 1000.0
+                for i in range(1, len(recent_present))
+            ]
+            recent_lat_ms = [ms for t, ms in self._diag_present_latencies if now - t <= 1.0]
+            present_lat_p50 = _diag_pct(recent_lat_ms, 0.5)
+            present_lat_p95 = _diag_pct(recent_lat_ms, 0.95)
+            present_lat_max = max(recent_lat_ms) if recent_lat_ms else 0.0
+            poll_recent = [t for t in self._diag_poll_times if now - t <= 1.0]
+            poll_gaps_ms = [
+                (poll_recent[i] - poll_recent[i - 1]) * 1000.0
+                for i in range(1, len(poll_recent))
+            ]
+            host_stats = snapshot.get("host_stats") or {}
+            effective_fps = 0
+            try:
+                effective_fps = int(host_stats.get("effective_fps") or 0)
+            except (TypeError, ValueError):
+                effective_fps = 0
+            self._net_effective_fps = effective_fps
+            try:
+                self._net_await_count = int(snapshot.get("await_keyframe_count") or 0)
+            except (TypeError, ValueError):
+                self._net_await_count = 0
+            self._net_client_latency_ms = present_lat_p95
+            overflow = int(snapshot.get("overflow_count") or 0)
+            await_count = int(snapshot.get("await_keyframe_count") or 0)
+            overflow_recent = max(0, overflow - self._diag_prev_overflow)
+            await_recent = max(0, await_count - self._diag_prev_await)
+            self._diag_prev_overflow = overflow
+            self._diag_prev_await = await_count
+            awaiting = bool(snapshot.get("awaiting_keyframe"))
+            verdict = "OK"
+            if present_lat_p95 > 80.0:
+                verdict = "CLIENT_LATENCY"
+            elif overflow_recent > 3:
+                verdict = "FRAME_DROP"
+            elif awaiting or await_recent > 0:
+                verdict = "KEYFRAME_WAIT"
+            elif effective_fps and self._net_effective_fps < max(15, self._net_target_fps // 2):
+                verdict = "HOST_LOW_FPS"
+            payload = (
+                f"{time.strftime('%Y-%m-%d %H:%M:%S')} verdict={verdict}"
+                f" codec={snapshot.get('codec', '')} fps={snapshot.get('fps', '')}"
+                f" recv_fps={float(snapshot.get('recv_fps') or 0):.1f}"
+                f" present_fps={present_fps}"
+                f" recv_gap_p50={float(snapshot.get('recv_gap_p50_ms') or 0):.1f}"
+                f" recv_gap_p95={float(snapshot.get('recv_gap_p95_ms') or 0):.1f}"
+                f" recv_gap_max={float(snapshot.get('recv_gap_max_ms') or 0):.1f}"
+                f" present_gap_p50={_diag_pct(present_gaps_ms, 0.5):.1f}"
+                f" present_gap_p95={_diag_pct(present_gaps_ms, 0.95):.1f}"
+                f" present_gap_max={max(present_gaps_ms) if present_gaps_ms else 0.0:.1f}"
+                f" present_lat_p50={present_lat_p50:.1f}"
+                f" present_lat_p95={present_lat_p95:.1f}"
+                f" present_lat_max={present_lat_max:.1f}"
+                f" decode_p50={float(snapshot.get('decode_p50_ms') or 0):.1f}"
+                f" decode_p95={float(snapshot.get('decode_p95_ms') or 0):.1f}"
+                f" await_count={await_count}"
+                f" await_recent={await_recent}"
+                f" await_ms={float(snapshot.get('await_keyframe_ms') or 0):.0f}"
+                f" awaiting_keyframe={int(awaiting)}"
+                f" overflow={overflow}"
+                f" overflow_recent={overflow_recent}"
+                f" queue={snapshot.get('frame_queue', '')}"
+                f" poll_p50={_diag_pct(poll_gaps_ms, 0.5):.1f}"
+                f" poll_p95={_diag_pct(poll_gaps_ms, 0.95):.1f}"
+                f" host_effective_fps={effective_fps}"
+                f" host_capture_backend={host_stats.get('capture_backend', '')}"
+                f" host_capture_ms={float(host_stats.get('capture_ms') or 0):.1f}"
+                f" host_encode_ms={float(host_stats.get('encode_ms') or 0):.1f}"
+                f" host_rx_fps={float(host_stats.get('rx_fps') or 0):.1f}"
+                f" host_rx_decode_ms={float(host_stats.get('rx_decode_ms') or 0):.1f}"
+                f" host_rx_dropped={host_stats.get('rx_dropped', '')}"
+                f" host_queue_dropped={host_stats.get('queue_dropped', '')}"
+                f" host_needs_keyframe={host_stats.get('needs_keyframe', '')}"
+                f" window={self.canvas.winfo_width()}x{self.canvas.winfo_height()}"
+                f" host_version={self._host_version or self.info.get('version', '')}"
+                f" client_version={VERSION}"
+            )
+            log_dir = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "LanDesk" / "logs"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            log_path = log_dir / "viewer_diag.log"
+            try:
+                if log_path.exists() and log_path.stat().st_size > 2 * 1024 * 1024:
+                    os.replace(log_path, log_path.with_name("viewer_diag.prev.log"))
+            except OSError:
+                pass
+            with open(log_path, "a", encoding="utf-8") as fh:
+                fh.write(payload + "\n")
+            self._diag_last_logged = now
+        except Exception:
+            pass
+        finally:
+            if not self._closed:
+                try:
+                    self._diag_after = self.win.after(1000, self._diag_tick)
+                except tk.TclError:
+                    self._diag_after = None
 
     def _handle_event(self, kind: str, *args) -> None:
         if kind == "stats":
@@ -1788,6 +1978,15 @@ class SessionPane:
                         self._net_capture_ms = float(payload.get("capture_ms") or 0.0)
                 except (TypeError, ValueError):
                     pass
+                try:
+                    if payload.get("effective_fps") is not None:
+                        self._net_effective_fps = int(payload.get("effective_fps") or 0)
+                except (TypeError, ValueError):
+                    pass
+                host_version = str(payload.get("version") or "")
+                if host_version and host_version != self._host_version:
+                    self._host_version = host_version
+                    self._update_mode_ui()
                 capture_backend = str(payload.get("capture_backend") or "")
                 if capture_backend and capture_backend != self._net_capture_backend:
                     self._net_capture_backend = capture_backend
@@ -1894,7 +2093,28 @@ class SessionPane:
         elif kind == "monitor_changed":
             self.monitor = int(args[0]) if args else 0
             self.monitor_var.set(str(self.monitor + 1))
-            self._show_toast(f"已切换显示器 {self.monitor + 1}")
+            host_monitors = getattr(self.client, "host_monitors", None)
+            if isinstance(host_monitors, list) and host_monitors:
+                self.monitors = host_monitors
+            status = getattr(self.client, "host_virtual_display", None)
+            if isinstance(status, dict) and status:
+                self._virtual_available = bool(status.get("available"))
+                self._virtual_active = bool(status.get("active"))
+            ok = bool(getattr(self.client, "host_virtual_ok", True))
+            message = str(getattr(self.client, "host_virtual_message", "") or "")
+            if ok:
+                self._show_toast(f"已切换显示器 {self.monitor + 1}")
+            else:
+                self._show_toast(message or "虚拟显示器切换失败")
+            try:
+                self._refresh_control_center()
+            except Exception:
+                pass
+            if hasattr(self.shell, "refresh_top_controls"):
+                try:
+                    self.shell.refresh_top_controls()
+                except Exception:
+                    pass
         elif kind == "audio_changed":
             self.audio_enabled = bool(args[0]) if args else False
             self._refresh_audio_buttons()
@@ -3271,7 +3491,7 @@ class SessionPane:
             except Exception:
                 pass
             self._native_video = None
-        for after_id in (self._poll_after, self._toast_after, self._resize_after, self._clipboard_after, self._gamepad_poll_after, self._net_panel_after):
+        for after_id in (self._poll_after, self._toast_after, self._resize_after, self._clipboard_after, self._gamepad_poll_after, self._net_panel_after, self._diag_after):
             if after_id is not None:
                 try:
                     self.win.after_cancel(after_id)
@@ -3957,14 +4177,8 @@ class ViewerWindow:
         except tk.TclError:
             pass
         try:
-            monitors = active.monitors if isinstance(active.monitors, list) else []
             index = max(0, int(getattr(active, "monitor", 0) or 0))
-            label = f"显示屏 {index + 1}"
-            if index < len(monitors) and isinstance(monitors[index], dict):
-                name = str(monitors[index].get("device") or monitors[index].get("name") or "")
-                if name and not name.startswith("\\\\.\\"):
-                    label += f" ({name})"
-            self.display_tab.set_text(label)
+            self.display_tab.set_text(active._monitor_display_label(index))
         except Exception:
             pass
         self.update_signal_bars()

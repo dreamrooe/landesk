@@ -59,6 +59,9 @@ def default_config() -> dict:
         "bitrate_kbps": 0,
         "custom_crf": 20,
         "adaptive_bitrate": True,
+        "virtual_display": "auto",
+        "virtual_display_resolution": "1920x1080",
+        "virtual_display_refresh": 60,
         "bandwidth_limit_kbps": 0,
         "high_latency_input_block_ms": 0,
         "viewer_shortcuts_enabled": False,
@@ -149,6 +152,17 @@ def load_config() -> dict:
             cfg["quality"] = normalize_quality(data.get("quality"), cfg["quality"])
             cfg["resolution"] = normalize_resolution(data.get("resolution"), cfg["resolution"])
             cfg["color_mode"] = normalize_color_mode(data.get("color_mode"), cfg["color_mode"])
+            virtual_pref = data.get("virtual_display")
+            if isinstance(virtual_pref, bool):
+                cfg["virtual_display"] = "auto"
+            elif virtual_pref in ("auto", "on", "off"):
+                cfg["virtual_display"] = virtual_pref
+            if isinstance(data.get("virtual_display_resolution"), str):
+                value = data["virtual_display_resolution"].strip().lower()
+                if value in ("1920x1080", "2560x1440"):
+                    cfg["virtual_display_resolution"] = value
+            if isinstance(data.get("virtual_display_refresh"), int) and 30 <= data["virtual_display_refresh"] <= 240:
+                cfg["virtual_display_refresh"] = data["virtual_display_refresh"]
             cfg["permissions"] = normalize_permissions(data.get("permissions"))
             for key in ("history", "favorites"):
                 if isinstance(data.get(key), list):

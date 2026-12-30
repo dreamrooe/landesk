@@ -41,7 +41,7 @@ echo "[link] $NAME"
 "$TCB/clang.exe" -target arm64-apple-ios14.0 -isysroot "$SDK_WIN" \
   "$BUILD_WIN"/*.o \
   -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -framework UniformTypeIdentifiers \
-  -framework AVFoundation -framework CoreMedia -framework VideoToolbox -framework CoreVideo -framework GameController \
+  -framework AVFoundation -framework CoreMedia -framework VideoToolbox -framework CoreVideo -framework GameController -framework ImageIO \
   -o "$BUILD_WIN/$NAME"
 
 mkdir -p "$BUILD/Payload/$NAME.app"

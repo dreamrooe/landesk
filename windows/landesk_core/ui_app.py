@@ -57,6 +57,7 @@ from .security import (
 )
 from .tray import TrayIcon
 from .ui_viewer import ViewerWindow
+from .virtual_display import VirtualDisplayManager, detect_summary as detect_virtual_displays, preference_enabled
 from .updater import (
     RELEASES_PAGE,
     WINDOWS_ASSET,
@@ -2074,6 +2075,60 @@ class LanDeskApp:
         ):
             var = tk.BooleanVar(value=bool(self.cfg.get(key)))
             self._uu_toggle_row(general, title, desc, var, command=self._uu_set_cfg_bool(key, var))
+        virtual_info = detect_virtual_displays()
+        virtual_names = [str(item.get("name") or "虚拟显示器") for item in virtual_info.get("virtual_displays", [])]
+        virtual_name = next((name for name in virtual_names if name), "虚拟显示器")
+        if virtual_info.get("available"):
+            virtual_desc = f"默认自动优先使用 {virtual_name}。连接时启用为独立远程扩展屏，断开或退出后恢复原显示拓扑；不会影响物理屏。"
+        else:
+            virtual_desc = "未检测到虚拟显示适配器，自动回退到物理屏采集。可安装 GameViewer / ToDesk / 向日葵等虚拟显示适配器后使用。"
+        virtual_var = tk.BooleanVar(value=preference_enabled(self.cfg.get("virtual_display", "auto")))
+        def on_virtual_display_toggle():
+            enabled = bool(virtual_var.get())
+            if enabled and not virtual_info.get("available"):
+                virtual_var.set(False)
+                self.cfg["virtual_display"] = "off"
+                save_config(self.cfg)
+                messagebox.showinfo("虚拟显示器", "未检测到可用的虚拟显示适配器，已保持物理屏采集。请先安装 GameViewer、ToDesk 或向日葵等虚拟显示适配器。", parent=self.root)
+                return
+            self.cfg["virtual_display"] = "auto" if enabled else "off"
+            save_config(self.cfg)
+            if self.server is not None:
+                try:
+                    self.server.set_virtual_display(enabled)
+                except Exception:
+                    pass
+        self._uu_toggle_row(general, "虚拟显示器（远程专用）", virtual_desc, virtual_var, command=on_virtual_display_toggle)
+        virt_row = tk.Frame(general, bg="#FFFFFF")
+        virt_row.pack(fill="x", padx=18, pady=(0, 10))
+        T.make_label(virt_row, "虚拟屏分辨率", size=9, fg="#4B5563", bg="#FFFFFF").pack(side="left", anchor="center")
+        virt_res_var = tk.StringVar(value=str(self.cfg.get("virtual_display_resolution") or "1920x1080"))
+        virt_res_combo = ttk.Combobox(virt_row, textvariable=virt_res_var, values=("1920x1080", "2560x1440"), state="readonly", width=12)
+        virt_res_combo.pack(side="left", padx=(8, 0), anchor="center")
+        def on_virtual_resolution(_event=None):
+            value = str(virt_res_var.get() or "1920x1080")
+            self.cfg["virtual_display_resolution"] = value
+            save_config(self.cfg)
+            if self.server is not None:
+                try:
+                    self.server.set_virtual_display_options(resolution=value)
+                except Exception:
+                    pass
+        virt_res_combo.bind("<<ComboboxSelected>>", on_virtual_resolution)
+        def restore_virtual_topology():
+            result = {"ok": True, "restored": False}
+            try:
+                if self.server is not None:
+                    result = self.server.restore_virtual_display_topology()
+                else:
+                    result = VirtualDisplayManager().disable(restore=True)
+            except Exception as exc:
+                result = {"ok": False, "error": str(exc)}
+            if result.get("ok"):
+                messagebox.showinfo("虚拟显示器", "已恢复原显示拓扑。", parent=self.root)
+            else:
+                messagebox.showwarning("虚拟显示器", (result.get("error") or "恢复显示拓扑失败") + "\n\n请在 Windows“设置 → 系统 → 显示”中重新选择“扩展这些显示器”。", parent=self.root)
+        T.make_button(virt_row, "恢复原显示设置", restore_virtual_topology, kind="secondary", small=True).pack(side="right", anchor="center")
         save_row = tk.Frame(general, bg="#FFFFFF")
         save_row.pack(fill="x", padx=18, pady=(10, 12))
         T.make_label(save_row, "移动设备传输文件存储路径", size=10, weight="bold", fg="#111827", bg="#FFFFFF").pack(anchor="w")
