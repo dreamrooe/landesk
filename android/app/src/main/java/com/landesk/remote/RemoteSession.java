@@ -93,6 +93,19 @@ public final class RemoteSession {
 
         default void onLatency(float latencyMs) {
         }
+
+        interface ConflictHandler {
+            void choose(String choice);
+        }
+
+        default void onControlConflict(String currentController, ConflictHandler handler) {
+            if (handler != null) {
+                handler.choose("view");
+            }
+        }
+
+        default void onTakenOver(String by, String message) {
+        }
     }
 
     public static final class HelloInfo {
@@ -125,6 +138,7 @@ public final class RemoteSession {
         public int customCrf = 20;
         public int monitor = 0;
         public int monitorCount = 1;
+        public String mac = "";
     }
 
     private static final class FrameData {
@@ -440,6 +454,7 @@ public final class RemoteSession {
                     auth.put("codec", requestedCodec);
                     auth.put("app", Protocol.APP_NAME);
                     auth.put("version", Protocol.VERSION);
+                    auth.put("conflict_choice", true);
                     ws.send(auth.toString());
                 } catch (JSONException e) {
                     finish(gen, State.ERROR, "连接失败：无法构造连接请求");
@@ -453,6 +468,39 @@ public final class RemoteSession {
                     ws.close(4001, "error");
                 } catch (Exception ignored) {
                 }
+                break;
+            }
+            case "control_conflict": {
+                final String current = message.optString("current_controller", "其他控制端");
+                mainHandler.post(() -> {
+                    Listener l = listener;
+                    Listener.ConflictHandler handler = choice -> {
+                        String picked = "takeover".equals(choice) ? "takeover" : "view";
+                        try {
+                            JSONObject reply = new JSONObject();
+                            reply.put("type", "conflict_choice");
+                            reply.put("choice", picked);
+                            ws.send(reply.toString());
+                        } catch (JSONException ignored) {
+                        }
+                    };
+                    if (l != null) {
+                        l.onControlConflict(current, handler);
+                    } else {
+                        handler.choose("view");
+                    }
+                });
+                break;
+            }
+            case "taken_over": {
+                final String by = message.optString("by", "");
+                final String takenMessage = message.optString("message", "你已被其他控制端接管");
+                mainHandler.post(() -> {
+                    Listener l = listener;
+                    if (l != null) {
+                        l.onTakenOver(by, takenMessage);
+                    }
+                });
                 break;
             }
             case "hello_ok": {
@@ -735,6 +783,7 @@ public final class RemoteSession {
         hello.monitor = message.optInt("monitor", 0);
         org.json.JSONArray monitors = message.optJSONArray("monitors");
         hello.monitorCount = monitors != null ? Math.max(1, monitors.length()) : 1;
+        hello.mac = message.optString("mac", "");
         return hello;
     }
 
@@ -1187,6 +1236,39 @@ public final class RemoteSession {
             obj.put("button", button);
             obj.put("relative", true);
             send(obj);
+        } catch (JSONException ignored) {
+        }
+    }
+
+    public void sendPower(String action, int delay) {
+        WebSocket ws = webSocket;
+        if (ws == null || state != State.CONNECTED) {
+            return;
+        }
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("type", "power");
+            obj.put("action", action);
+            if (delay > 0) {
+                obj.put("delay", delay);
+            }
+            ws.send(obj.toString());
+        } catch (JSONException ignored) {
+        }
+    }
+
+    public void sendWol(String mac) {
+        WebSocket ws = webSocket;
+        if (ws == null || state != State.CONNECTED) {
+            return;
+        }
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("type", "wol");
+            if (mac != null && !mac.isEmpty()) {
+                obj.put("mac", mac);
+            }
+            ws.send(obj.toString());
         } catch (JSONException ignored) {
         }
     }

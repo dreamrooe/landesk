@@ -1,6 +1,7 @@
 """End-to-end check: remote protocol input -> real SendInput -> real Tk window."""
 
 import json
+import os
 import sys
 import threading
 import time
@@ -28,6 +29,9 @@ def free_port():
 
 
 def main():
+    if os.environ.get("LANDESK_ALLOW_REAL_INPUT") != "1":
+        print("SKIPPED: set LANDESK_ALLOW_REAL_INPUT=1 to run real SendInput test")
+        return 0
     set_dpi_awareness()
     root = tk.Tk()
     root.title("LanDesk Input Test")

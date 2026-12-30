@@ -1,4 +1,4 @@
-# 蓝桌局域网版（LanDesk LAN）v2.5.0
+# 蓝桌局域网版（LanDesk LAN）v2.5.1
 
 > **分支导航**：[主线总览](https://github.com/dreamrooe/landesk/blob/main/README.md) · [公网版 public](https://github.com/dreamrooe/landesk/tree/public) · [局域网版 lan](https://github.com/dreamrooe/landesk/tree/lan)
 
@@ -7,6 +7,20 @@
 v2.4.1 按 PC 端反馈继续打磨主界面与全屏远控：新增独立“远程求助”页、主界面一屏显示不滚动、设备列表选中高亮与双击直连、全屏悬浮球可拖动/贴边收起、全屏 Alt+Tab 与 Windows 键转发到被控端、控制中心刷新率生效与 iOS 滑动开关、远控窗口自由缩放、关闭按钮悬停无白边、最小化只到任务栏。
 
 > 公网版在 `public` 分支，包含局域网版的全部功能，并额外支持公网 IPv6 直连、IPv6 地址复制/粘贴和加密提醒。局域网版只监听和显示局域网地址，不开放公网 IPv6 连接。
+
+## v2.5.1 新增与修复
+
+- **我的设备改为已连接设备列表**：按已连接设备卡片展示在线/离线状态、最近连接时间与连接次数，支持展开详情、进入桌面、仅观看、文件传输、终端、电源与删除记录。
+- **开始协助访问密码完善**：新增访问密码开关、8–10 位随机易读密码、刷新、自定义密码、断开后/定时刷新策略，以及复制并分享（包含完整地址与访问密码）。
+- **全部设备引导与扫描**：显示本机 IPv4 / 公网 IPv6 地址（默认脱敏，可显示/复制）、四步图文“如何添加设备”引导、可滚动局域网扫描结果卡片和手动连接；局域网版仅显示本机局域网 IPv4。
+- **连接历史替换收藏页**：成功连接自动记录并去重，支持双击重连（可输入访问密码）、单条删除和清空历史。
+- **被控提醒**：被控期间顶部提供提醒条与一键断开；最小化时任务栏图标闪烁并更新标题。
+- **电源操作**：远控工具菜单新增电源子菜单（锁定、睡眠、注销、重启、关机、远程开机 WOL）；关机/重启带 5 秒倒计时二次确认，并保持仅观看/权限限制。
+- **控制冲突选择**：已有控制端时新控制端可选择仅观看或接管控制；接管会通知并断开旧控制端，旧客户端自动降级为仅观看。
+- **系统托盘与关闭行为**：新增真实托盘图标与菜单（显示主界面、开始/停止远控、断开所有连接、退出）；设置中可选择关闭窗口时每次询问、最小化到托盘或直接退出，首次关闭弹窗支持记住选择。
+- **开机自启最小化**：开机自动启动默认驻留托盘、不弹出主窗口。
+- **开机自启后打开远控**：设置 → 常规新增独立开关，随开机自启启动时自动开启被控服务，再最小化到托盘。
+- **版本号**：Windows / Android / iOS / macOS 统一升级为 2.5.1（Android versionCode 12，iOS build 12）。
 
 ## v2.5.0 新增与修复
 
@@ -123,17 +137,29 @@ v2.4.1 按 PC 端反馈继续打磨主界面与全屏远控：新增独立“远
 
 ![PC 主界面（局域网版）](docs/screenshots/pc-main-lan.png)
 
-### 全部设备
+### 全部设备（局域网 IPv4、图文添加引导与局域网扫描）
 
 ![全部设备](docs/screenshots/pc-all-devices.png)
 
-### 远程协助
+### 开始协助（访问密码开关、策略与复制分享）
 
-![远程协助](docs/screenshots/pc-assist.png)
+![开始协助](docs/screenshots/pc-assist.png)
 
-### 功能设置
+### 连接历史（双击重连）
 
-![功能设置](docs/screenshots/pc-settings.png)
+![连接历史](docs/screenshots/pc-history.png)
+
+### 功能设置（常规：开机自启、关闭行为）
+
+![功能设置](docs/screenshots/pc-settings-general.png)
+
+### 关闭行为弹窗
+
+![关闭行为弹窗](docs/screenshots/pc-close-dialog.png)
+
+### 系统托盘菜单
+
+![系统托盘菜单](docs/screenshots/pc-tray-menu.png)
 
 ### PC 远控会话
 
@@ -177,14 +203,14 @@ v2.4.1 按 PC 端反馈继续打磨主界面与全屏远控：新增独立“远
 
 ## 成品下载（GitHub Releases）
 
-成品不提交到源码仓库，统一放在 [Releases v2.5.0-lan](https://github.com/dreamrooe/landesk/releases/tag/v2.5.0-lan)：
+成品不提交到源码仓库，统一放在 [Releases v2.5.0-lan](https://github.com/dreamrooe/landesk/releases/tag/v2.5.1-lan)：
 
-- [LanDesk-Windows.exe](https://github.com/dreamrooe/landesk/releases/download/v2.5.0-lan/LanDesk-Windows.exe)：Windows 单文件程序（被控端 + 控制端 + 网页服务，仅 IPv4 监听），Windows 10/11 x64。
-- [LanDesk-Android.apk](https://github.com/dreamrooe/landesk/releases/download/v2.5.0-lan/LanDesk-Android.apk)：安卓安装包（手机 + 电视通用，仅接受局域网 IPv4 地址）。
-- [LanDesk-iOS.ipa](https://github.com/dreamrooe/landesk/releases/download/v2.5.0-lan/LanDesk-iOS.ipa)：苹果控制端（TrollStore / 巨魔，iOS 14.0+，arm64，仅接受局域网 IPv4 地址）。
-- [allow_firewall.bat](https://github.com/dreamrooe/landesk/releases/download/v2.5.0-lan/allow_firewall.bat)：Windows 防火墙放行脚本（TCP 8765、UDP 8766、TCP 8767，专用网络和公用网络）。
-- [USAGE-zh.txt](https://github.com/dreamrooe/landesk/releases/download/v2.5.0-lan/USAGE-zh.txt)：局域网版使用说明。
-- [LanDesk-2.5.0-lan.zip](https://github.com/dreamrooe/landesk/releases/download/v2.5.0-lan/LanDesk-2.5.0-lan.zip)：以上文件打包合集。
+- [LanDesk-Windows.exe](https://github.com/dreamrooe/landesk/releases/download/v2.5.1-lan/LanDesk-Windows.exe)：Windows 单文件程序（被控端 + 控制端 + 网页服务，仅 IPv4 监听），Windows 10/11 x64。
+- [LanDesk-Android.apk](https://github.com/dreamrooe/landesk/releases/download/v2.5.1-lan/LanDesk-Android.apk)：安卓安装包（手机 + 电视通用，仅接受局域网 IPv4 地址）。
+- [LanDesk-iOS.ipa](https://github.com/dreamrooe/landesk/releases/download/v2.5.1-lan/LanDesk-iOS.ipa)：苹果控制端（TrollStore / 巨魔，iOS 14.0+，arm64，仅接受局域网 IPv4 地址）。
+- [allow_firewall.bat](https://github.com/dreamrooe/landesk/releases/download/v2.5.1-lan/allow_firewall.bat)：Windows 防火墙放行脚本（TCP 8765、UDP 8766、TCP 8767，专用网络和公用网络）。
+- [USAGE-zh.txt](https://github.com/dreamrooe/landesk/releases/download/v2.5.1-lan/USAGE-zh.txt)：局域网版使用说明。
+- [LanDesk-2.5.1-lan.zip](https://github.com/dreamrooe/landesk/releases/download/v2.5.1-lan/LanDesk-2.5.1-lan.zip)：以上文件打包合集。
 
 源码在 `windows/`、`android/`、`ios/`、`macos/`；本地构建输出目录 `dist/` 已加入 `.gitignore`。
 

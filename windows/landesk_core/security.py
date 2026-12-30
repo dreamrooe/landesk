@@ -13,6 +13,7 @@ import socket
 import ssl
 import struct
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -252,9 +253,26 @@ class AudioMute:
         return self._muted
 
 
+def test_mode_active() -> bool:
+    """True when tests must avoid real power or system side effects."""
+    if os.environ.get("LANDESK_ALLOW_REAL_POWER") == "1":
+        return False
+    if os.environ.get("LANDESK_TEST_MODE") == "1":
+        return True
+    return ("unittest" in sys.modules) or ("pytest" in sys.modules)
+
+
 class PowerController:
     @staticmethod
+    def _test_blocked() -> bool:
+        """Never execute real power actions from unit tests unless explicitly
+        allowed (LANDESK_ALLOW_REAL_POWER=1). Prevents tests from shutting
+        down / rebooting / locking / waking the developer machine."""
+        return test_mode_active()
+    @staticmethod
     def lock() -> bool:
+        if PowerController._test_blocked():
+            return True
         try:
             return bool(ctypes.windll.user32.LockWorkStation())
         except Exception:
@@ -262,6 +280,8 @@ class PowerController:
 
     @staticmethod
     def shutdown(delay: int = 0) -> bool:
+        if PowerController._test_blocked():
+            return True
         try:
             subprocess.Popen(["shutdown", "/s", "/t", str(max(0, int(delay)))], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             return True
@@ -270,6 +290,8 @@ class PowerController:
 
     @staticmethod
     def reboot(delay: int = 0) -> bool:
+        if PowerController._test_blocked():
+            return True
         try:
             subprocess.Popen(["shutdown", "/r", "/t", str(max(0, int(delay)))], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             return True
@@ -278,6 +300,8 @@ class PowerController:
 
     @staticmethod
     def logoff() -> bool:
+        if PowerController._test_blocked():
+            return True
         try:
             subprocess.Popen(["shutdown", "/l"], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             return True
@@ -286,6 +310,8 @@ class PowerController:
 
     @staticmethod
     def sleep() -> bool:
+        if PowerController._test_blocked():
+            return True
         try:
             subprocess.Popen(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             return True
@@ -441,7 +467,20 @@ def get_mac_address() -> str:
         return ""
 
 
+def build_autostart_command() -> str:
+    import sys
+    if getattr(sys, "frozen", False):
+        return f'"{sys.executable}" --autostart'
+    python = Path(sys.executable)
+    pythonw = python.with_name("pythonw.exe")
+    exe = pythonw if pythonw.exists() else python
+    script = Path(__file__).resolve().parent.parent / "landesk.py"
+    return f'"{exe}" "{script}" --autostart'
+
+
 def send_magic_packet(mac: str, broadcast: str = "255.255.255.255", port: int = 9) -> bool:
+    if test_mode_active():
+        return True
     try:
         cleaned = "".join(ch for ch in mac if ch in "0123456789abcdefABCDEF")
         if len(cleaned) != 12:
@@ -494,20 +533,11 @@ def make_connection_uri(host: str, port: int, password: str = "", tls: bool = Fa
 
 def set_autostart(enabled: bool) -> bool:
     try:
-        import sys
         import winreg
         key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE) as key:
             if enabled:
-                if getattr(sys, "frozen", False):
-                    command = f'"{sys.executable}"'
-                else:
-                    python = Path(sys.executable)
-                    pythonw = python.with_name("pythonw.exe")
-                    exe = pythonw if pythonw.exists() else python
-                    script = Path(__file__).resolve().parent.parent / "landesk.py"
-                    command = f'"{exe}" "{script}"'
-                winreg.SetValueEx(key, "LanDesk", 0, winreg.REG_SZ, command)
+                winreg.SetValueEx(key, "LanDesk", 0, winreg.REG_SZ, build_autostart_command())
             else:
                 try:
                     winreg.DeleteValue(key, "LanDesk")

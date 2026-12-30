@@ -1843,6 +1843,27 @@ static NSString *ldFormatSize(int64_t size) {
     [self showHint:text];
 }
 
+- (void)session:(LanDeskSession *)session didReceiveControlConflict:(NSString *)currentController handler:(void (^)(NSString *choice))handler {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"已有控制端在操作"
+                                                                   message:[NSString stringWithFormat:@"当前已有控制端“%@”正在操作。\n\n选择“接管控制”会断开对方；选择“仅观看”则只查看画面。", currentController.length > 0 ? currentController : @"其他控制端"]
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"接管控制" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        if (handler) handler(@"takeover");
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"仅观看" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        if (handler) handler(@"view");
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)session:(LanDeskSession *)session wasTakenOverBy:(NSString *)by message:(NSString *)message {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"连接已被接管"
+                                                                   message:message.length > 0 ? message : @"你已被其他控制端接管"
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
 - (void)session:(LanDeskSession *)session didChangeMode:(NSString *)mode reason:(NSString *)reason {
     self.mode = [mode isEqualToString:@"control"] ? @"control" : @"view";
     self.remoteView.controlEnabled = [self.mode isEqualToString:@"control"];
@@ -2035,6 +2056,7 @@ static NSString *ldFormatSize(int64_t size) {
     if ([self.toolsPage isEqualToString:@"peripheral"]) return @"外设";
     if ([self.toolsPage isEqualToString:@"security"]) return @"安全";
     if ([self.toolsPage isEqualToString:@"tools"]) return @"工具";
+    if ([self.toolsPage isEqualToString:@"power"]) return @"电源操作";
     if ([self.toolsPage isEqualToString:@"more"]) return @"更多";
     return @"操作";
 }
@@ -2059,6 +2081,8 @@ static NSString *ldFormatSize(int64_t size) {
         [self buildSecurityPage];
     } else if ([self.toolsPage isEqualToString:@"tools"]) {
         [self buildToolsPage];
+    } else if ([self.toolsPage isEqualToString:@"power"]) {
+        [self buildPowerPage];
     } else if ([self.toolsPage isEqualToString:@"more"]) {
         [self buildMorePage];
     } else {
@@ -2338,6 +2362,7 @@ static NSString *ldFormatSize(int64_t size) {
         @[@"外设", [self peripheralSummary], @"peripheral"],
         @[@"安全", @"锁定、剪贴板与系统快捷键", @"security"],
         @[@"工具", @"文件、键盘与快捷操作", @"tools"],
+        @[@"电源操作", @"锁定、睡眠、重启、关机与远程开机", @"power"],
         @[@"更多", @"关于与断开连接", @"more"],
     ];
     NSMutableArray<UIView *> *rows = [NSMutableArray array];
@@ -2674,10 +2699,79 @@ static NSString *ldFormatSize(int64_t size) {
     [self.toolsContentStack addArrangedSubview:[self sheetGroupWithRows:@[zoomRow, keyboardRow, qualityRow]]];
 }
 
+- (void)buildPowerPage {
+    [self addSectionLabel:@"电源操作" toStack:self.toolsContentStack];
+    __weak typeof(self) weakSelf = self;
+    NSArray<NSArray<NSString *> *> *items = @[
+        @[@"锁定", @"立即锁定远端 Windows 桌面", @"lock"],
+        @[@"睡眠", @"让远端电脑进入睡眠", @"sleep"],
+        @[@"注销", @"注销远端当前用户", @"logoff"],
+        @[@"重启", @"5 秒倒计时后重启远端电脑", @"reboot"],
+        @[@"关机", @"5 秒倒计时后关闭远端电脑", @"shutdown"],
+        @[@"远程开机(WOL)", @"向远端网卡发送网络唤醒包", @"wol"],
+    ];
+    NSMutableArray<UIView *> *rows = [NSMutableArray array];
+    for (NSArray<NSString *> *item in items) {
+        NSString *action = item[2];
+        LDSheetRow *row = [self sheetRowWithTitle:item[0] subtitle:item[1] accessory:nil handler:^{
+            if ([action isEqualToString:@"wol"]) {
+                [weakSelf sendWakeOnLan];
+            } else if ([action isEqualToString:@"shutdown"] || [action isEqualToString:@"reboot"]) {
+                [weakSelf confirmCriticalPower:action];
+            } else {
+                [weakSelf sendPowerAction:action delay:0];
+            }
+        }];
+        [rows addObject:row];
+    }
+    [self.toolsContentStack addArrangedSubview:[self sheetGroupWithRows:rows]];
+    [self addSectionLabel:@"提示" toStack:self.toolsContentStack];
+    LDSheetRow *tip = [self sheetRowWithTitle:@"仅观看模式" subtitle:@"仅观看连接无法执行电源操作" accessory:nil handler:nil];
+    [self.toolsContentStack addArrangedSubview:[self sheetGroupWithRows:@[tip]]];
+}
+
+- (void)confirmCriticalPower:(NSString *)action {
+    if (![self.mode isEqualToString:@"control"]) {
+        [self showHint:@"当前为仅观看模式，无法操作电脑"];
+        return;
+    }
+    BOOL shutdown = [action isEqualToString:@"shutdown"];
+    NSString *label = shutdown ? @"关闭" : @"重启";
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"确认%@电脑", label]
+                                                                   message:[NSString stringWithFormat:@"将在 5 秒后%@远端电脑，请确认已保存全部工作。\n\n确定继续吗？", label]
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    __weak typeof(self) weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"确定%@", label] style:UIAlertActionStyleDestructive handler:^(UIAlertAction *act) {
+        [weakSelf sendPowerAction:action delay:5];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)sendPowerAction:(NSString *)action delay:(NSInteger)delay {
+    if (![self.mode isEqualToString:@"control"]) {
+        [self showHint:@"当前为仅观看模式，无法操作电脑"];
+        return;
+    }
+    [[LanDeskSession sharedSession] sendPower:action delay:delay];
+    [self showHint:@"正在执行电源操作…"];
+}
+
+- (void)sendWakeOnLan {
+    LDHelloInfo *info = [LanDeskSession sharedSession].info;
+    NSString *mac = info.mac ?: @"";
+    if (mac.length == 0) {
+        [self showHint:@"未获取到远端网卡地址，无法发送远程开机包"];
+        return;
+    }
+    [[LanDeskSession sharedSession] sendWol:mac];
+    [self showHint:@"正在发送远程开机包…"];
+}
+
 - (void)buildMorePage {
     __weak typeof(self) weakSelf = self;
     [self addSectionLabel:@"关于" toStack:self.toolsContentStack];
-    LDSheetRow *aboutRow = [self sheetRowWithTitle:@"蓝桌 LanDesk" subtitle:@"版本 2.5.0" accessory:nil handler:nil];
+    LDSheetRow *aboutRow = [self sheetRowWithTitle:@"蓝桌 LanDesk" subtitle:@"版本 2.5.1" accessory:nil handler:nil];
     LDSheetRow *secureRow = [self sheetRowWithTitle:@"安全连接" subtitle:@"支持 TLS 加密与本地密码验证" accessory:nil handler:nil];
     [self.toolsContentStack addArrangedSubview:[self sheetGroupWithRows:@[aboutRow, secureRow]]];
 

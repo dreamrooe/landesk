@@ -825,6 +825,13 @@ def make_canvas_transparent(hwnd: int, color_key: int = 0) -> bool:
         return False
 
 
+def flash_window(hwnd: int) -> None:
+    try:
+        user32.FlashWindow(wintypes.HWND(int(hwnd)), True)
+    except Exception:
+        pass
+
+
 def set_timer_resolution(ms: int = 1) -> None:
     """Raise Windows timer resolution so Tk after(1) can drive high fps."""
     try:

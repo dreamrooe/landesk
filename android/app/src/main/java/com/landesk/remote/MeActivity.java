@@ -52,7 +52,7 @@ public class MeActivity extends Activity {
         brand.setTypeface(null, Typeface.BOLD);
         card.addView(brand);
 
-        String version = "2.5.0";
+        String version = "2.5.1";
         try {
             version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Exception ignored) {}

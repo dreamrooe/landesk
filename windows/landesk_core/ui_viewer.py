@@ -839,15 +839,26 @@ class SessionPane:
             {"label": "游戏模式", "toggle": bool(self._game_mode), "command": self._toggle_game_mode, "disabled": self.mode != "control"},
         ]
 
+    def _power_menu_items(self) -> list:
+        return [
+            {"label": "关机", "command": lambda: self._send_power("shutdown")},
+            {"label": "重启", "command": lambda: self._send_power("reboot")},
+            {"label": "睡眠", "command": lambda: self._send_power("sleep")},
+            {"label": "锁定", "command": lambda: self._send_power("lock")},
+            {"label": "注销", "command": lambda: self._send_power("logoff")},
+            {"separator": True},
+            {"label": "远程开机(WOL)", "command": self._send_wol},
+        ]
+
     def _security_menu_items(self) -> list:
         return [
-            {"label": "锁定远端", "command": lambda: self._send_power("lock")},
-            {"label": "重启远端", "command": lambda: self._send_power("reboot")},
-            {"label": "关闭远端", "command": lambda: self._send_power("shutdown")},
-            {"label": "睡眠远端", "command": lambda: self._send_power("sleep")},
-            {"label": "注销远端", "command": lambda: self._send_power("logoff")},
+            {"label": "锁定", "command": lambda: self._send_power("lock")},
+            {"label": "重启", "command": lambda: self._send_power("reboot")},
+            {"label": "关机", "command": lambda: self._send_power("shutdown")},
+            {"label": "睡眠", "command": lambda: self._send_power("sleep")},
+            {"label": "注销", "command": lambda: self._send_power("logoff")},
             {"separator": True},
-            {"label": "发送网络唤醒包", "command": self._send_wol},
+            {"label": "远程开机(WOL)", "command": self._send_wol},
         ]
 
     def _peripheral_menu_items(self) -> list:
@@ -881,6 +892,8 @@ class SessionPane:
             {"separator": True},
             {"label": "发送文字", "command": self._send_text},
             {"label": "发送文件", "command": self._send_files},
+            {"separator": True},
+            {"label": "电源操作", "submenu": self._power_menu_items(), "key": "tools_power"},
         ]
 
     def _more_menu_items(self) -> list:
@@ -1040,12 +1053,12 @@ class SessionPane:
         menu.add_command(label="录制会话", command=self._toggle_recording)
         menu.add_command(label="游戏模式", command=self._toggle_game_mode)
         menu.add_separator()
-        menu.add_command(label="锁定远端", command=lambda: self._send_power("lock"))
-        menu.add_command(label="重启远端", command=lambda: self._send_power("reboot"))
-        menu.add_command(label="关闭远端", command=lambda: self._send_power("shutdown"))
-        menu.add_command(label="睡眠远端", command=lambda: self._send_power("sleep"))
-        menu.add_command(label="注销远端", command=lambda: self._send_power("logoff"))
-        menu.add_command(label="发送网络唤醒包", command=self._send_wol)
+        menu.add_command(label="关机", command=lambda: self._send_power("shutdown"))
+        menu.add_command(label="重启", command=lambda: self._send_power("reboot"))
+        menu.add_command(label="睡眠", command=lambda: self._send_power("sleep"))
+        menu.add_command(label="锁定", command=lambda: self._send_power("lock"))
+        menu.add_command(label="注销", command=lambda: self._send_power("logoff"))
+        menu.add_command(label="远程开机(WOL)", command=self._send_wol)
         menu.add_separator()
         menu.add_command(label="分辨率：原始", command=lambda: self._set_resolution("native"))
         menu.add_command(label="分辨率：全高清 1920×1080", command=lambda: self._set_resolution("1080p"))
@@ -2710,13 +2723,22 @@ class SessionPane:
         if self.mode != "control":
             self._show_toast("仅观看模式无法执行电源操作")
             return
+        names = {"lock": "锁定", "reboot": "重启", "shutdown": "关机", "sleep": "睡眠", "logoff": "注销"}
+        delay = 5 if action in ("shutdown", "reboot") else 0
         if action in ("shutdown", "reboot"):
-            if not messagebox.askyesno("确认", f"确定要{('关闭' if action == 'shutdown' else '重启')}远端电脑吗？", parent=self.top):
+            confirmed = messagebox.askyesno(
+                "确认电源操作",
+                f"确定要{names.get(action, action)}远端电脑吗？\n\n将在 5 秒倒计时后执行，请确认已保存工作。",
+                parent=self.top,
+            )
+            if not confirmed:
                 return
         if hasattr(self.client, "send_power"):
-            self.client.send_power(action)
-            action_names = {"lock": "锁定", "reboot": "重启", "shutdown": "关闭", "sleep": "睡眠", "logoff": "注销"}
-            self._show_toast(f"已发送电源操作：{action_names.get(action, action)}")
+            self.client.send_power(action, delay=delay)
+            if delay:
+                self._show_toast(f"已发送{names.get(action, action)}指令，将在 {delay} 秒后执行")
+            else:
+                self._show_toast(f"已发送电源操作：{names.get(action, action)}")
         self._focus_canvas()
 
     def _send_wol(self) -> None:

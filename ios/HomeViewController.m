@@ -483,7 +483,7 @@ static NSString *ldMaskHostPort(NSString *host, NSInteger port) {
         [stack.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-18.0],
     ]];
     [stack addArrangedSubview:[self labelWithText:@"蓝桌局域网版" size:20 weight:UIFontWeightBold color:ldColor(0xFFFFFF)]];
-    [stack addArrangedSubview:[self labelWithText:@"v2.5.0 · 苹果手机控制端" size:13 weight:UIFontWeightRegular color:ldColor(0x8E8E93)]];
+    [stack addArrangedSubview:[self labelWithText:@"v2.5.1 · 苹果手机控制端" size:13 weight:UIFontWeightRegular color:ldColor(0x8E8E93)]];
     [stack addArrangedSubview:[self labelWithText:@"仅作为控制端，不能被其他设备控制；支持控制 / 仅观看。" size:13 weight:UIFontWeightRegular color:ldColor(0x8E8E93)]];
     self.meFpsLabel = [self labelWithText:@"" size:13 weight:UIFontWeightMedium color:ldColor(0xFFFFFF)];
     [stack addArrangedSubview:self.meFpsLabel];
@@ -1301,6 +1301,27 @@ static NSString *ldMaskHostPort(NSString *host, NSInteger port) {
 }
 
 - (void)session:(LanDeskSession *)session didReceiveToast:(NSString *)text {
+}
+
+- (void)session:(LanDeskSession *)session didReceiveControlConflict:(NSString *)currentController handler:(void (^)(NSString *choice))handler {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"已有控制端在操作"
+                                                                   message:[NSString stringWithFormat:@"当前已有控制端“%@”正在操作。\n\n选择“接管控制”会断开对方；选择“仅观看”则只查看画面。", currentController.length > 0 ? currentController : @"其他控制端"]
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"接管控制" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        if (handler) handler(@"takeover");
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"仅观看" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        if (handler) handler(@"view");
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)session:(LanDeskSession *)session wasTakenOverBy:(NSString *)by message:(NSString *)message {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"连接已被接管"
+                                                                   message:message.length > 0 ? message : @"你已被其他控制端接管"
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)session:(LanDeskSession *)session didChangeMode:(NSString *)mode reason:(NSString *)reason {

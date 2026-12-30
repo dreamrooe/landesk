@@ -42,6 +42,7 @@ typedef NS_ENUM(NSInteger, LDSessionState) {
 @property(nonatomic, assign) NSInteger customCrf;
 @property(nonatomic, assign) NSInteger monitor;
 @property(nonatomic, assign) NSInteger monitorCount;
+@property(nonatomic, copy) NSString *mac;
 @end
 
 @class LanDeskSession;
@@ -66,6 +67,8 @@ typedef NS_ENUM(NSInteger, LDSessionState) {
 - (void)session:(LanDeskSession *)session didChangeGameMode:(BOOL)enabled gamepadAvailable:(BOOL)gamepadAvailable;
 - (void)session:(LanDeskSession *)session didUpdateLatency:(CGFloat)latencyMs;
 - (void)session:(LanDeskSession *)session didUpdateNetworkStats:(CGFloat)fps kbps:(CGFloat)kbps dropped:(NSInteger)dropped targetFps:(NSInteger)targetFps quality:(NSString *)quality;
+- (void)session:(LanDeskSession *)session didReceiveControlConflict:(NSString *)currentController handler:(void (^)(NSString *choice))handler;
+- (void)session:(LanDeskSession *)session wasTakenOverBy:(NSString *)by message:(NSString *)message;
 @end
 
 @interface LanDeskSession : NSObject
@@ -108,6 +111,9 @@ typedef NS_ENUM(NSInteger, LDSessionState) {
 - (void)sendCombo:(NSArray<NSString *> *)keys;
 - (void)sendText:(NSString *)text;
 - (void)sendClipboard:(NSString *)text;
+- (void)sendConflictChoice:(NSString *)choice;
+- (void)sendPower:(NSString *)action delay:(NSInteger)delay;
+- (void)sendWol:(NSString *)mac;
 - (void)sendFiles:(NSArray<NSURL *> *)urls;
 @end
 

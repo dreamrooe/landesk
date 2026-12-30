@@ -10,7 +10,7 @@
 #import <unistd.h>
 
 static NSString *const kLDAppName = @"LanDesk";
-static NSString *const kLDVersion = @"2.5.0";
+static NSString *const kLDVersion = @"2.5.1";
 static NSString *const kLDDiscoveryMagic = @"LANDESK_DISCOVER_V1";
 static const NSInteger kLDDiscoveryPort = 8766;
 static const NSUInteger kLDMaxFrameSize = 8 * 1024 * 1024;
@@ -465,12 +465,35 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
             @"codec": self.requestedCodec,
             @"app": kLDAppName,
             @"version": kLDVersion,
+            @"conflict_choice": @YES,
         };
         [self sendJSON:auth];
     } else if ([type isEqualToString:@"error"]) {
         NSString *msg = ld_string(message[@"message"], @"连接被拒绝");
         [self finishWithState:LDSessionStateError message:msg];
         [self.task cancelWithCloseCode:NSURLSessionWebSocketCloseCodeNormalClosure reason:nil];
+    } else if ([type isEqualToString:@"control_conflict"]) {
+        NSString *current = ld_string(message[@"current_controller"], @"其他控制端");
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            id<LDSessionDelegate> delegate = weakSelf.delegate;
+            if (delegate != nil && [delegate respondsToSelector:@selector(session:didReceiveControlConflict:handler:)]) {
+                [delegate session:weakSelf didReceiveControlConflict:current handler:^(NSString *choice) {
+                    [weakSelf sendConflictChoice:choice];
+                }];
+            } else {
+                [weakSelf sendConflictChoice:@"view"];
+            }
+        });
+    } else if ([type isEqualToString:@"taken_over"]) {
+        NSString *by = ld_string(message[@"by"], @"");
+        NSString *msg = ld_string(message[@"message"], @"你已被其他控制端接管");
+        dispatch_async(dispatch_get_main_queue(), ^{
+            id<LDSessionDelegate> delegate = self.delegate;
+            if ([delegate respondsToSelector:@selector(session:wasTakenOverBy:message:)]) {
+                [delegate session:self wasTakenOverBy:by message:msg];
+            }
+        });
     } else if ([type isEqualToString:@"hello_ok"]) {
         LDHelloInfo *hello = [self parseHello:message];
         self.info = hello;
@@ -668,6 +691,7 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
     hello.customCrf = ld_int(message[@"custom_crf"], 20);
     hello.monitor = ld_int(message[@"monitor"], 0);
     hello.monitorCount = MAX(1, ld_int(message[@"monitor_count"], 1));
+    hello.mac = ld_string(message[@"mac"], @"");
     return hello;
 }
 
@@ -970,6 +994,30 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
             }
         });
     }
+}
+
+- (void)sendConflictChoice:(NSString *)choice {
+    NSString *picked = [choice isEqualToString:@"takeover"] ? @"takeover" : @"view";
+    [self sendJSON:@{@"type": @"conflict_choice", @"choice": picked}];
+}
+
+- (void)sendPower:(NSString *)action delay:(NSInteger)delay {
+    NSMutableDictionary *payload = [NSMutableDictionary dictionary];
+    payload[@"type"] = @"power";
+    payload[@"action"] = action ?: @"";
+    if (delay > 0) {
+        payload[@"delay"] = @(delay);
+    }
+    [self sendJSON:payload];
+}
+
+- (void)sendWol:(NSString *)mac {
+    NSMutableDictionary *payload = [NSMutableDictionary dictionary];
+    payload[@"type"] = @"wol";
+    if (mac.length > 0) {
+        payload[@"mac"] = mac;
+    }
+    [self sendJSON:payload];
 }
 
 - (void)sendJSON:(NSDictionary *)payload {

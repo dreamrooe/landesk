@@ -669,6 +669,30 @@ public class HomeActivity extends Activity implements RemoteSession.Listener {
     }
 
     @Override
+    public void onControlConflict(String current, RemoteSession.Listener.ConflictHandler handler) {
+        new AlertDialog.Builder(this)
+                .setTitle("已有控制端在操作")
+                .setMessage("当前已有控制端“" + (current == null || current.isEmpty() ? "其他控制端" : current) + "”正在操作。\n\n选择“接管控制”会断开对方；选择“仅观看”则只查看画面。")
+                .setPositiveButton("接管控制", (dialog, which) -> handler.choose("takeover"))
+                .setNegativeButton("仅观看", (dialog, which) -> handler.choose("view"))
+                .setCancelable(false)
+                .show();
+    }
+
+    @Override
+    public void onTakenOver(String by, String message) {
+        if (isFinishing()) {
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("连接已被接管")
+                .setMessage(message == null || message.isEmpty() ? "你已被其他控制端接管" : message)
+                .setPositiveButton("知道了", (dialog, which) -> {
+                })
+                .show();
+    }
+
+    @Override
     public void onModeChanged(String mode, String reason) {
     }
 
