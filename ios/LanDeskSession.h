@@ -77,6 +77,9 @@ typedef NS_ENUM(NSInteger, LDSessionState) {
 @property(nonatomic, readonly, nullable) LDHelloInfo *info;
 @property(nonatomic, readonly) NSString *lastClipboard;
 @property(nonatomic, weak, nullable) AVSampleBufferDisplayLayer *videoLayer;
+@property(nonatomic, readonly) NSUInteger receivedFrameCount;
+@property(nonatomic, readonly) NSUInteger decodedFrameCount;
+@property(nonatomic, readonly) NSUInteger decodeFailureCount;
 
 + (instancetype)sharedSession;
 + (NSArray<NSNumber *> *)fpsOptions;

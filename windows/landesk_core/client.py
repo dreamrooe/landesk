@@ -177,6 +177,8 @@ class RemoteClient:
         self._decode_queue: collections.deque = collections.deque()
         self._await_keyframe = False
         self._need_keyframe_report = False
+        self._last_keyframe_request = 0.0
+        self._keyframe_requests = 0
         self._decode_overflows = 0
         self._decode_stop = threading.Event()
         self._decode_thread: Optional[threading.Thread] = None
@@ -601,11 +603,49 @@ class RemoteClient:
 
     @staticmethod
     def _is_keyframe_payload(payload: bytes) -> bool:
-        try:
-            import av
-            return bool(av.Packet(payload).is_keyframe)
-        except Exception:
+        if not payload:
             return False
+        n = len(payload)
+        pos = 0
+        found_start_code = False
+        while pos + 3 < n:
+            if payload[pos:pos + 4] == b"\x00\x00\x00\x01":
+                pos += 4
+            elif payload[pos:pos + 3] == b"\x00\x00\x01":
+                pos += 3
+            else:
+                pos += 1
+                continue
+            found_start_code = True
+            if pos >= n:
+                break
+            header = payload[pos]
+            if header & 0x80:
+                continue
+            nal_type = header & 0x1F
+            hevc_type = (header >> 1) & 0x3F
+            if nal_type == 5 or hevc_type in (16, 17, 18, 19, 20, 21):
+                return True
+            # Skip to the next start code boundary.
+            nxt = payload.find(b"\x00\x00\x01", pos + 1)
+            if nxt < 0:
+                break
+            pos = nxt
+        if found_start_code:
+            return False
+        # AVCC / length-prefixed NAL units.
+        pos = 0
+        while pos + 4 <= n:
+            length = int.from_bytes(payload[pos:pos + 4], "big")
+            if length <= 0 or pos + 4 + length > n:
+                break
+            header = payload[pos + 4]
+            nal_type = header & 0x1F
+            hevc_type = (header >> 1) & 0x3F
+            if nal_type == 5 or hevc_type in (16, 17, 18, 19, 20, 21):
+                return True
+            pos += 4 + length
+        return False
 
     def _stop_decode_worker(self) -> None:
         self._decode_stop.set()
@@ -623,6 +663,15 @@ class RemoteClient:
             pass
         self._decoders.clear()
 
+    def _request_keyframe_now(self) -> None:
+        now = time.monotonic()
+        self._need_keyframe_report = True
+        if now - self._last_keyframe_request < 0.1:
+            return
+        self._last_keyframe_request = now
+        self._keyframe_requests += 1
+        self._send({"type": "keyframe"})
+
     def _enqueue_video(self, codec: str, seq: int, width: int, height: int, payload: bytes) -> None:
         with self._decode_cond:
             if self._await_keyframe:
@@ -638,6 +687,7 @@ class RemoteClient:
                 self._need_keyframe_report = True
                 self._rx_dropped += 1
                 self._decode_overflows += 1
+                self._request_keyframe_now()
             self._decode_cond.notify()
 
     def _decode_loop(self) -> None:
@@ -666,6 +716,8 @@ class RemoteClient:
                     self._await_keyframe = True
                     self._need_keyframe_report = True
                     self._rx_dropped += 1
+                    self._decode_overflows += 1
+                self._request_keyframe_now()
             for image in images:
                 if self._decode_stop.is_set():
                     return
@@ -699,7 +751,7 @@ class RemoteClient:
                 self._decode_ms_total = 0.0
                 self._decode_samples = 0
                 elapsed = max(0.001, now - self._rx_started)
-                need_keyframe = bool(self._need_keyframe_report)
+                need_keyframe = bool(self._need_keyframe_report or self._await_keyframe)
                 self._need_keyframe_report = False
                 report = {
                     "type": "rx_report",

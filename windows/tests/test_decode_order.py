@@ -61,6 +61,32 @@ class DecodeOrderTests(unittest.TestCase):
         finally:
             client._stop_decode_worker()
 
+    def test_h264_keyframe_detection_recognizes_annexb_keyframe(self):
+        from landesk_core.video import VideoEncoder
+        frame = np.zeros((90, 160, 3), dtype=np.uint8)
+        encoder = VideoEncoder(160, 90, fps=30, codec="h264", hardware=False)
+        payload, keyframe = encoder.encode(frame)
+        self.assertTrue(payload)
+        self.assertTrue(keyframe)
+        self.assertTrue(RemoteClient._is_keyframe_payload(payload))
+
+    def test_overflow_sends_immediate_keyframe_request(self):
+        client, seen, lock = self._client(FakeDecoder(delay=0.05))
+        sent = []
+        client._send = lambda payload: sent.append(payload)
+        client._start_decode_worker()
+        try:
+            for seq in range(12):
+                client._enqueue_video("h264", seq, 4, 4, b"P")
+            deadline = time.time() + 3.0
+            while time.time() < deadline and not client._await_keyframe:
+                time.sleep(0.005)
+            self.assertTrue(client._await_keyframe)
+            self.assertGreaterEqual(client._keyframe_requests, 1)
+            self.assertTrue(any(msg.get("type") == "keyframe" for msg in sent))
+        finally:
+            client._stop_decode_worker()
+
     def test_delayed_decoder_requests_keyframe_and_resyncs(self):
         client, seen, lock = self._client(FakeDecoder(delay=0.05))
         client._start_decode_worker()

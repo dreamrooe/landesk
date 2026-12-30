@@ -7,6 +7,8 @@ static const CGFloat kLDZoomStep = 1.25;
 
 @interface RemoteView ()
 @property(nonatomic, strong, nullable) UIImage *image;
+@property(nonatomic, strong) UIImageView *imageView;
+@property(nonatomic, strong) CAShapeLayer *cursorLayer;
 @property(nonatomic, assign, readwrite) BOOL videoActive;
 @property(nonatomic, assign) CGSize videoSize;
 @property(nonatomic, assign, readwrite) BOOL fullscreen;
@@ -76,6 +78,18 @@ static const CGFloat kLDZoomStep = 1.25;
         _zoom = 1.0;
         self.centerX = 0.5;
         self.centerY = 0.5;
+        self.imageView = [[UIImageView alloc] initWithFrame:CGRectZero];
+        self.imageView.contentMode = UIViewContentModeScaleAspectFit;
+        self.imageView.backgroundColor = [UIColor clearColor];
+        self.imageView.userInteractionEnabled = NO;
+        self.imageView.clipsToBounds = YES;
+        [self addSubview:self.imageView];
+        self.cursorLayer = [CAShapeLayer layer];
+        self.cursorLayer.fillColor = [UIColor colorWithWhite:1.0 alpha:0.95].CGColor;
+        self.cursorLayer.strokeColor = [UIColor colorWithWhite:0.0 alpha:0.65].CGColor;
+        self.cursorLayer.lineWidth = 1.0;
+        self.cursorLayer.lineJoin = kCALineJoinRound;
+        [self.layer addSublayer:self.cursorLayer];
     }
     return self;
 }
@@ -100,7 +114,10 @@ static const CGFloat kLDZoomStep = 1.25;
 - (void)setFrameImage:(UIImage *)image {
     self.videoActive = NO;
     self.image = image;
+    self.imageView.image = image;
+    self.imageView.hidden = (image == nil);
     [self recomputeLayout];
+    [self updateCursorLayer];
     [self setNeedsDisplay];
 }
 
@@ -108,14 +125,19 @@ static const CGFloat kLDZoomStep = 1.25;
     if (!active || size.width <= 0 || size.height <= 0) {
         self.videoActive = NO;
         self.videoSize = CGSizeZero;
+        self.imageView.hidden = NO;
         [self recomputeLayout];
+        [self updateCursorLayer];
         [self setNeedsDisplay];
         return;
     }
     self.videoActive = YES;
     self.videoSize = size;
     self.image = nil;
+    self.imageView.image = nil;
+    self.imageView.hidden = YES;
     [self recomputeLayout];
+    [self updateCursorLayer];
     [self setNeedsDisplay];
 }
 
@@ -132,6 +154,8 @@ static const CGFloat kLDZoomStep = 1.25;
 - (void)layoutSubviews {
     [super layoutSubviews];
     [self recomputeLayout];
+    self.imageView.frame = self.displayRect;
+    [self updateCursorLayer];
     [self setNeedsDisplay];
 }
 
@@ -181,6 +205,8 @@ static const CGFloat kLDZoomStep = 1.25;
     CGFloat left = self.bounds.size.width / 2.0 - self.centerX * width;
     CGFloat top = self.bounds.size.height / 2.0 - self.centerY * height;
     self.displayRect = CGRectMake(left, top, width, height);
+    self.imageView.frame = self.displayRect;
+    [self updateCursorLayer];
 }
 
 - (void)ensureCursorVisible {
@@ -244,31 +270,41 @@ static const CGFloat kLDZoomStep = 1.25;
     CGContextRef context = UIGraphicsGetCurrentContext();
     if (self.videoActive) {
         CGContextClearRect(context, self.bounds);
-        if (CGRectIsEmpty(self.baseRect)) {
-            [self recomputeLayout];
-        }
-        if (self.pointerMode) {
-            [self drawCursorInContext:context];
-        }
-        return;
-    }
-    CGContextSetFillColorWithColor(context, [UIColor blackColor].CGColor);
-    CGContextFillRect(context, rect);
-    UIImage *image = self.image;
-    if (image == nil) {
-        self.baseRect = CGRectZero;
-        self.displayRect = CGRectZero;
-        return;
+    } else {
+        CGContextSetFillColorWithColor(context, [UIColor blackColor].CGColor);
+        CGContextFillRect(context, rect);
     }
     if (CGRectIsEmpty(self.baseRect)) {
         [self recomputeLayout];
     }
-    if (!CGRectIsEmpty(self.displayRect)) {
-        [image drawInRect:self.displayRect];
+    [self updateCursorLayer];
+}
+
+- (void)updateCursorLayer {
+    self.cursorLayer.frame = self.bounds;
+    if (!self.pointerMode || CGRectIsEmpty(self.displayRect) || (self.imageView.hidden && !self.videoActive)) {
+        self.cursorLayer.hidden = YES;
+        self.cursorLayer.path = NULL;
+        return;
     }
-    if (self.pointerMode) {
-        [self drawCursorInContext:context];
+    CGFloat px = self.displayRect.origin.x + self.cursorX * self.displayRect.size.width;
+    CGFloat py = self.displayRect.origin.y + self.cursorY * self.displayRect.size.height;
+    if (px < -14.0 || px > self.bounds.size.width + 14.0 || py < -14.0 || py > self.bounds.size.height + 14.0) {
+        self.cursorLayer.hidden = YES;
+        self.cursorLayer.path = NULL;
+        return;
     }
+    UIBezierPath *arrow = [UIBezierPath bezierPath];
+    [arrow moveToPoint:CGPointMake(px, py)];
+    [arrow addLineToPoint:CGPointMake(px, py + 17.0)];
+    [arrow addLineToPoint:CGPointMake(px + 4.5, py + 13.0)];
+    [arrow addLineToPoint:CGPointMake(px + 7.5, py + 20.0)];
+    [arrow addLineToPoint:CGPointMake(px + 10.2, py + 19.0)];
+    [arrow addLineToPoint:CGPointMake(px + 7.2, py + 12.0)];
+    [arrow addLineToPoint:CGPointMake(px + 13.0, py + 12.0)];
+    [arrow closePath];
+    self.cursorLayer.hidden = NO;
+    self.cursorLayer.path = arrow.CGPath;
 }
 
 - (void)setPointerMode:(BOOL)pointerMode {
