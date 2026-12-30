@@ -1,4 +1,4 @@
-# 蓝桌（LanDesk）公网版 v2.5.1
+# 蓝桌（LanDesk）公网版 v2.5.2
 
 > **分支导航**：[主线总览](https://github.com/dreamrooe/landesk/blob/main/README.md) · [公网版 public](https://github.com/dreamrooe/landesk/tree/public) · [局域网版 lan](https://github.com/dreamrooe/landesk/tree/lan)
 
@@ -7,6 +7,31 @@
 蓝桌是一套远程桌面软件：Windows 电脑可以作为**被控端**，也可以作为**控制端**（控制 / 仅观看）；安卓手机、安卓电视、iPhone / iPad 只能作为**控制端**，不能被其他设备控制。v2.5.0 是一次界面与性能大版本：Windows 主界面改为 UU 风格侧边栏 + 卡片内容区 + 独立设置标签页，文案统一为 IP 直连语义（本机地址 / 访问密码 / 连接其他设备，不使用账号、登录、设备码话术）；Windows / Android / iOS / 网页端地址默认脱敏显示（如 `•••.•••.•••.20`），点“显示”查看、点“复制”始终复制完整地址；视频链路改用显式像素格式重排并修复接收端自适应与帧顺序，2778×1284 H.264 高画质 120 FPS 跨进程实测 115.6–115.99 FPS、零丢帧；Android 新增设备详情页、“我的”页和右侧悬浮竖排工具栏，iOS 新增设备详情浮层和右侧竖排工具栏，网页控制端重做为设备列表 → 连接弹层 → 会话命令栏/更多抽屉；新增 macOS 社区预览版。
 
 v2.4.1 按 PC 端反馈继续打磨主界面与全屏远控：新增独立“远程求助”页、主界面一屏显示不滚动、设备列表选中高亮与双击直连、全屏悬浮球可拖动/贴边收起、全屏 Alt+Tab 与 Windows 键转发到被控端、控制中心刷新率生效与 iOS 滑动开关、远控窗口自由缩放、关闭按钮悬停无白边、最小化只到任务栏。v2.4.0 的 UU 风格界面与交互迭代：Windows 控制中心改为真全屏并修复画质切换/FPS 优先、单光标、窗口悬停与拖动卡顿、圆角控制中心与全屏悬浮窗；Android 与 iOS 主界面/远控界面统一深色 UU 风格，新增完整操作面板与画质/屏幕/外设/安全/工具/更多子页。
+
+## 在线更新（Windows / Android）
+
+- **支持范围**：Windows 与 Android 支持应用内在线更新；iOS / macOS 不提供在线更新，继续通过 GitHub Releases 手动下载。
+- **分渠道检查**：公网版只认 `vX.Y.Z` 标签，局域网版只认 `vX.Y.Z-lan` 标签；均从官方仓库 `dreamrooe/landesk` 的 GitHub Releases 获取更新，资产名为 `LanDesk-Windows.exe` 与 `LanDesk-Android.apk`。
+- **Windows 入口**：设置 → 常规 → 在线更新 → 检查更新；支持每日自动检查、更新说明、下载进度/取消、失败重试与打开发布页，下载完成后校验 `sha256` 并由独立子进程等待旧进程退出后替换重启。
+- **Android 入口**：我的 → 在线更新 → 检查更新；支持查看当前/最新版本、更新说明、自动检查开关，首次需允许安装未知来源应用，下载后校验 `sha256` 并通过 FileProvider 调起系统安装，返回应用后继续安装。
+- **说明**：测试模式下不会实际替换运行中的程序。
+
+### Windows 在线更新界面
+
+![在线更新设置](docs/screenshots/update-settings.png)
+
+![发现新版本](docs/screenshots/update-found.png)
+
+![正在下载更新](docs/screenshots/update-downloading.png)
+
+![已是最新版本](docs/screenshots/update-latest.png)
+
+## v2.5.2 新增与修复
+
+- **在线更新（Windows / Android）**：公网版与局域网版按各自 GitHub Releases 渠道检查更新；Windows 在“设置 → 常规 → 在线更新”手动检查，Android 在“我的 → 在线更新”手动检查；支持每日自动检查、更新说明、下载进度/取消、失败重试与 sha256 校验。
+- **安全安装**：Windows 下载完成后由独立子进程等待旧进程退出再替换并重启；Android 使用 FileProvider 调起系统安装器，首次需允许安装未知来源应用。
+- **版本号**：Windows / Android / iOS / macOS 统一升级为 2.5.2（Android versionCode 13，iOS build 13）。
+- **说明**：iOS / macOS 不提供应用内在线更新，继续通过 Releases 手动下载。
 
 ## v2.5.1 新增与修复
 
@@ -220,14 +245,14 @@ v2.4.1 按 PC 端反馈继续打磨主界面与全屏远控：新增独立“远
 
 ## 成品下载（GitHub Releases）
 
-成品不提交到源码仓库，统一放在 [Releases v2.5.0](https://github.com/dreamrooe/landesk/releases/tag/v2.5.1)：
+成品不提交到源码仓库，统一放在 [Releases v2.5.2](https://github.com/dreamrooe/landesk/releases/tag/v2.5.2)：
 
-- [LanDesk-Windows.exe](https://github.com/dreamrooe/landesk/releases/download/v2.5.1/LanDesk-Windows.exe)：Windows 单文件程序（被控端 + 控制端 + 网页服务），Windows 10/11 x64。
-- [LanDesk-Android.apk](https://github.com/dreamrooe/landesk/releases/download/v2.5.1/LanDesk-Android.apk)：安卓安装包（手机 + 电视通用）。
-- [LanDesk-iOS.ipa](https://github.com/dreamrooe/landesk/releases/download/v2.5.1/LanDesk-iOS.ipa)：苹果控制端（TrollStore / 巨魔，iOS 14.0+，arm64）。
-- [allow_firewall.bat](https://github.com/dreamrooe/landesk/releases/download/v2.5.1/allow_firewall.bat)：Windows 防火墙放行脚本（TCP 8765、UDP 8766、TCP 8767，专用网络和公用网络）。
-- [USAGE-zh.txt](https://github.com/dreamrooe/landesk/releases/download/v2.5.1/USAGE-zh.txt)：简明使用说明。
-- [LanDesk-2.5.1.zip](https://github.com/dreamrooe/landesk/releases/download/v2.5.1/LanDesk-2.5.1.zip)：以上文件打包合集。
+- [LanDesk-Windows.exe](https://github.com/dreamrooe/landesk/releases/download/v2.5.2/LanDesk-Windows.exe)：Windows 单文件程序（被控端 + 控制端 + 网页服务），Windows 10/11 x64。
+- [LanDesk-Android.apk](https://github.com/dreamrooe/landesk/releases/download/v2.5.2/LanDesk-Android.apk)：安卓安装包（手机 + 电视通用）。
+- [LanDesk-iOS.ipa](https://github.com/dreamrooe/landesk/releases/download/v2.5.2/LanDesk-iOS.ipa)：苹果控制端（TrollStore / 巨魔，iOS 14.0+，arm64）。
+- [allow_firewall.bat](https://github.com/dreamrooe/landesk/releases/download/v2.5.2/allow_firewall.bat)：Windows 防火墙放行脚本（TCP 8765、UDP 8766、TCP 8767，专用网络和公用网络）。
+- [USAGE-zh.txt](https://github.com/dreamrooe/landesk/releases/download/v2.5.2/USAGE-zh.txt)：简明使用说明。
+- [LanDesk-2.5.2.zip](https://github.com/dreamrooe/landesk/releases/download/v2.5.2/LanDesk-2.5.2.zip)：以上文件打包合集。
 
 源码在 `windows/`、`android/`、`ios/`、`macos/`；本地构建输出目录 `dist/` 已加入 `.gitignore`。
 

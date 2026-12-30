@@ -8,16 +8,39 @@ def ksAlias = System.getenv("LANDESK_KEY_ALIAS")
 def ksKeyPass = System.getenv("LANDESK_KEY_PASSWORD")
 def hasKeystore = ksPath && ksStorePass && ksAlias && ksKeyPass && file(ksPath).exists()
 
+def editionName = System.getenv("LANDESK_EDITION") ?: ""
+if (!editionName) {
+    editionName = "public"
+    try {
+        def editionFile = rootProject.file("../windows/landesk_core/edition.py")
+        if (editionFile.exists()) {
+            def matcher = (editionFile.text =~ /(?m)^EDITION\s*=\s*"([a-z]+)"/)
+            if (matcher.find()) {
+                editionName = matcher.group(1)
+            }
+        }
+    } catch (Exception ignored) {
+    }
+}
+if (!(editionName in ["public", "lan"])) {
+    editionName = "public"
+}
+
 android {
     namespace 'com.landesk.remote'
     compileSdk 34
+
+    buildFeatures {
+        buildConfig true
+    }
 
     defaultConfig {
         applicationId "com.landesk.remote"
         minSdk 24
         targetSdk 34
-        versionCode 12
-        versionName "2.5.1"
+        versionCode 13
+        versionName "2.5.2"
+        buildConfigField "String", "EDITION", "\"${editionName}\""
     }
 
     signingConfigs {
@@ -58,6 +81,7 @@ android {
 
 dependencies {
     implementation 'com.squareup.okhttp3:okhttp:3.14.9'
+    implementation 'androidx.core:core:1.13.1'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20231013'
 }
