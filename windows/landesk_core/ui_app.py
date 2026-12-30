@@ -25,6 +25,7 @@ from .client import RemoteClient
 from .config import host_name, load_config, logs_dir, receive_dir, recordings_dir, save_config
 from .discovery import discover_hosts
 from .host_server import HostServer
+from .password_policy import POLICY_LABELS, ensure_password, rotate_on_disconnect, share_text
 from .protocol import (
     CODECS,
     CODEC_LABELS,
@@ -50,12 +51,15 @@ from .security import (
     generate_totp_secret,
     make_connection_uri,
     make_qr_png,
+    send_magic_packet,
     set_autostart,
     totp_code,
 )
+from .tray import TrayIcon
 from .ui_viewer import ViewerWindow
 from .winapi import (
     ensure_taskbar_window,
+    flash_window,
     format_host_port,
     get_clipboard_text,
     get_local_ips,
@@ -65,6 +69,14 @@ from .winapi import (
     set_clipboard_text,
     set_window_corner_preference,
 )
+
+
+CLOSE_ACTION_LABELS = {
+    "ask": "每次询问",
+    "tray": "最小化到托盘",
+    "exit": "直接退出",
+}
+CLOSE_LABEL_TO_ACTION = {v: k for k, v in CLOSE_ACTION_LABELS.items()}
 
 
 def _format_size(size: int) -> str:
@@ -142,7 +154,7 @@ class _NavPill(tk.Canvas):
 
 
 class LanDeskApp:
-    def __init__(self, root: tk.Tk, bind_host: Optional[str] = None, enable_discovery: bool = True):
+    def __init__(self, root: tk.Tk, bind_host: Optional[str] = None, enable_discovery: bool = True, startup_from_autostart: bool = False):
         self.root = root
         self.cfg = load_config()
         self.host_name = host_name()
@@ -161,6 +173,10 @@ class LanDeskApp:
         self.host_running = False
         self._connecting = False
         self._closing = False
+        self._in_tray = False
+        self._tray: Optional[TrayIcon] = None
+        self._tray_after_id = None
+        self._startup_from_autostart = bool(startup_from_autostart)
         self._clients_snapshot: list[dict] = []
         self._host_status = {"fps": 0, "target_fps": DEFAULT_FPS, "quality": 90, "clients": 0, "controller": "", "kbps": 0}
         self._discovered: list[dict] = []
@@ -168,6 +184,14 @@ class LanDeskApp:
         self._host_events: queue.Queue = queue.Queue()
         self._client_events: queue.Queue = queue.Queue()
         self._discovery_queue: queue.Queue = queue.Queue()
+        self._manual_scan_queue: queue.Queue = queue.Queue()
+        self._manual_scanning = False
+        self._pending_power_action: Optional[str] = None
+        self._pending_power_target: Optional[tuple[str, int]] = None
+        self._uu_expanded_device: Optional[str] = None
+        self._connect_password_override: Optional[str] = None
+        self._uu_reminder_visible = False
+        self._had_host_clients = False
         self._discovery_stop = threading.Event()
         self._discovery_wake = threading.Event()
         self._privacy = PrivacyScreen(root)
@@ -180,12 +204,23 @@ class LanDeskApp:
         self._device_entries: list[dict] = []
         self._last_connect_target: tuple[str, int] = ("", DEFAULT_PORT)
 
+        if ensure_password(self.cfg):
+            save_config(self.cfg)
         self._setup_window()
         self._build_ui()
         self._refresh_host_ui()
+        self.root.after(15000, self._uu_password_policy_tick)
         self._update_addr_label()
         self._on_mode_change(save=False)
         self._poll_events()
+        self._init_tray()
+        if self._startup_from_autostart:
+            try:
+                self.root.withdraw()
+                self._in_tray = True
+                self.root.after(60, self._run_autostart_startup)
+            except tk.TclError:
+                pass
 
         self._discovery_thread: Optional[threading.Thread] = None
         if self._enable_discovery:
@@ -772,6 +807,23 @@ class LanDeskApp:
 
     def _build_uu_shell(self) -> None:
         self._uu_demo = os.environ.get("LANDESK_UI_DEMO") == "1"
+        if self._uu_demo:
+            now = time.time()
+            if not self.cfg.get("devices"):
+                self.cfg["devices"] = [
+                    {"name": "DESKTOP-DEMO01", "host": "192.168.1.20", "port": 8765, "alias": "办公室电脑", "note": "", "last_time": now - 120, "connect_count": 6, "mac": "00:11:22:33:44:55", "last_result": "已连接"},
+                    {"name": "DESKTOP-DEMO02", "host": "192.168.1.21", "port": 8765, "alias": "家里电脑", "note": "", "last_time": now - 86400 * 2, "connect_count": 2, "mac": "", "last_result": "已连接"},
+                ]
+            if not self.cfg.get("history"):
+                self.cfg["history"] = [
+                    {"name": "办公室电脑", "host": "192.168.1.20", "port": 8765, "time": now - 120, "result": "已连接", "duration": 428},
+                    {"name": "家里电脑", "host": "192.168.1.21", "port": 8765, "time": now - 86400 * 2, "result": "已连接", "duration": 96},
+                ]
+            self.cfg["password_enabled"] = True
+            self.cfg["password_mode"] = "random"
+            self.cfg["password_policy"] = "disconnect"
+            self.cfg["password"] = "Ab3xK9Qp"
+            self.cfg["password_updated"] = now
         self._uu_device = "DESKTOP-DEMO01" if self._uu_demo else (self.host_name or "本机")
         self._uu_ip = "192.168.1.20" if self._uu_demo else (self.cfg.get("last_host") or "127.0.0.1")
         local_ip = "192.168.1.20" if self._uu_demo else ""
@@ -783,12 +835,17 @@ class LanDeskApp:
         self._uu_local_ip = str(local_ip)
         self._uu_assist_show_ip = False
         self._uu_assist_ip_label = None
-        self._uu_password_visible = False
+        self._uu_password_visible = bool(self._uu_demo)
         self._uu_settings_tab = "general"
         self._uu_nav_items: dict[str, tuple[tk.Frame, tk.Label]] = {}
         self._uu_pages: dict[str, tk.Frame] = {}
         self.uu_body = tk.Frame(self.root, bg="#F5F6F8")
         self.uu_body.place(x=0, y=45, relwidth=1.0, height=1)
+        self.uu_reminder = tk.Frame(self.root, bg="#FFF3CD", height=38)
+        self.uu_reminder_label = tk.Label(self.uu_reminder, text="", bg="#FFF3CD", fg="#92400E", font=T.font(10, "bold"), anchor="w")
+        self.uu_reminder_label.pack(side="left", padx=16, pady=6, fill="x", expand=True)
+        self.uu_reminder_btn = T.make_button(self.uu_reminder, "断开连接", self._uu_disconnect_reminder, kind="danger", small=True)
+        self.uu_reminder_btn.pack(side="right", padx=12, pady=4)
         try:
             self.root.after(0, self._uu_sync_body)
             self.root.bind("<Configure>", lambda _e: self._uu_sync_body(), add="+")
@@ -809,7 +866,7 @@ class LanDeskApp:
             ("devices", self._build_uu_devices),
             ("all", self._build_uu_all_devices),
             ("assist", self._build_uu_assist),
-            ("favorites", self._build_uu_favorites),
+            ("history", self._build_uu_history),
             ("settings", self._build_uu_settings),
         )
         for key, builder in builders:
@@ -855,7 +912,7 @@ class LanDeskApp:
         item("all", "▤", "全部设备")
         section("远程协助")
         item("assist", "✚", "开始协助")
-        item("favorites", "★", "收藏设备")
+        item("history", "◷", "连接历史")
         bottom = tk.Frame(parent, bg="#FFFFFF")
         bottom.pack(side="bottom", fill="x", pady=(0, 8))
         tk.Frame(bottom, bg="#E7EAF0", height=1).pack(fill="x", padx=16, pady=(0, 6))
@@ -875,9 +932,58 @@ class LanDeskApp:
 
     def _uu_sync_body(self) -> None:
         try:
-            h = max(120, int(self.root.winfo_height()) - 45)
-            self.uu_body.place_configure(x=0, y=45, relwidth=1.0, height=h)
+            offset = 45 + (38 if getattr(self, "_uu_reminder_visible", False) else 0)
+            if getattr(self, "_uu_reminder_visible", False) and hasattr(self, "uu_reminder"):
+                self.uu_reminder.place(x=0, y=45, relwidth=1.0, height=38)
+            elif hasattr(self, "uu_reminder"):
+                self.uu_reminder.place_forget()
+            h = max(120, int(self.root.winfo_height()) - offset)
+            self.uu_body.place_configure(x=0, y=offset, relwidth=1.0, height=h)
         except tk.TclError:
+            pass
+
+    def _uu_disconnect_reminder(self) -> None:
+        if self.server is not None:
+            self.server.disconnect_all()
+            self._set_host_note("已断开全部控制端连接。", T.AMBER)
+
+    def _update_uu_reminder(self) -> None:
+        clients = list(getattr(self, "_clients_snapshot", []) or [])
+        if not clients:
+            if getattr(self, "_uu_reminder_visible", False):
+                self._uu_reminder_visible = False
+                self._uu_sync_body()
+                try:
+                    self.root.title(E.APP_TITLE)
+                except tk.TclError:
+                    pass
+            return
+        controllers = [c for c in clients if str(c.get("mode") or "") == "control"]
+        lead = controllers[0] if controllers else clients[0]
+        try:
+            start_text = time.strftime("%H:%M:%S", time.localtime(float(lead.get("connected_at") or time.time())))
+        except Exception:
+            start_text = time.strftime("%H:%M:%S")
+        verb = "正在被远控中" if controllers else "正在被观看中"
+        text = f"当前设备{verb} · 控制端 {lead.get('name') or '未知设备'} · 开始时间 {start_text}"
+        if len(clients) > 1:
+            text += f" · 共 {len(clients)} 个连接"
+        try:
+            self.uu_reminder_label.configure(text=text)
+        except tk.TclError:
+            return
+        if not getattr(self, "_uu_reminder_visible", False):
+            self._uu_reminder_visible = True
+            self._uu_sync_body()
+        try:
+            base = E.APP_TITLE
+            self.root.title(f"● {verb} - {base}")
+        except tk.TclError:
+            pass
+        try:
+            if self.root.state() == "iconic":
+                flash_window(self.root.winfo_id())
+        except Exception:
             pass
 
     def _uu_nav_is_active(self, key: str) -> bool:
@@ -930,73 +1036,313 @@ class LanDeskApp:
             b = int(182 + 40 * t)
             canvas.create_line(0, y, width, y, fill=f"#{r:02x}{g:02x}{b:02x}")
 
+    @staticmethod
+    def _format_time_text(ts) -> str:
+        try:
+            value = float(ts or 0)
+        except (TypeError, ValueError):
+            value = 0.0
+        if value <= 0:
+            return "从未连接"
+        try:
+            return time.strftime("%Y-%m-%d %H:%M", time.localtime(value))
+        except Exception:
+            return "未知时间"
+
+    def _device_online(self, device: dict) -> bool:
+        if self._uu_demo:
+            host = str(device.get("host") or "")
+            return host == "192.168.1.20"
+        host = str(device.get("host") or "")
+        port = int(device.get("port") or DEFAULT_PORT)
+        for item in self._discovered:
+            if str(item.get("ip") or "") == host and int(item.get("port") or DEFAULT_PORT) == port:
+                return True
+        return False
+
+    def _saved_devices(self) -> list[dict]:
+        devices = [d for d in self.cfg.get("devices", []) if isinstance(d, dict) and str(d.get("name") or "").strip()]
+        devices.sort(key=lambda d: float(d.get("last_time") or 0), reverse=True)
+        return devices
+
+    def _uu_rebuild_page(self, key: str) -> None:
+        page = self._uu_pages.get(key)
+        if page is None:
+            return
+        for child in list(page.winfo_children()):
+            try:
+                child.destroy()
+            except tk.TclError:
+                pass
+        builders = {
+            "devices": self._build_uu_devices,
+            "all": self._build_uu_all_devices,
+            "assist": self._build_uu_assist,
+            "history": self._build_uu_history,
+            "settings": self._build_uu_settings,
+        }
+        builder = builders.get(key)
+        if builder is not None:
+            builder(page)
+            self._uu_show_page(key)
+
+    def _uu_delete_device(self, device: dict) -> None:
+        name = str(device.get("name") or "").strip()
+        host = str(device.get("host") or "").strip()
+        port = int(device.get("port") or DEFAULT_PORT)
+        devices = [d for d in self.cfg.get("devices", []) if isinstance(d, dict)]
+        self.cfg["devices"] = [
+            d for d in devices
+            if not (str(d.get("name") or "").strip() == name and str(d.get("host") or "").strip() == host and int(d.get("port") or DEFAULT_PORT) == port)
+        ]
+        save_config(self.cfg)
+        self._set_connect_status(f"已删除设备记录：{name}。", T.MUTED)
+        self._uu_rebuild_page("devices")
+
+    def _uu_connect_device(self, device: dict, mode: str = "control") -> None:
+        host = str(device.get("host") or "").strip()
+        port = int(device.get("port") or DEFAULT_PORT)
+        if not host:
+            self._set_connect_status("该设备没有保存地址，请重新扫描或手动添加。", T.AMBER)
+            return
+        self.ip_var.set(host)
+        self.port_var.set(str(port))
+        self.connect_to(host, port, mode)
+
+    def _uu_device_power(self, device: dict, action: Optional[str] = None) -> None:
+        name = str(device.get("alias") or device.get("name") or "远端电脑")
+        actions = [
+            ("lock", "锁定"), ("reboot", "重启"), ("shutdown", "关机"),
+            ("sleep", "睡眠"), ("logoff", "注销"), ("wol", "远程开机(WOL)"),
+        ]
+        if action is None:
+            win = tk.Toplevel(self.root)
+            win.title(f"电源操作 · {name}")
+            win.configure(bg=T.BG)
+            win.geometry("360x300")
+            body = tk.Frame(win, bg=T.CARD)
+            body.pack(fill="both", expand=True, padx=14, pady=14)
+            T.make_label(body, f"对 {name} 执行电源操作", size=11, weight="bold").pack(anchor="w", pady=(0, 4))
+            T.make_label(body, "关机、重启会在确认后 5 秒执行；远程开机使用已保存的物理地址。", size=9, fg=T.MUTED, wraplength=310, justify="left").pack(anchor="w", pady=(0, 10))
+            for key, label in actions:
+                def run(k=key):
+                    win.destroy()
+                    self._uu_device_power(device, k)
+                T.make_button(body, label, run, kind="secondary").pack(fill="x", pady=3)
+            T.make_button(body, "取消", win.destroy, kind="ghost").pack(fill="x", pady=(8, 0))
+            return
+        if action == "wol":
+            mac = str(device.get("mac") or "").strip()
+            if not mac:
+                mac = simpledialog.askstring("远程开机", "请输入该电脑的 MAC 地址（例如 00:11:22:33:44:55）：", parent=self.root) or ""
+            if not mac:
+                return
+            ok = send_magic_packet(mac)
+            if ok:
+                device["mac"] = mac
+                save_config(self.cfg)
+                self._set_connect_status(f"已向 {name} 发送远程开机包。", T.GREEN)
+            else:
+                self._set_connect_status("远程开机包发送失败，请检查网络和 MAC 地址。", T.RED)
+            return
+        label = dict(actions).get(action, action)
+        if action in ("shutdown", "reboot"):
+            confirmed = messagebox.askyesno(
+                "确认电源操作",
+                f"确定要{label}远程电脑“{name}”吗？\n\n将在 5 秒倒计时后执行，请确认已保存工作。",
+                parent=self.root,
+            )
+            if not confirmed:
+                return
+        self._pending_power_action = action
+        self._pending_power_target = (str(device.get("host") or "").strip(), int(device.get("port") or DEFAULT_PORT))
+        self._uu_connect_device(device, "control")
+
     def _build_uu_devices(self, page: tk.Frame) -> None:
         wrap = T.ScrollableFrame(page, bg="#F5F6F8")
         wrap.pack(fill="both", expand=True)
         body = wrap.body
         top = tk.Frame(body, bg="#F5F6F8")
         top.pack(fill="x", padx=26, pady=(18, 10))
-        online = bool(self.host_running or self._uu_demo)
-        pill = tk.Label(top, text=" ● 在线" if online else " ● 未连接", fg="#16A34A" if online else "#9AA3B2", bg="#EAF8EF" if online else "#F2F4F7", font=T.font(9, "bold"), padx=10, pady=4)
-        pill.pack(side="left")
-        T.make_label(top, self._uu_device, size=16, weight="bold", fg="#111827", bg="#F5F6F8").pack(side="left", padx=(10, 0))
-        T.make_label(top, "   ⋮", size=14, fg="#6B7280", bg="#F5F6F8").pack(side="left", padx=(6, 0))
+        T.make_label(top, "我的设备", size=16, weight="bold", fg="#111827", bg="#F5F6F8").pack(side="left")
+        T.make_label(top, f"  ·  已保存 {len(self._saved_devices())} 台", size=9, fg="#7C8494", bg="#F5F6F8").pack(side="left")
+        T.make_button(top, "扫描局域网", lambda: self._uu_scan_lan(), kind="secondary", small=True).pack(side="right")
 
-        local_row = tk.Frame(body, bg="#F5F6F8")
-        local_row.pack(fill="x", padx=28, pady=(0, 9))
-        T.make_label(local_row, "本机地址", size=9, fg="#7C8494", bg="#F5F6F8").pack(side="left")
-        local_addr_label = tk.Label(local_row, text=mask_address(self._uu_local_ip), fg="#4B5563", bg="#F5F6F8", font=T.font(10, "bold"))
-        local_addr_label.pack(side="left", padx=(8, 4))
-        local_addr_state = {"shown": False}
-        def toggle_local_addr(lbl=local_addr_label, st=local_addr_state):
-            st["shown"] = not st["shown"]
-            lbl.configure(text=self._uu_local_ip if st["shown"] else mask_address(self._uu_local_ip))
-        self._uu_flat_button(local_row, "显示", toggle_local_addr, fg="#0A84FF", bg="#F5F6F8", hover="#EEF2F8", padx=4, pady=0).pack(side="left")
-        self._uu_flat_button(local_row, "复制", self._uu_copy_assist_ip, fg="#0A84FF", bg="#F5F6F8", hover="#EEF2F8", padx=4, pady=0).pack(side="left")
+        devices = self._saved_devices()
+        if not devices:
+            empty = self._uu_card(body)
+            empty.pack(fill="both", expand=True, padx=26, pady=(10, 20))
+            canvas = tk.Canvas(empty, height=200, bg="#FFFFFF", highlightthickness=0)
+            canvas.pack(fill="x", pady=(26, 0))
+            self._uu_draw_empty_devices(canvas)
+            T.make_label(empty, "还没有连接过的设备，去全部设备添加或扫描局域网", size=10, fg="#4B5563", bg="#FFFFFF").pack(pady=(8, 6))
+            T.make_label(empty, "成功连接后的设备会自动保存在这里，可展开查看地址和快捷操作。", size=8, fg="#7C8494", bg="#FFFFFF").pack(pady=(0, 10))
+            T.make_button(empty, "去全部设备", lambda: self._uu_show_page("all"), kind="primary", small=True).pack(pady=(0, 28))
+            return
 
-        card = self._uu_card(body)
-        card.pack(fill="x", padx=26, pady=(0, 12))
-        preview = tk.Canvas(card, height=224, bg="#1F5BC4", highlightthickness=0, cursor="hand2")
-        preview.pack(fill="x")
-        self._uu_preview_gradient(preview, 1000, 224)
-        preview.create_text(470, 112, text="进入桌面  →", fill="#FFFFFF", font=T.font(14, "bold"))
-        preview.bind("<Button-1>", lambda _e: self._uu_enter_device())
+        if self._uu_demo and self._uu_expanded_device is None:
+            first = devices[0]
+            self._uu_expanded_device = f"{first.get('name')}|{first.get('host')}|{first.get('port')}"
+        for device in devices[:30]:
+            key = f"{device.get('name')}|{device.get('host')}|{device.get('port')}"
+            expanded = key == self._uu_expanded_device
+            name = str(device.get("alias") or device.get("name") or "未知设备")
+            raw_addr = format_host_port(str(device.get("host") or ""), int(device.get("port") or DEFAULT_PORT))
+            masked_addr = mask_address(raw_addr)
+            last_time = self._format_time_text(device.get("last_time"))
+            online = self._device_online(device)
+            card = self._uu_card(body)
+            card.pack(fill="x", padx=26, pady=4)
+            row = tk.Frame(card, bg="#FFFFFF", cursor="hand2")
+            row.pack(fill="x", padx=14, pady=10)
+            left = tk.Frame(row, bg="#FFFFFF")
+            left.pack(side="left", fill="x", expand=True)
+            title_row = tk.Frame(left, bg="#FFFFFF")
+            title_row.pack(anchor="w")
+            icon = tk.Label(title_row, text="▣", fg="#0A84FF", bg="#FFFFFF", font=T.font(11))
+            icon.pack(side="left", padx=(0, 6))
+            T.make_label(title_row, name, size=10, weight="bold", fg="#111827", bg="#FFFFFF").pack(side="left")
+            status_text = "在线" if online else "离线"
+            status_color = "#16A34A" if online else "#9AA3B2"
+            status_bg = "#EAF8EF" if online else "#F2F4F7"
+            tk.Label(title_row, text=status_text, fg=status_color, bg=status_bg, font=T.font(8, "bold"), padx=6, pady=1).pack(side="left", padx=(8, 0))
+            info_text = f"{masked_addr}  ·  最近连接 {last_time}"
+            T.make_label(left, info_text, size=8, fg="#7C8494", bg="#FFFFFF").pack(anchor="w", pady=(3, 0))
+            arrow = tk.Label(row, text="收起" if expanded else "展开", fg="#0A84FF", bg="#FFFFFF", font=T.font(9, "bold"), width=4, cursor="hand2")
+            arrow.pack(side="right")
+            def toggle(_e=None, k=key):
+                self._uu_expanded_device = None if self._uu_expanded_device == k else k
+                self._uu_rebuild_page("devices")
+            for w in (card, row, left, title_row, icon, arrow):
+                w.bind("<Button-1>", toggle)
+            if not expanded:
+                continue
+            detail = tk.Frame(card, bg="#F8FAFC")
+            detail.pack(fill="x", padx=10, pady=(0, 10))
+            addr_row = tk.Frame(detail, bg="#F8FAFC")
+            addr_row.pack(fill="x", padx=10, pady=(8, 2))
+            T.make_label(addr_row, "地址", size=8, fg="#7C8494", bg="#F8FAFC").pack(side="left")
+            addr_label = tk.Label(addr_row, text=masked_addr, fg="#111827", bg="#F8FAFC", font=T.font(10, "bold"))
+            addr_label.pack(side="left", padx=(8, 4))
+            shown = {"v": False}
+            def toggle_addr(lbl=addr_label, raw=raw_addr, st=shown):
+                st["v"] = not st["v"]
+                lbl.configure(text=raw if st["v"] else mask_address(raw))
+            self._uu_flat_button(addr_row, "显示", toggle_addr, fg="#0A84FF", bg="#F8FAFC", hover="#EEF2F8", padx=4, pady=0).pack(side="left")
+            def copy_addr(raw=raw_addr):
+                try:
+                    self.root.clipboard_clear()
+                    self.root.clipboard_append(raw)
+                    self.root.update_idletasks()
+                except Exception:
+                    pass
+                self._set_connect_status("完整地址已复制到剪贴板。", T.GREEN)
+            self._uu_flat_button(addr_row, "复制", copy_addr, fg="#0A84FF", bg="#F8FAFC", hover="#EEF2F8", padx=4, pady=0).pack(side="left")
+            meta = f"端口 {int(device.get('port') or DEFAULT_PORT)}   ·   最近连接 {last_time}   ·   已连接 {int(device.get('connect_count') or 0)} 次"
+            T.make_label(detail, meta, size=8, fg="#7C8494", bg="#F8FAFC").pack(anchor="w", padx=10, pady=(4, 6))
+            act = tk.Frame(detail, bg="#F8FAFC")
+            act.pack(fill="x", padx=10, pady=(0, 8))
+            for label_text, cb in (
+                ("进入桌面", lambda d=device: self._uu_connect_device(d, "control")),
+                ("仅观看", lambda d=device: self._uu_connect_device(d, "view")),
+                ("文件传输", lambda d=device: self._uu_connect_device(d, "control")),
+                ("终端", lambda d=device: self._uu_connect_device(d, "control")),
+                ("电源", lambda d=device: self._uu_device_power(d)),
+            ):
+                T.make_button(act, label_text, cb, kind="secondary", small=True).pack(side="left", padx=(0, 6), pady=2)
+            T.make_button(act, "删除记录", lambda d=device: self._uu_delete_device(d), kind="ghost", small=True).pack(side="right", padx=(6, 0), pady=2)
 
-        actions = tk.Frame(card, bg="#FFFFFF")
-        actions.pack(fill="x", padx=8, pady=8)
-        actions.grid_columnconfigure(0, weight=1)
-        actions.grid_columnconfigure(1, weight=1)
-        actions.grid_columnconfigure(2, weight=1)
-        actions.grid_columnconfigure(3, weight=1)
-        entries = [
-            ("▣", "文件传输", self._on_open_receive_folder),
-            ("◉", "观看模式", self._uu_watch_mode),
-            ("▤", "终端", self._open_host_terminal),
-            ("⇄", "端口映射", lambda: self._open_host_settings()),
-        ]
-        for i, (icon, text, command) in enumerate(entries):
-            item = tk.Frame(actions, bg="#FFFFFF", cursor="hand2")
-            item.grid(row=0, column=i, sticky="ew", padx=2)
-            icon_label = tk.Label(item, text=icon, fg="#6B7280", bg="#FFFFFF", font=T.font(12))
-            icon_label.pack(pady=(4, 0))
-            text_label = tk.Label(item, text=text, fg="#4B5563", bg="#FFFFFF", font=T.font(9))
-            text_label.pack(pady=(2, 4))
-            for widget in (item, icon_label, text_label):
-                widget.bind("<Button-1>", lambda _e, c=command: c())
-                widget.bind("<Enter>", lambda _e, it=item, il=icon_label, tl=text_label: self._uu_action_hover(it, il, tl, True))
-                widget.bind("<Leave>", lambda _e, it=item, il=icon_label, tl=text_label: self._uu_action_hover(it, il, tl, False))
+    def _uu_draw_empty_devices(self, canvas: tk.Canvas) -> None:
+        canvas.delete("all")
+        canvas.create_rectangle(160, 54, 330, 154, outline="#A8CCFF", width=2, fill="#F2F8FF")
+        canvas.create_rectangle(183, 76, 307, 132, outline="#8DC4FF", width=2, fill="#DFEEFF")
+        canvas.create_rectangle(197, 88, 239, 120, fill="#BFDDFF", outline="")
+        canvas.create_line(258, 88, 294, 88, fill="#8DC4FF", width=5)
+        canvas.create_line(258, 102, 288, 102, fill="#8DC4FF", width=5)
+        canvas.create_line(258, 116, 280, 116, fill="#8DC4FF", width=5)
+        canvas.create_oval(286, 126, 314, 154, fill="#0A84FF", outline="")
+        canvas.create_line(300, 134, 300, 146, fill="#FFFFFF", width=3)
+        canvas.create_line(294, 140, 306, 140, fill="#FFFFFF", width=3)
 
-        T.make_label(body, "快速启动", size=11, weight="bold", fg="#111827", bg="#F5F6F8").pack(anchor="w", padx=26, pady=(6, 8))
-        quick = self._uu_card(body)
-        quick.pack(fill="x", padx=26, pady=(0, 18))
-        plus = tk.Frame(quick, bg="#FFFFFF", height=150)
-        plus.pack(fill="x")
-        add = tk.Label(plus, text="＋", fg="#6B7280", bg="#FFFFFF", font=T.font(20), cursor="hand2")
-        add.pack(pady=(38, 0))
-        add_text = tk.Label(plus, text="添加", fg="#7C8494", bg="#FFFFFF", font=T.font(9), cursor="hand2")
-        add_text.pack()
-        for widget in (plus, add, add_text):
-            widget.bind("<Button-1>", lambda _e: self._uu_show_page("all"))
+    def _uu_scan_lan(self) -> None:
+        if self._manual_scanning:
+            return
+        self._manual_scanning = True
+        try:
+            if hasattr(self, "_uu_scan_status"):
+                self._uu_scan_status.configure(text="正在扫描局域网…", fg=T.ACCENT)
+            if hasattr(self, "_uu_scan_btn"):
+                self._uu_scan_btn.configure(state="disabled")
+        except tk.TclError:
+            pass
+        def worker():
+            try:
+                hosts = discover_hosts(timeout=1.5)
+            except Exception:
+                hosts = []
+            self._manual_scan_queue.put(hosts)
+        threading.Thread(target=worker, name="LanDeskManualScan", daemon=True).start()
+
+    def _uu_apply_scan_result(self, hosts: list[dict]) -> None:
+        self._manual_scanning = False
+        self._discovered = hosts
+        self._uu_last_scan_time = time.time()
+        if hasattr(self, "_uu_scan_btn"):
+            try:
+                self._uu_scan_btn.configure(state="normal")
+            except tk.TclError:
+                pass
+        if hasattr(self, "_uu_scan_status"):
+            try:
+                self._uu_scan_status.configure(text=f"共发现 {len(hosts)} 台设备 · 最近扫描 {time.strftime('%H:%M:%S')}", fg=T.MUTED)
+            except tk.TclError:
+                pass
+        if hasattr(self, "_uu_scan_results") and hasattr(self, "_uu_scan_results_frame"):
+            frame = self._uu_scan_results_frame
+            for child in list(frame.winfo_children()):
+                try:
+                    child.destroy()
+                except tk.TclError:
+                    pass
+            if not hosts:
+                T.make_label(frame, "未发现在线设备，请确认同一局域网、被控端已开启并允许远程控制。", size=9, fg="#7C8494", bg="#FFFFFF").pack(anchor="w", padx=8, pady=12)
+                return
+            for host in hosts:
+                self._uu_add_scan_row(frame, host)
+
+    def _uu_add_scan_row(self, parent: tk.Frame, host: dict) -> None:
+        name = str(host.get("name") or "未知设备")
+        ip = str(host.get("ip") or "")
+        port = int(host.get("port") or DEFAULT_PORT)
+        raw = format_host_port(ip, port)
+        masked = mask_address(raw)
+        allow = bool(host.get("allow_control", True))
+        row = tk.Frame(parent, bg="#FFFFFF", cursor="hand2")
+        row.pack(fill="x", padx=8, pady=2)
+        left = tk.Frame(row, bg="#FFFFFF")
+        left.pack(side="left", fill="x", expand=True)
+        T.make_label(left, f"{name}  ·  端口 {port}  ·  {'可控制' if allow else '仅观看'}", size=9, weight="bold", fg="#111827", bg="#FFFFFF").pack(anchor="w")
+        addr_row = tk.Frame(left, bg="#FFFFFF")
+        addr_row.pack(anchor="w")
+        lbl = tk.Label(addr_row, text=masked, fg="#4B5563", bg="#FFFFFF", font=T.font(8))
+        lbl.pack(side="left")
+        st = {"v": False}
+        def toggle(lbl=lbl, raw=raw, st=st):
+            st["v"] = not st["v"]
+            lbl.configure(text=raw if st["v"] else mask_address(raw))
+        self._uu_flat_button(addr_row, "显示", toggle, fg="#0A84FF", bg="#FFFFFF", hover="#F3F4F6", padx=3, pady=0).pack(side="left", padx=(6, 0))
+        def copy(raw=raw):
+            try:
+                self.root.clipboard_clear(); self.root.clipboard_append(raw); self.root.update_idletasks()
+            except Exception:
+                pass
+            self._set_connect_status("完整地址已复制到剪贴板。", T.GREEN)
+        self._uu_flat_button(addr_row, "复制", copy, fg="#0A84FF", bg="#FFFFFF", hover="#F3F4F6", padx=3, pady=0).pack(side="left")
+        def connect(_e=None, ip=ip, port=port, allow=allow):
+            self.connect_to(ip, port, "control" if allow else "view")
+        for w in (row, left, lbl):
+            w.bind("<Double-Button-1>", connect)
+        T.make_button(row, "连接", connect, kind="secondary", small=True).pack(side="right")
 
     def _uu_action_hover(self, item, icon_label, text_label, active: bool) -> None:
         bg = "#F5F8FF" if active else "#FFFFFF"
@@ -1029,35 +1375,140 @@ class LanDeskApp:
             self.viewer.set_mode("view") if hasattr(self.viewer, "set_mode") else None
         self._set_connect_status("已切换到观看模式。", T.MUTED)
 
+    def _uu_addr_row(self, parent: tk.Frame, title: str, raw: str, bg: str = "#FFFFFF") -> None:
+        row = tk.Frame(parent, bg=bg)
+        row.pack(fill="x", padx=16, pady=(4, 0))
+        T.make_label(row, title, size=9, fg="#7C8494", bg=bg, width=10, anchor="w").pack(side="left")
+        masked = mask_address(raw)
+        lbl = tk.Label(row, text=masked, fg="#111827", bg=bg, font=T.font(10, "bold"))
+        lbl.pack(side="left", padx=(8, 4))
+        st = {"shown": False}
+        def toggle(lbl=lbl, raw=raw, st=st):
+            st["shown"] = not st["shown"]
+            lbl.configure(text=raw if st["shown"] else mask_address(raw))
+        self._uu_flat_button(row, "显示", toggle, fg="#0A84FF", bg=bg, hover="#F3F4F6", padx=4, pady=0).pack(side="left")
+        def copy(raw=raw):
+            try:
+                self.root.clipboard_clear(); self.root.clipboard_append(raw); self.root.update_idletasks()
+            except Exception:
+                pass
+            self._set_connect_status("完整地址已复制到剪贴板。", T.GREEN)
+        self._uu_flat_button(row, "复制", copy, fg="#0A84FF", bg=bg, hover="#F3F4F6", padx=4, pady=0).pack(side="left")
+
+    def _uu_guide_canvas(self, parent: tk.Frame) -> None:
+        c = tk.Canvas(parent, height=92, bg="#FFFFFF", highlightthickness=0)
+        c.pack(fill="x", padx=12, pady=(6, 2))
+        labels = ["开启允许远控", "查看地址/密码", "输入地址连接", "扫描并双击"]
+        for i in range(4):
+            x = 20 + i * 155
+            c.create_oval(x, 6, x + 28, 34, fill="#0A84FF", outline="")
+            c.create_text(x + 14, 20, text=str(i + 1), fill="#FFFFFF", font=T.font(9, "bold"))
+            bx, by = x + 38, 4
+            c.create_rectangle(bx, by, bx + 66, by + 44, outline="#BFDBFE", width=2, fill="#F0F7FF")
+            if i == 0:
+                c.create_oval(bx + 23, by + 10, bx + 43, by + 30, outline="#2563EB", width=3)
+                c.create_line(bx + 33, by + 8, bx + 33, by + 20, fill="#2563EB", width=3)
+            elif i == 1:
+                c.create_rectangle(bx + 14, by + 9, bx + 52, by + 30, outline="#2563EB", width=2, fill="#FFFFFF")
+                c.create_line(bx + 33, by + 33, bx + 33, by + 37, fill="#2563EB", width=2)
+                c.create_line(bx + 24, by + 37, bx + 42, by + 37, fill="#2563EB", width=2)
+            elif i == 2:
+                c.create_rectangle(bx + 10, by + 12, bx + 56, by + 32, outline="#2563EB", width=2, fill="#FFFFFF")
+                for r in range(2):
+                    for col in range(4):
+                        c.create_rectangle(bx + 15 + col * 9, by + 16 + r * 7, bx + 21 + col * 9, by + 21 + r * 7, fill="#93C5FD", outline="")
+            else:
+                c.create_oval(bx + 19, by + 8, bx + 41, by + 30, outline="#2563EB", width=3)
+                c.create_line(bx + 38, by + 27, bx + 50, by + 37, fill="#2563EB", width=3)
+            c.create_text(x, 60, text=labels[i], anchor="w", fill="#4B5563", font=T.font(8, "bold"))
+            if i < 3:
+                c.create_line(x + 106, 26, x + 145, 26, fill="#A8CCFF", width=2, arrow=tk.LAST)
+        c.configure(scrollregion=(0, 0, 660, 84))
+
     def _build_uu_all_devices(self, page: tk.Frame) -> None:
         wrap = T.ScrollableFrame(page, bg="#F5F6F8")
         wrap.pack(fill="both", expand=True)
         body = wrap.body
         self._uu_page_title(body, "全部设备")
-        banner = self._uu_card(body)
-        banner.pack(fill="x", padx=26, pady=(0, 10))
-        inner = tk.Frame(banner, bg="#FFFFFF")
-        inner.pack(fill="x", padx=16, pady=12)
-        tk.Label(inner, text="ⓘ", fg="#0A84FF", bg="#FFFFFF", font=T.font(14)).pack(side="left", anchor="n", padx=(0, 10))
-        col = tk.Frame(inner, bg="#FFFFFF")
-        col.pack(side="left", fill="x", expand=True)
-        T.make_label(col, "添加你的其他设备", size=10, weight="bold", fg="#111827", bg="#FFFFFF").pack(anchor="w")
-        T.make_label(col, "在另一台设备打开蓝桌 LanDesk，输入本机 IP 地址和端口即可直连，无需注册账号。", size=8, fg="#7C8494", bg="#FFFFFF").pack(anchor="w", pady=(3, 6))
-        T.make_button(col, "如何添加设备", lambda: self._set_connect_status("输入对方电脑的 IP 和端口，点击“连接”即可。", T.MUTED), kind="secondary", small=True).pack(anchor="w")
 
-        T.make_label(body, "▾  电脑", size=10, weight="bold", fg="#111827", bg="#F5F6F8").pack(anchor="w", padx=28, pady=(8, 6))
-        rows = [("▦", self._uu_device, "本机", self._uu_local_ip)]
+        local = self._uu_card(body)
+        local.pack(fill="x", padx=26, pady=(0, 10))
+        T.make_label(local, "本机地址", size=11, weight="bold", fg="#111827", bg="#FFFFFF").pack(anchor="w", padx=16, pady=(12, 2))
+        T.make_label(local, "把本机地址发给对方，或在另一台设备输入该地址。地址默认隐藏，点“显示”查看完整地址，点“复制”复制完整地址。", size=8, fg="#7C8494", bg="#FFFFFF", wraplength=900, justify="left").pack(anchor="w", padx=16, pady=(0, 4))
+        port = int(self.cfg.get("port", DEFAULT_PORT))
+        ipv4_raw = format_host_port(self._uu_local_ip, port)
+        self._uu_addr_row(local, "局域网 IPv4", ipv4_raw)
+        if E.SUPPORTS_PUBLIC_IPV6:
+            v6 = self._uu_ipv6_list()
+            if v6:
+                self._uu_addr_row(local, "公网 IPv6", format_host_port(v6[0], port))
+            else:
+                T.make_label(local, "公网 IPv6", size=9, fg="#7C8494", bg="#FFFFFF", width=10, anchor="w").pack(anchor="w", padx=16, pady=(4, 0))
+                T.make_label(local, "未检测到公网 IPv6 地址", size=9, fg="#9AA3B2", bg="#FFFFFF").pack(anchor="w", padx=48, pady=(0, 0))
+        T.make_label(local, "", size=2, bg="#FFFFFF").pack()
+
+        guide = self._uu_card(body)
+        guide.pack(fill="x", padx=26, pady=(0, 10))
+        ghead = tk.Frame(guide, bg="#FFFFFF")
+        ghead.pack(fill="x", padx=16, pady=(10, 0))
+        T.make_label(ghead, "如何添加设备", size=11, weight="bold", fg="#111827", bg="#FFFFFF").pack(side="left")
+        guide_open = {"v": True}
+        guide_body = tk.Frame(guide, bg="#FFFFFF")
+        def toggle_guide():
+            guide_open["v"] = not guide_open["v"]
+            if guide_open["v"]:
+                guide_body.pack(fill="x")
+                guide_btn.configure(text="收起")
+            else:
+                guide_body.pack_forget()
+                guide_btn.configure(text="展开")
+        guide_btn = T.make_button(ghead, "收起", toggle_guide, kind="secondary", small=True)
+        guide_btn.pack(side="right")
+        guide_body.pack(fill="x", pady=(0, 8))
+        self._uu_guide_canvas(guide_body)
+        steps = [
+            "① 被控端打开蓝桌，在“开始协助”页开启“允许他人远程协助”。",
+            "② 被控端查看本机地址（IPv4 / IPv6 或 landesk:// 链接）与访问密码。",
+            "③ 主控端输入地址:端口，或粘贴 landesk:// 链接，点击“连接”。",
+            "④ 同一局域网可点“扫描局域网”自动发现并双击连接；地址默认掩码，可通过“显示/复制”查看完整地址。",
+        ]
+        for line in steps:
+            T.make_label(guide_body, line, size=9, fg="#4B5563", bg="#FFFFFF", wraplength=950, justify="left").pack(anchor="w", padx=16, pady=1)
+
+        scan = self._uu_card(body)
+        scan.pack(fill="x", padx=26, pady=(0, 12))
+        shead = tk.Frame(scan, bg="#FFFFFF")
+        shead.pack(fill="x", padx=16, pady=(12, 2))
+        T.make_label(shead, "局域网设备扫描", size=11, weight="bold", fg="#111827", bg="#FFFFFF").pack(side="left")
+        self._uu_scan_btn = T.make_button(shead, "扫描局域网", self._uu_scan_lan, kind="primary", small=True)
+        self._uu_scan_btn.pack(side="right")
+        self._uu_scan_status = T.make_label(scan, "尚未扫描。点击“扫描局域网”查找同一局域网内已开启被控的电脑。", size=8, fg="#7C8494", bg="#FFFFFF")
+        self._uu_scan_status.pack(anchor="w", padx=16, pady=(0, 4))
+        results_outer = tk.Frame(scan, bg="#FFFFFF")
+        results_outer.pack(fill="x", padx=10, pady=(2, 10))
+        scan_canvas = tk.Canvas(results_outer, height=210, bg="#FFFFFF", highlightthickness=0)
+        scan_scroll = tk.Scrollbar(results_outer, orient="vertical", command=scan_canvas.yview)
+        scan_canvas.configure(yscrollcommand=scan_scroll.set)
+        scan_scroll.pack(side="right", fill="y")
+        scan_canvas.pack(side="left", fill="both", expand=True)
+        inner = tk.Frame(scan_canvas, bg="#FFFFFF")
+        win_id = scan_canvas.create_window((0, 0), window=inner, anchor="nw")
+        def on_inner(_e=None):
+            scan_canvas.configure(scrollregion=scan_canvas.bbox("all"))
+        def on_canvas(event):
+            scan_canvas.itemconfigure(win_id, width=event.width)
+        inner.bind("<Configure>", on_inner)
+        scan_canvas.bind("<Configure>", on_canvas)
+        self._uu_scan_results = scan_canvas
+        self._uu_scan_results_frame = inner
+        T.make_label(inner, "扫描结果会显示在这里，设备较多时可在框内滚动。", size=9, fg="#7C8494", bg="#FFFFFF").pack(anchor="w", padx=8, pady=12)
         if self._uu_demo:
-            rows.append(("▦", "DESKTOP-DEMO02", "在线", "192.168.1.21"))
-        for row in self._discovered[:4]:
-            name = str(row.get("name") or row.get("host") or "未知设备")
-            rows.append(("▦", name, "在线", row.get("host") or ""))
-        for icon, name, tag, address in rows:
-            self._uu_device_row(body, icon, name, tag, address)
-        T.make_label(body, "▾  手机 / 平板", size=10, weight="bold", fg="#111827", bg="#F5F6F8").pack(anchor="w", padx=28, pady=(14, 6))
-        empty = self._uu_card(body)
-        empty.pack(fill="x", padx=26, pady=(0, 10))
-        T.make_label(empty, "暂未发现手机或平板设备", size=9, fg="#7C8494", bg="#FFFFFF").pack(anchor="w", padx=16, pady=14)
+            demo_hosts = [
+                {"name": "DESKTOP-DEMO01", "ip": "192.168.1.20", "port": 8765, "allow_control": True},
+                {"name": "DESKTOP-DEMO02", "ip": "192.168.1.21", "port": 8765, "allow_control": True},
+                {"name": "DESKTOP-DEMO03", "ip": "192.168.1.22", "port": 8765, "allow_control": False},
+            ]
+            self.root.after(0, lambda: self._uu_apply_scan_result(demo_hosts))
 
         manual = self._uu_card(body)
         manual.pack(fill="x", padx=26, pady=(4, 18))
@@ -1072,7 +1523,8 @@ class LanDeskApp:
         port_entry.pack(side="left", padx=(8, 8), ipady=4)
         T.make_button(form, "粘贴", self._on_paste_addr, kind="secondary", small=True).pack(side="left", padx=(0, 6))
         T.make_button(form, "连接", self._on_connect, kind="primary", small=True).pack(side="left")
-        T.make_button(form, "收藏", self._on_toggle_favorite, kind="ghost", small=True).pack(side="left", padx=(6, 0))
+        if not self._saved_devices():
+            T.make_label(body, "把常连的电脑保存到“我的设备”，下次打开可直接展开进入桌面。", size=8, fg="#9AA3B2", bg="#F5F6F8").pack(anchor="w", padx=28, pady=(0, 18))
 
     def _uu_device_row(self, parent: tk.Frame, icon: str, name: str, tag: str, address) -> None:
         card = self._uu_card(parent)
@@ -1113,8 +1565,58 @@ class LanDeskApp:
             for widget in (card, inner):
                 widget.bind("<Button-1>", lambda _e: choose())
 
+    def _uu_ipv6_list(self) -> list[str]:
+        if self._uu_demo:
+            return ["240e:3b:2f00:1234:5678:9abc:def0:1"]
+        try:
+            return [ip for ip in get_local_ipv6() if self._is_public_ipv6(ip)]
+        except Exception:
+            return []
+
+    def _uu_password_policy_tick(self) -> None:
+        if self._closing:
+            return
+        try:
+            if ensure_password(self.cfg):
+                save_config(self.cfg)
+                if self.server is not None:
+                    self.server.set_password(str(self.cfg.get("password") or ""))
+                self._uu_refresh_password_label()
+                self._schedule_password_clock()
+        except Exception:
+            pass
+        try:
+            self.root.after(30000, self._uu_password_policy_tick)
+        except tk.TclError:
+            pass
+
+    def _schedule_password_clock(self) -> None:
+        try:
+            if getattr(self, "_password_clock_after", None):
+                self.root.after_cancel(self._password_clock_after)
+        except Exception:
+            pass
+        next_ts = float(self.cfg.get("password_updated") or 0) + 3600
+        delay = 3600
+        policy = str(self.cfg.get("password_policy") or "disconnect")
+        if policy in ("12h", "24h"):
+            delay = 12 * 3600 if policy == "12h" else 24 * 3600
+            next_ts = float(self.cfg.get("password_updated") or 0) + delay
+        elif policy == "hourly":
+            delay = 3600
+            next_ts = float(self.cfg.get("password_updated") or 0) + delay
+        else:
+            return
+        ms = max(1000, int((next_ts - time.time()) * 1000))
+        try:
+            self._password_clock_after = self.root.after(ms, self._uu_password_policy_tick)
+        except Exception:
+            pass
+
     def _uu_password_text(self) -> str:
         code = str(self.cfg.get("password") or "")
+        if not bool(self.cfg.get("password_enabled")):
+            return "未开启"
         if not code:
             return "未设置"
         if not self._uu_password_visible:
@@ -1124,39 +1626,113 @@ class LanDeskApp:
     def _uu_refresh_password_label(self) -> None:
         if hasattr(self, "_uu_password_value"):
             self._uu_password_value.configure(text=self._uu_password_text())
+        try:
+            if hasattr(self, "_uu_password_enabled"):
+                self._uu_password_enabled.set(bool(self.cfg.get("password_enabled")))
+            if hasattr(self, "_uu_password_policy_var"):
+                self._uu_password_policy_var.set(POLICY_LABELS.get(str(self.cfg.get("password_policy") or "disconnect"), POLICY_LABELS["disconnect"]))
+            if hasattr(self, "_uu_password_mode_label"):
+                mode_name = "自定义密码" if str(self.cfg.get("password_mode") or "random") == "custom" else "随机密码"
+                self._uu_password_mode_label.configure(text=mode_name)
+        except tk.TclError:
+            pass
 
     def _uu_toggle_password(self) -> None:
         self._uu_password_visible = not self._uu_password_visible
         self._uu_refresh_password_label()
 
-    def _uu_refresh_code(self) -> None:
-        code = "".join(str(int.from_bytes(os.urandom(1), "big") % 10) for _ in range(6))
-        self.cfg["password"] = code
+    def _uu_toggle_password_enabled(self) -> None:
+        enabled = bool(self._uu_password_enabled.get())
+        self.cfg["password_enabled"] = enabled
+        if enabled:
+            custom = str(self.cfg.get("password_custom") or "").strip()
+            if str(self.cfg.get("password_mode") or "random") == "custom" and custom:
+                self.cfg["password"] = custom
+            else:
+                ensure_password(self.cfg, force=True)
+            self._schedule_password_clock()
+        else:
+            self.cfg["password"] = ""
         save_config(self.cfg)
-        try:
-            if self.server is not None:
-                self.server.set_password(code)
-        except Exception:
-            pass
+        if self.server is not None:
+            self.server.set_password(str(self.cfg.get("password") or ""))
+        self._uu_password_visible = False
+        self._uu_refresh_password_label()
+        self._set_connect_status("访问密码已开启。" if enabled else "访问密码已关闭，局域网内可直接连接。", T.GREEN if enabled else T.MUTED)
+
+    def _uu_refresh_code(self) -> None:
+        if str(self.cfg.get("password_mode") or "random") == "custom":
+            self._set_connect_status("当前为自定义密码，不会自动刷新。", T.AMBER)
+            return
+        if not bool(self.cfg.get("password_enabled")):
+            self._uu_password_enabled.set(True)
+            self._uu_toggle_password_enabled()
+            return
+        ensure_password(self.cfg, force=True)
+        save_config(self.cfg)
+        if self.server is not None:
+            self.server.set_password(str(self.cfg.get("password") or ""))
         self._uu_password_visible = True
         self._uu_refresh_password_label()
-        self._set_connect_status("已生成新的访问密码。", T.ACCENT)
+        self._schedule_password_clock()
+        self._set_connect_status("已生成新的访问密码，旧密码立即失效。", T.ACCENT)
+
+    def _uu_on_password_policy_change(self, _value=None) -> None:
+        label = self._uu_password_policy_var.get()
+        policy = next((k for k, v in POLICY_LABELS.items() if v == label), "disconnect")
+        self.cfg["password_policy"] = policy
+        if bool(self.cfg.get("password_enabled")) and str(self.cfg.get("password_mode") or "random") == "random":
+            self.cfg["password_updated"] = time.time()
+            if not self.cfg.get("password"):
+                ensure_password(self.cfg, force=True)
+        save_config(self.cfg)
+        if self.server is not None:
+            self.server.set_password(str(self.cfg.get("password") or ""))
+        self._uu_refresh_password_label()
+        self._schedule_password_clock()
+
+    def _uu_custom_password(self) -> None:
+        current = str(self.cfg.get("password") or "")
+        value = simpledialog.askstring("自定义密码", "请输入访问密码（4–32 位，建议字母和数字混合）：", initialvalue=current, parent=self.root)
+        if value is None:
+            return
+        value = value.strip()
+        if len(value) < 4 or len(value) > 32:
+            messagebox.showwarning("密码长度不符", "访问密码长度需为 4–32 位。", parent=self.root)
+            return
+        self.cfg["password_enabled"] = True
+        self.cfg["password_mode"] = "custom"
+        self.cfg["password_custom"] = value
+        self.cfg["password"] = value
+        self.cfg["password_updated"] = time.time()
+        save_config(self.cfg)
+        if self.server is not None:
+            self.server.set_password(value)
+        self._uu_password_visible = True
+        self._uu_refresh_password_label()
+        self._set_connect_status("已保存自定义访问密码。", T.GREEN)
+
+    def _uu_share_address(self) -> str:
+        host = str(self._uu_local_ip or self.host_name)
+        if E.SUPPORTS_PUBLIC_IPV6:
+            v6 = self._uu_ipv6_list()
+            if v6:
+                host = v6[0]
+        port = int(self.cfg.get("port", DEFAULT_PORT))
+        return format_host_port(host, port)
 
     def _uu_copy_share(self) -> None:
-        host = str(self._uu_local_ip or self.host_name)
-        port = int(self.cfg.get("port", DEFAULT_PORT))
+        address = self._uu_share_address()
         password = str(self.cfg.get("password") or "")
-        try:
-            uri = make_connection_uri(host, port, password, bool(self.cfg.get("tls")))
-        except Exception:
-            uri = f"{host}:{port}"
+        enabled = bool(self.cfg.get("password_enabled"))
+        text = share_text(address, password, enabled)
         try:
             self.root.clipboard_clear()
-            self.root.clipboard_append(uri)
+            self.root.clipboard_append(text)
             self.root.update_idletasks()
         except Exception:
             pass
-        self._set_connect_status("连接信息已复制到剪贴板。", T.GREEN)
+        self._set_connect_status("已复制完整地址" + ("和访问密码。" if enabled and password else "。"), T.GREEN)
 
     def _build_uu_assist(self, page: tk.Frame) -> None:
         wrap = T.ScrollableFrame(page, bg="#F5F6F8")
@@ -1188,17 +1764,37 @@ class LanDeskApp:
         self._uu_assist_ip_label.pack(side="left")
         self._uu_flat_button(idrow, "显示", self._uu_toggle_assist_ip, fg="#0A84FF", bg="#FFFFFF", hover="#F3F4F6", padx=4, pady=0).pack(side="left", padx=(8, 0))
         self._uu_flat_button(idrow, "复制", self._uu_copy_assist_ip, fg="#0A84FF", bg="#FFFFFF", hover="#F3F4F6", padx=4, pady=0).pack(side="left")
-        T.make_label(info, "访问密码", size=9, fg="#7C8494", bg="#FFFFFF").grid(row=0, column=1, sticky="w", padx=(28, 0))
-        T.make_label(info, "连接时填写", size=9, fg="#111827", bg="#FFFFFF").grid(row=1, column=1, sticky="w", padx=(28, 0))
-        pwrow = tk.Frame(info, bg="#FFFFFF")
-        pwrow.grid(row=1, column=2, sticky="e", padx=(8, 0))
-        self._uu_password_value = tk.Label(pwrow, text=self._uu_password_text(), fg="#111827", bg="#FFFFFF", font=T.font(10, "bold"))
+        pwd = tk.Frame(card, bg="#FFFFFF")
+        pwd.pack(fill="x", padx=16, pady=(0, 12))
+        phead = tk.Frame(pwd, bg="#FFFFFF")
+        phead.pack(fill="x")
+        T.make_label(phead, "访问密码", size=10, weight="bold", fg="#111827", bg="#FFFFFF").pack(side="left")
+        T.make_label(phead, "允许使用访问密码", size=9, fg="#7C8494", bg="#FFFFFF").pack(side="right", padx=(0, 8))
+        self._uu_password_enabled = tk.BooleanVar(value=bool(self.cfg.get("password_enabled")))
+        try:
+            T.ToggleSwitch(phead, self._uu_password_enabled, command=self._uu_toggle_password_enabled, bg="#FFFFFF").pack(side="right")
+        except Exception:
+            pass
+        prow = tk.Frame(pwd, bg="#FFFFFF")
+        prow.pack(fill="x", pady=(8, 0))
+        self._uu_password_value = tk.Label(prow, text=self._uu_password_text(), fg="#111827", bg="#FFFFFF", font=T.font(12, "bold"))
         self._uu_password_value.pack(side="left")
-        eye = self._uu_flat_button(pwrow, "◉", self._uu_toggle_password, fg="#6B7280", bg="#FFFFFF", hover="#F3F4F6", padx=4, pady=0)
-        eye.pack(side="left", padx=(4, 2))
-        refresh = self._uu_flat_button(pwrow, "↻", self._uu_refresh_code, fg="#6B7280", bg="#FFFFFF", hover="#F3F4F6", padx=4, pady=0)
-        refresh.pack(side="left")
-        T.make_button(pwrow, "复制并分享", self._uu_copy_share, kind="secondary", small=True).pack(side="left", padx=(8, 0))
+        self._uu_flat_button(prow, "显示", self._uu_toggle_password, fg="#0A84FF", bg="#FFFFFF", hover="#F3F4F6", padx=4, pady=0).pack(side="left", padx=(8, 0))
+        self._uu_flat_button(prow, "刷新", self._uu_refresh_code, fg="#0A84FF", bg="#FFFFFF", hover="#F3F4F6", padx=4, pady=0).pack(side="left", padx=(2, 0))
+        T.make_button(prow, "自定义密码", self._uu_custom_password, kind="secondary", small=True).pack(side="left", padx=(8, 0))
+        self._uu_password_mode_label = tk.Label(prow, text="自定义密码" if str(self.cfg.get("password_mode") or "random") == "custom" else "随机密码", fg="#7C8494", bg="#FFFFFF", font=T.font(8))
+        self._uu_password_mode_label.pack(side="left", padx=(8, 0))
+        policy_row = tk.Frame(pwd, bg="#FFFFFF")
+        policy_row.pack(fill="x", pady=(8, 0))
+        T.make_label(policy_row, "随机密码刷新策略", size=9, fg="#7C8494", bg="#FFFFFF").pack(side="left")
+        self._uu_password_policy_var = tk.StringVar(value=POLICY_LABELS.get(str(self.cfg.get("password_policy") or "disconnect"), POLICY_LABELS["disconnect"]))
+        policy_menu = tk.OptionMenu(policy_row, self._uu_password_policy_var, *POLICY_LABELS.values(), command=self._uu_on_password_policy_change)
+        policy_menu.configure(bg="#F3F4F6", fg="#1C1C1E", activebackground="#E5E7EB", relief="flat", highlightthickness=0, font=T.font(9))
+        policy_menu.pack(side="right")
+        share_row = tk.Frame(pwd, bg="#FFFFFF")
+        share_row.pack(fill="x", pady=(8, 0))
+        T.make_label(share_row, "复制内容始终包含完整地址" + ("与访问密码" if bool(self.cfg.get("password_enabled")) else ""), size=8, fg="#7C8494", bg="#FFFFFF").pack(side="left")
+        T.make_button(share_row, "复制并分享", self._uu_copy_share, kind="primary", small=True).pack(side="right")
         if E.SUPPORTS_PUBLIC_IPV6:
             v6raw = "240e:3b:2f00:1234:5678:9abc:def0:1" if self._uu_demo else next(
                 (ip for ip in get_local_ipv6() if self._is_public_ipv6(ip)), ""
@@ -1290,32 +1886,108 @@ class LanDeskApp:
             pass
         self._set_connect_status("本机地址已复制到剪贴板。", T.GREEN)
 
-    def _build_uu_favorites(self, page: tk.Frame) -> None:
+    def _build_uu_history(self, page: tk.Frame) -> None:
         wrap = T.ScrollableFrame(page, bg="#F5F6F8")
         wrap.pack(fill="both", expand=True)
         body = wrap.body
         head = tk.Frame(body, bg="#F5F6F8")
         head.pack(fill="x", padx=26, pady=(20, 10))
-        T.make_label(head, "收藏设备", size=16, weight="bold", fg="#111827", bg="#F5F6F8").pack(side="left")
-        T.make_button(head, "添加收藏设备", lambda: self._uu_show_page("all"), kind="secondary", small=True).pack(side="right")
-        favorites = [e for e in self.cfg.get("favorites", []) if isinstance(e, dict)]
-        if not favorites:
+        T.make_label(head, "连接历史", size=16, weight="bold", fg="#111827", bg="#F5F6F8").pack(side="left")
+        entries = [e for e in self.cfg.get("history", []) if isinstance(e, dict) and str(e.get("host") or "").strip()]
+        entries = sorted(entries, key=lambda e: float(e.get("time") or 0), reverse=True)
+        if entries:
+            T.make_button(head, "清空历史", self._uu_clear_history, kind="ghost", small=True).pack(side="right")
+        if not entries:
             empty = self._uu_card(body)
             empty.pack(fill="both", expand=True, padx=26, pady=(10, 20))
             canvas = tk.Canvas(empty, height=230, bg="#FFFFFF", highlightthickness=0)
             canvas.pack(fill="x", pady=(26, 0))
             self._uu_draw_empty_folder(canvas)
-            T.make_label(empty, "暂无收藏", size=10, fg="#7C8494", bg="#FFFFFF").pack(pady=(0, 26))
-        else:
-            for item in favorites[:20]:
-                host = str(item.get("host") or "")
-                port = int(item.get("port") or DEFAULT_PORT)
-                card = self._uu_card(body)
-                card.pack(fill="x", padx=26, pady=4)
-                inner = tk.Frame(card, bg="#FFFFFF")
-                inner.pack(fill="x", padx=14, pady=10)
-                T.make_label(inner, f"★  {host}:{port}", size=10, weight="bold", fg="#111827", bg="#FFFFFF").pack(side="left")
-                T.make_button(inner, "连接", lambda h=host, p=port: self._uu_connect_host(h, p), kind="secondary", small=True).pack(side="right")
+            T.make_label(empty, "暂无连接历史", size=10, fg="#7C8494", bg="#FFFFFF").pack(pady=(0, 6))
+            T.make_label(empty, "成功连接过的设备会记录在这里，双击条目可再次发起连接。", size=8, fg="#9AA3B2", bg="#FFFFFF").pack(pady=(0, 26))
+            return
+        for idx, item in enumerate(entries[:50]):
+            host = str(item.get("host") or "")
+            port = int(item.get("port") or DEFAULT_PORT)
+            raw = format_host_port(host, port)
+            masked = mask_address(raw)
+            name = str(item.get("name") or host)
+            when = self._format_time_text(item.get("time"))
+            result = str(item.get("result") or "已连接")
+            duration = item.get("duration")
+            meta = f"{when}  ·  {result}"
+            if duration not in (None, ""):
+                try:
+                    meta += f"  ·  时长 {int(float(duration))} 秒"
+                except (TypeError, ValueError):
+                    pass
+            card = self._uu_card(body)
+            card.pack(fill="x", padx=26, pady=4)
+            row = tk.Frame(card, bg="#FFFFFF", cursor="hand2")
+            row.pack(fill="x", padx=14, pady=10)
+            left = tk.Frame(row, bg="#FFFFFF")
+            left.pack(side="left", fill="x", expand=True)
+            T.make_label(left, name, size=10, weight="bold", fg="#111827", bg="#FFFFFF").pack(anchor="w")
+            addr_row = tk.Frame(left, bg="#FFFFFF")
+            addr_row.pack(anchor="w", pady=(2, 0))
+            lbl = tk.Label(addr_row, text=masked, fg="#4B5563", bg="#FFFFFF", font=T.font(9))
+            lbl.pack(side="left")
+            st = {"v": False}
+            def toggle(lbl=lbl, raw=raw, st=st):
+                st["v"] = not st["v"]
+                lbl.configure(text=raw if st["v"] else mask_address(raw))
+            self._uu_flat_button(addr_row, "显示", toggle, fg="#0A84FF", bg="#FFFFFF", hover="#F3F4F6", padx=3, pady=0).pack(side="left", padx=(6, 0))
+            def copy(raw=raw):
+                try:
+                    self.root.clipboard_clear(); self.root.clipboard_append(raw); self.root.update_idletasks()
+                except Exception:
+                    pass
+                self._set_connect_status("完整地址已复制到剪贴板。", T.GREEN)
+            self._uu_flat_button(addr_row, "复制", copy, fg="#0A84FF", bg="#FFFFFF", hover="#F3F4F6", padx=3, pady=0).pack(side="left")
+            T.make_label(left, meta, size=8, fg="#7C8494", bg="#FFFFFF").pack(anchor="w", pady=(2, 0))
+            T.make_button(row, "删除", lambda i=idx: self._uu_delete_history(i), kind="ghost", small=True).pack(side="right")
+            def reconnect(_e=None, e=item):
+                self._uu_history_reconnect(e)
+            for w in (card, row, left, lbl):
+                w.bind("<Double-Button-1>", reconnect)
+
+    def _uu_history_reconnect(self, entry: dict) -> None:
+        host = str(entry.get("host") or "").strip()
+        if not host:
+            return
+        try:
+            port = int(entry.get("port") or DEFAULT_PORT)
+        except (TypeError, ValueError):
+            port = DEFAULT_PORT
+        pwd = simpledialog.askstring(
+            "重新连接",
+            "该设备如需访问密码，请输入密码；没有密码可直接留空：",
+            parent=self.root,
+            show="*",
+        )
+        if pwd is None:
+            return
+        self._connect_password_override = pwd.strip() or None
+        self.ip_var.set(host)
+        self.port_var.set(str(port))
+        self.connect_to(host, port, "control")
+
+    def _uu_delete_history(self, index: int) -> None:
+        entries = [e for e in self.cfg.get("history", []) if isinstance(e, dict)]
+        entries = sorted(entries, key=lambda e: float(e.get("time") or 0), reverse=True)
+        if 0 <= index < len(entries):
+            target = entries[index]
+            entries = [e for e in entries if e is not target]
+            self.cfg["history"] = entries
+            save_config(self.cfg)
+            self._uu_rebuild_page("history")
+
+    def _uu_clear_history(self) -> None:
+        if not messagebox.askyesno("清空连接历史", "确定清空全部连接历史吗？", parent=self.root):
+            return
+        self.cfg["history"] = []
+        save_config(self.cfg)
+        self._uu_rebuild_page("history")
 
     def _uu_draw_empty_folder(self, canvas: tk.Canvas) -> None:
         canvas.delete("all")
@@ -1358,8 +2030,27 @@ class LanDeskApp:
             return inner.body
 
         general = make_panel("general")
+        autostart_var = tk.BooleanVar(value=bool(self.cfg.get("autostart")))
+        self._uu_toggle_row(general, "开机自动启动", "开机后自动启动蓝桌 LanDesk；启动后默认最小化到系统托盘，不弹出主窗口。", autostart_var, command=self._uu_set_cfg_bool("autostart", autostart_var))
+        autostart_host_var = tk.BooleanVar(value=bool(self.cfg.get("autostart_open_host")))
+        self._uu_toggle_row(general, "开机自启后打开远控", "开机自启时同时开启被控服务，无需手动点击“开启允许远程协助”。", autostart_host_var, command=self._uu_set_cfg_bool("autostart_open_host", autostart_host_var))
+        close_row = tk.Frame(general, bg="#FFFFFF")
+        close_row.pack(fill="x", padx=18, pady=0)
+        tk.Frame(close_row, bg="#F0F2F5", height=1).pack(fill="x")
+        close_inner = tk.Frame(close_row, bg="#FFFFFF")
+        close_inner.pack(fill="x", pady=11)
+        close_left = tk.Frame(close_inner, bg="#FFFFFF")
+        close_left.pack(side="left", fill="x", expand=True)
+        T.make_label(close_left, "关闭主窗口时", size=10, weight="bold", fg="#1C1C1E", bg="#FFFFFF").pack(anchor="w")
+        T.make_label(close_left, "选择每次询问、最小化到系统托盘或直接退出；首次关闭时也会弹出选择。", size=8, fg="#7C8494", bg="#FFFFFF", wraplength=520, justify="left").pack(anchor="w", pady=(3, 0))
+        close_var = tk.StringVar(value=CLOSE_ACTION_LABELS.get(str(self.cfg.get("close_action") or "ask"), "每次询问"))
+        close_combo = ttk.Combobox(close_inner, textvariable=close_var, values=list(CLOSE_ACTION_LABELS.values()), state="readonly", width=17)
+        close_combo.pack(side="right", anchor="center")
+        def on_close_action(_event=None):
+            self.cfg["close_action"] = CLOSE_LABEL_TO_ACTION.get(close_var.get(), "ask")
+            save_config(self.cfg)
+        close_combo.bind("<<ComboboxSelected>>", on_close_action)
         for key, title, desc in (
-            ("autostart", "开机自动启动", "开机后自动启动蓝桌 LanDesk，便于随时被控。"),
             ("prevent_sleep", "防止电脑休眠", "休眠将导致电脑无法远程控制（强烈推荐开启）。"),
             ("audio", "远程音频回传", "允许控制端听取本机系统声音。"),
             ("recording", "允许会话录制", "允许控制端录制远程会话。"),
@@ -1450,7 +2141,7 @@ class LanDeskApp:
             self._refresh_devices_list()
             self._refresh_recent_menu()
         if hasattr(self, "_uu_pages"):
-            mapped = {"public": "devices", "lan": "devices", "history": "all"}.get(key, key)
+            mapped = {"public": "devices", "lan": "devices"}.get(key, key)
             if mapped in self._uu_pages:
                 self._uu_show_page(mapped)
 
@@ -2115,6 +2806,7 @@ class LanDeskApp:
             set_status("未开启", T.MUTED)
             self.header_pill.configure(text="被控未开启", fg=T.MUTED, bg="#F1F5F9")
             self._refresh_hero()
+            self._update_uu_reminder()
             return
         clients = len(self._clients_snapshot)
         controller = self._host_status.get("controller") or ""
@@ -2131,6 +2823,7 @@ class LanDeskApp:
             set_status(f"正在观看 · {clients} 个连接 · {fps:.0f} FPS{quality_text}", T.BLUE)
             self.header_pill.configure(text=f"正在观看 · {clients} 个连接", fg=T.ACCENT_DARK, bg="#DBEAFE")
         self._refresh_hero()
+        self._update_uu_reminder()
 
     def _refresh_clients_ui(self) -> None:
         snapshot = self._clients_snapshot
@@ -2227,6 +2920,7 @@ class LanDeskApp:
             T.GREEN,
         )
         self._discovery_wake.set()
+        self._sync_tray()
 
     def _stop_host(self) -> None:
         server = self.server
@@ -2245,6 +2939,7 @@ class LanDeskApp:
             pass
         self._refresh_host_ui()
         self._set_host_note("被控已停止。", T.MUTED)
+        self._sync_tray()
 
     def _on_allow_control_toggle(self) -> None:
         allow = bool(self.allow_control_var.get())
@@ -2433,7 +3128,6 @@ class LanDeskApp:
         self.cfg["last_port"] = port
         self.cfg["last_mode"] = mode
         self._last_connect_target = (ip, port)
-        self._record_history(ip, port)
         save_config(self.cfg)
         self._start_connection(ip, port, mode, fps)
 
@@ -2473,6 +3167,7 @@ class LanDeskApp:
             on_cursor_state=lambda visible, relative: self._client_events.put(("cursor_state", client, visible, relative)),
             on_game_mode_changed=lambda payload: self._client_events.put(("game_mode_changed", client, payload)),
             on_host_stats=lambda payload: self._client_events.put(("host_stats", client, payload)),
+            on_control_conflict=lambda current: self._ask_control_conflict(current),
         )
         self._pending_clients[client] = (ip, port, mode)
         self._connecting = True
@@ -2485,9 +3180,46 @@ class LanDeskApp:
             daemon=True,
         ).start()
 
+    def _ask_control_conflict(self, current_name: str) -> str:
+        result = {"choice": "view"}
+        ready = threading.Event()
+        def show():
+            try:
+                win = tk.Toplevel(self.root)
+                win.title("控制冲突")
+                win.configure(bg=T.BG)
+                win.geometry("460x240")
+                win.transient(self.root)
+                win.grab_set()
+                body = tk.Frame(win, bg=T.CARD)
+                body.pack(fill="both", expand=True, padx=16, pady=16)
+                T.make_label(body, "已有其他控制端正在操作", size=12, weight="bold").pack(anchor="w")
+                T.make_label(body, f"当前控制端：{current_name}。请选择本次连接方式：", size=9, fg=T.MUTED, wraplength=410, justify="left").pack(anchor="w", pady=(4, 12))
+                def choose(choice):
+                    result["choice"] = choice
+                    try:
+                        win.grab_release(); win.destroy()
+                    except tk.TclError:
+                        pass
+                    ready.set()
+                T.make_button(body, "观看模式（不打断当前控制端）", lambda: choose("view"), kind="secondary").pack(fill="x", pady=4)
+                T.make_button(body, "远控模式（踢掉当前控制端）", lambda: choose("takeover"), kind="primary").pack(fill="x", pady=4)
+                T.make_button(body, "取消连接", lambda: choose("view"), kind="ghost").pack(fill="x", pady=(8, 0))
+                win.protocol("WM_DELETE_WINDOW", lambda: choose("view"))
+            except Exception:
+                ready.set()
+        try:
+            self.root.after(0, show)
+        except Exception:
+            return "view"
+        ready.wait(timeout=29.0)
+        return result["choice"]
+
     def _connect_worker(self, client: RemoteClient, ip: str, port: int, mode: str, fps: int) -> None:
         try:
             cfg = self.cfg
+            client_password = self._connect_password_override if self._connect_password_override is not None else str(cfg.get("password") or "")
+            self._connect_password_override = None
             info = client.connect(
                 ip,
                 port,
@@ -2495,7 +3227,7 @@ class LanDeskApp:
                 self.host_name,
                 timeout=70.0,
                 fps=fps,
-                password=str(cfg.get("password") or ""),
+                password=str(client_password or ""),
                 totp=str(cfg.get("totp_code") or ""),
                 tls=bool(cfg.get("tls", False)),
                 fingerprint=str(cfg.get("fingerprint") or ""),
@@ -2573,9 +3305,19 @@ class LanDeskApp:
             while True:
                 kind, payload = self._host_events.get_nowait()
                 if kind == "clients":
+                    was_clients = bool(self._clients_snapshot)
                     self._clients_snapshot = payload
+                    if was_clients and not payload:
+                        if rotate_on_disconnect(self.cfg):
+                            save_config(self.cfg)
+                            if self.server is not None:
+                                self.server.set_password(str(self.cfg.get("password") or ""))
+                            self._uu_refresh_password_label()
+                            self._schedule_password_clock()
+                            self._set_host_note("连接已断开，访问密码已自动刷新。", T.ACCENT)
                     self._refresh_clients_ui()
                     self._update_privacy_overlay(bool(payload))
+                    self._update_uu_reminder()
                 elif kind == "status":
                     self._host_status = payload
                     self._refresh_host_status()
@@ -2621,6 +3363,12 @@ class LanDeskApp:
                 self._handle_discovery_result(hosts)
         except queue.Empty:
             pass
+        try:
+            while True:
+                hosts = self._manual_scan_queue.get_nowait()
+                self._uu_apply_scan_result(hosts)
+        except queue.Empty:
+            pass
         self.root.after(80, self._poll_events)
 
     def _handle_client_event(self, event: tuple) -> None:
@@ -2634,6 +3382,9 @@ class LanDeskApp:
             self._connecting = bool(self._pending_clients)
             is_new, device = self._remember_device(info)
             display_name = str(device.get("alias") or device.get("name") or info.get("host_name") or "远端电脑")
+            target_host, target_port = getattr(self, "_last_connect_target", ("", DEFAULT_PORT))
+            self._record_history(str(target_host or self.ip_var.get() or ""), int(target_port or self.port_var.get() or DEFAULT_PORT), name=display_name, result="已连接")
+            self._uu_refresh_password_label()
             if self.viewer is None:
                 self.viewer = ViewerWindow(self, client, info)
                 self._refresh_hero()
@@ -2650,6 +3401,23 @@ class LanDeskApp:
                 else:
                     pane.push_image(payload, width, height, seq)
             self._set_connect_enabled(True, "连接")
+            if self._pending_power_action and self._pending_power_target == (str(getattr(self, "_last_connect_target", ("", 0))[0] or ""), int(getattr(self, "_last_connect_target", ("", 0))[1] or 0)):
+                action = self._pending_power_action
+                self._pending_power_action = None
+                self._pending_power_target = None
+                if normalize_mode(info.get("mode")) == "control":
+                    delay = 5 if action in ("shutdown", "reboot") else 0
+                    try:
+                        client.send_power(action, delay=delay)
+                        names = {"lock": "锁定", "reboot": "重启", "shutdown": "关机", "sleep": "睡眠", "logoff": "注销"}
+                        if action in ("shutdown", "reboot"):
+                            pane._show_toast(f"已发送{names.get(action, action)}指令，将在 {delay} 秒后执行")
+                        else:
+                            pane._show_toast(f"已发送电源操作：{names.get(action, action)}")
+                    except Exception:
+                        pass
+                else:
+                    pane._show_toast("当前为仅观看模式，无法执行电源操作")
             count = len(getattr(self.viewer, "_panes", []))
             mode_text = "控制模式" if normalize_mode(info.get("mode")) == "control" else "仅观看模式"
             device_text = "新设备" if is_new else "已连接过"
@@ -2757,12 +3525,17 @@ class LanDeskApp:
             self.discovery_status_label.configure(text="未发现电脑，可手动输入网络地址或点击刷新。", fg=T.MUTED)
 
     # ---------------------------------------------------------- recent/favorites
-    def _record_history(self, ip: str, port: int) -> None:
+    def _record_history(self, ip: str, port: int, name: str = "", result: str = "已连接") -> None:
+        if not ip:
+            return
         entries = [e for e in self.cfg.get("history", []) if isinstance(e, dict)]
-        entries = [e for e in entries if not (e.get("host") == ip and int(e.get("port") or 0) == port)]
-        entries.insert(0, {"host": ip, "port": port, "time": time.time()})
-        self.cfg["history"] = entries[:20]
+        entries = [e for e in entries if not ((e.get("host") == ip and int(e.get("port") or 0) == port) or (name and str(e.get("name") or "").casefold() == name.casefold()))]
+        entries.insert(0, {"host": ip, "port": port, "name": name or ip, "time": time.time(), "result": result, "duration": None})
+        self.cfg["history"] = entries[:50]
+        save_config(self.cfg)
         self._refresh_recent_menu()
+        if hasattr(self, "_uu_pages") and "history" in self._uu_pages:
+            self._uu_rebuild_page("history")
 
     def _refresh_recent_menu(self) -> None:
         favorites = [e for e in self.cfg.get("favorites", []) if isinstance(e, dict)]
@@ -2923,13 +3696,17 @@ class LanDeskApp:
                 break
         is_new = found is None
         if found is None:
-            found = {"name": name, "host": host, "port": port, "alias": "", "note": "", "last_time": time.time()}
+            found = {"name": name, "host": host, "port": port, "alias": "", "note": "", "last_time": time.time(), "connect_count": 1, "mac": str(info.get("mac") or ""), "last_result": "已连接"}
             devices.insert(0, found)
         else:
             if host:
                 found["host"] = host
+            if info.get("mac"):
+                found["mac"] = str(info.get("mac") or "")
             found["port"] = port
             found["last_time"] = time.time()
+            found["connect_count"] = int(found.get("connect_count") or 0) + 1
+            found["last_result"] = "已连接"
             devices.remove(found)
             devices.insert(0, found)
         self.cfg["devices"] = devices[:100]
@@ -3436,7 +4213,186 @@ class LanDeskApp:
             pass
 
     # -------------------------------------------------------------------- close
+    def _tray_tooltip(self) -> str:
+        state = "被控中" if self.host_running else "被控未开启"
+        return f"蓝桌 LanDesk · {state}"
+
+    def _init_tray(self) -> None:
+        if sys.platform != "win32":
+            return
+        try:
+            tray = TrayIcon(
+                tooltip=self._tray_tooltip(),
+                icon_path=self.icon_path,
+                host_running=self.host_running,
+            )
+            if tray.start():
+                self._tray = tray
+                self._poll_tray()
+        except Exception:
+            self._tray = None
+
+    def _sync_tray(self) -> None:
+        tray = getattr(self, "_tray", None)
+        if tray is None:
+            return
+        try:
+            tray.update_state(self.host_running, tooltip=self._tray_tooltip())
+        except Exception:
+            pass
+
+    def _poll_tray(self) -> None:
+        tray = getattr(self, "_tray", None)
+        if tray is None:
+            return
+        try:
+            while True:
+                action = tray.queue.get_nowait()
+                if action == "show":
+                    self._show_from_tray()
+                elif action == "toggle_host":
+                    self._on_host_toggle()
+                elif action == "disconnect_all":
+                    self._tray_disconnect_all()
+                elif action == "exit":
+                    self._exit_app()
+                    return
+        except queue.Empty:
+            pass
+        if not self._closing:
+            try:
+                self._tray_after_id = self.root.after(120, self._poll_tray)
+            except tk.TclError:
+                pass
+
+    def _show_from_tray(self) -> None:
+        self._in_tray = False
+        try:
+            self.root.deiconify()
+            self.root.state("normal")
+            self.root.lift()
+            self.root.focus_force()
+        except tk.TclError:
+            pass
+
+    def _hide_to_tray(self, silent: bool = False) -> None:
+        tray = getattr(self, "_tray", None)
+        if tray is None:
+            self._init_tray()
+            tray = getattr(self, "_tray", None)
+        if tray is None:
+            try:
+                self.root.iconify()
+            except tk.TclError:
+                pass
+            return
+        self._in_tray = True
+        try:
+            self.root.withdraw()
+        except tk.TclError:
+            pass
+        if not silent:
+            try:
+                self.root.bell()
+            except tk.TclError:
+                pass
+
+    def _tray_disconnect_all(self) -> None:
+        for pending in list(self._pending_clients):
+            try:
+                pending.disconnect()
+            except Exception:
+                pass
+        self._pending_clients.clear()
+        if self.server is not None:
+            try:
+                self.server.disconnect_all()
+            except Exception:
+                pass
+        client = self.client
+        if client is not None:
+            try:
+                client.disconnect()
+            except Exception:
+                pass
+        viewer = self.viewer
+        if viewer is not None:
+            try:
+                viewer.close()
+            except Exception:
+                pass
+
+    def _ask_close_action(self) -> tuple[str, bool]:
+        result = {"choice": "cancel", "remember": False}
+        win = tk.Toplevel(self.root)
+        win.title("关闭蓝桌 LanDesk")
+        win.configure(bg="#F5F6F8")
+        try:
+            self.center_window(win, 430, 270)
+        except Exception:
+            pass
+        win.transient(self.root)
+        win.grab_set()
+        body = tk.Frame(win, bg="#FFFFFF")
+        body.pack(fill="both", expand=True, padx=16, pady=16)
+        T.make_label(body, "关闭主窗口后要做什么？", size=13, weight="bold", fg="#111827", bg="#FFFFFF").pack(anchor="w")
+        T.make_label(body, "最小化到托盘后蓝桌继续驻留，被控服务不会被中断；直接退出会断开所有连接并停止被控。", size=9, fg="#7C8494", bg="#FFFFFF", wraplength=380, justify="left").pack(anchor="w", pady=(6, 12))
+        remember = tk.BooleanVar(value=False)
+        tk.Checkbutton(body, text="记住我的选择（可在 设置 → 常规 中修改）", variable=remember, bg="#FFFFFF", activebackground="#FFFFFF", fg="#4B5563", font=T.font(9), highlightthickness=0, bd=0).pack(anchor="w", pady=(0, 12))
+        def choose(choice: str) -> None:
+            result["choice"] = choice
+            result["remember"] = bool(remember.get())
+            try:
+                win.grab_release()
+                win.destroy()
+            except tk.TclError:
+                pass
+        row = tk.Frame(body, bg="#FFFFFF")
+        row.pack(fill="x")
+        T.make_button(row, "最小化到托盘", lambda: choose("tray"), kind="secondary", small=True).pack(side="left")
+        T.make_button(row, "直接退出", lambda: choose("exit"), kind="danger", small=True).pack(side="left", padx=(8, 0))
+        T.make_button(row, "取消", lambda: choose("cancel"), kind="ghost", small=True).pack(side="right")
+        win.protocol("WM_DELETE_WINDOW", lambda: choose("cancel"))
+        try:
+            self.root.wait_window(win)
+        except tk.TclError:
+            pass
+        return result["choice"], result["remember"]
+
+    def _apply_close_action(self, action: str) -> None:
+        action = action if action in ("tray", "exit") else "ask"
+        self.cfg["close_action"] = action
+        save_config(self.cfg)
+
+    def _run_autostart_startup(self) -> None:
+        if bool(self.cfg.get("autostart_open_host")) and not self.host_running:
+            try:
+                self._start_host()
+            except Exception:
+                pass
+        self._hide_to_tray(silent=True)
+
     def _on_close(self) -> None:
+        if self._closing:
+            return
+        action = str(self.cfg.get("close_action") or "ask")
+        if action == "tray":
+            self._hide_to_tray()
+            return
+        if action == "exit":
+            self._exit_app()
+            return
+        choice, remember = self._ask_close_action()
+        if choice == "cancel":
+            return
+        if remember:
+            self._apply_close_action(choice)
+        if choice == "tray":
+            self._hide_to_tray()
+        elif choice == "exit":
+            self._exit_app()
+
+    def _exit_app(self) -> None:
         if self._closing:
             return
         self._closing = True
@@ -3476,6 +4432,19 @@ class LanDeskApp:
             except Exception:
                 pass
         self.server = None
+        tray = getattr(self, "_tray", None)
+        if tray is not None:
+            try:
+                tray.stop()
+            except Exception:
+                pass
+            self._tray = None
+        try:
+            if getattr(self, "_tray_after_id", None):
+                self.root.after_cancel(self._tray_after_id)
+                self._tray_after_id = None
+        except Exception:
+            pass
         try:
             self.root.destroy()
         except tk.TclError:

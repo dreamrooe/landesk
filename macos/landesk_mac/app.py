@@ -51,6 +51,11 @@ def default_config() -> dict:
         "devices": [],
         "favorites": [],
         "history": [],
+        "password_enabled": True,
+        "password_mode": "random",
+        "password_policy": "disconnect",
+        "password_custom": "",
+        "password_updated": 0.0,
     }
 
 
@@ -59,12 +64,16 @@ def load_config() -> dict:
     try:
         data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
         if isinstance(data, dict):
-            for key in ("host", "password", "host_name", "quality", "codec"):
+            for key in ("host", "password", "host_name", "quality", "codec", "password_mode", "password_policy", "password_custom"):
                 if isinstance(data.get(key), str):
                     cfg[key] = data[key]
             for key in ("port", "host_port", "fps"):
                 if isinstance(data.get(key), int):
                     cfg[key] = data[key]
+            if isinstance(data.get("password_enabled"), bool):
+                cfg["password_enabled"] = data["password_enabled"]
+            if isinstance(data.get("password_updated"), (int, float)):
+                cfg["password_updated"] = float(data["password_updated"])
             if isinstance(data.get("tls"), bool):
                 cfg["tls"] = data["tls"]
             for key in ("devices", "favorites", "history"):
@@ -76,6 +85,12 @@ def load_config() -> dict:
         cfg["fps"] = DEFAULT_FPS
     if cfg.get("codec") not in ("jpeg", "h264", "hevc"):
         cfg["codec"] = "jpeg"
+    from landesk_core import password_policy as pp
+    if cfg.get("password_mode") not in ("random", "custom"):
+        cfg["password_mode"] = "random"
+    if cfg.get("password_policy") not in ("disconnect", "never", "hourly", "12h", "24h"):
+        cfg["password_policy"] = "disconnect"
+    pp.ensure_password(cfg)
     return cfg
 
 
@@ -160,14 +175,14 @@ class MacApp:
         self.pages["devices"] = tk.Frame(content, bg="#F5F6F8")
         self.pages["all"] = tk.Frame(content, bg="#F5F6F8")
         self.pages["assist"] = tk.Frame(content, bg="#F5F6F8")
-        self.pages["favorites"] = tk.Frame(content, bg="#F5F6F8")
+        self.pages["history"] = tk.Frame(content, bg="#F5F6F8")
         self.pages["settings"] = tk.Frame(content, bg="#F5F6F8")
         for page in self.pages.values():
             page.place(relx=0, rely=0, relwidth=1, relheight=1)
         self._build_devices_page(self.pages["devices"])
         self._build_all_page(self.pages["all"])
         self._build_assist_page(self.pages["assist"])
-        self._build_favorites_page(self.pages["favorites"])
+        self._build_history_page(self.pages["history"])
         self._build_settings_page(self.pages["settings"])
 
     def _build_sidebar(self, parent):
@@ -177,7 +192,7 @@ class MacApp:
         self._label(brand, "IP 直连 · 无云账号", 9, False, "#8E8E93", "#FFFFFF").pack(anchor="w", pady=(3, 0))
 
         self._label(parent, "设备", 9, False, "#9AA3B2", "#FFFFFF").pack(anchor="w", padx=18, pady=(16, 4))
-        for key, label in (("devices", "我的设备"), ("all", "全部设备"), ("assist", "远程协助"), ("favorites", "收藏设备")):
+        for key, label in (("devices", "我的设备"), ("all", "全部设备"), ("assist", "开始协助"), ("history", "连接历史")):
             self._nav_item(parent, key, label)
         self._label(parent, "设置", 9, False, "#9AA3B2", "#FFFFFF").pack(anchor="w", padx=18, pady=(18, 4))
         self._nav_item(parent, "settings", "设置")
@@ -368,35 +383,35 @@ class MacApp:
         self._label(body, "地址展示默认隐藏；点击“显示”查看完整地址；“复制”始终复制完整地址。", 9, False, "#8E8E93", "#F5F6F8").pack(anchor="w", pady=(0, 6))
         self._label(body, "macOS 被控服务需要“屏幕录制”和“辅助功能”权限；详见 macos/README.md。", 9, False, "#8E8E93", "#F5F6F8").pack(anchor="w")
 
-    def _build_favorites_page(self, page):
+    def _build_history_page(self, page):
         wrap = tk.Frame(page, bg="#F5F6F8")
         wrap.pack(fill="both", expand=True)
-        self._page_title(wrap, "收藏设备", "常用设备快捷入口；不涉及云账号")
-        self.fav_list = tk.Frame(wrap, bg="#F5F6F8")
-        self.fav_list.pack(fill="both", expand=True, padx=26, pady=(0, 18))
+        self._page_title(wrap, "连接历史", "成功连接过的设备会记录在这里，双击条目可重新连接")
+        self.hist_list = tk.Frame(wrap, bg="#F5F6F8")
+        self.hist_list.pack(fill="both", expand=True, padx=26, pady=(0, 18))
         self._rebuild_favorites_page()
 
     def _rebuild_favorites_page(self):
-        if not hasattr(self, "fav_list"):
+        if not hasattr(self, "hist_list"):
             return
-        for child in self.fav_list.winfo_children():
+        for child in self.hist_list.winfo_children():
             child.destroy()
-        if not self.cfg["favorites"]:
-            card = self._card(self.fav_list)
+        if not self.cfg["history"]:
+            card = self._card(self.hist_list)
             card.pack(fill="x")
-            self._label(card, "暂无收藏设备。在“全部设备”中点击“收藏”即可添加。", 10, False, "#7C8494", "#FFFFFF").pack(anchor="w", padx=16, pady=16)
+            self._label(card, "暂无连接历史，成功连接过的设备会记录在这里。", 10, False, "#7C8494", "#FFFFFF").pack(anchor="w", padx=16, pady=16)
             return
-        for item in self.cfg["favorites"]:
+        for item in self.cfg["history"]:
             host = str(item.get("host") or "")
             port = int(item.get("port") or DEFAULT_PORT)
-            card = self._card(self.fav_list)
+            card = self._card(self.hist_list)
             card.pack(fill="x", pady=(0, 8))
             self._label(card, str(item.get("name") or host), 13, True, "#1C1C1E", "#FFFFFF").pack(anchor="w", padx=14, pady=(10, 2))
             self._masked_address_row(card, format_host_port(host, port), "#FFFFFF", "地址").pack(fill="x", padx=14, pady=(2, 6))
             row = tk.Frame(card, bg="#FFFFFF")
             row.pack(fill="x", padx=14, pady=(0, 10))
             self._button(row, "连接", lambda h=host, p=port, n=item.get("name", host): self._connect_to(h, p, n), primary=True, small=True).pack(side="left")
-            self._button(row, "取消收藏", lambda h=host, p=port: self._toggle_favorite(h, p, ""), small=True).pack(side="left", padx=(6, 0))
+            card.bind("<Double-Button-1>", lambda _e, h=host, p=port, n=item.get("name", host): self._connect_to(h, p, n))
 
     def _build_settings_page(self, page):
         wrap = tk.Frame(page, bg="#F5F6F8")
@@ -453,9 +468,11 @@ class MacApp:
         self._refresh_assist_password()
 
     def _generate_password(self):
-        import secrets
-        password = "".join(str(secrets.randbelow(10)) for _ in range(6))
+        from landesk_core import password_policy as pp
+        password = pp.generate_password()
         self.cfg["password"] = password
+        self.cfg["password_updated"] = time.time()
+        self.cfg["password_mode"] = "random"
         save_config(self.cfg)
         self._show_assist_password = True
         self._refresh_assist_password()
@@ -470,7 +487,8 @@ class MacApp:
         host = self.local_ip
         port = int(self.cfg.get("host_port", DEFAULT_PORT))
         password = str(self.cfg.get("password") or "")
-        uri = f"landesk://{format_host_port(host, port)}"
+        address = format_host_port(host, port)
+        uri = f"landesk://{address}"
         if password:
             from urllib.parse import quote
             uri += f"?password={quote(password)}"

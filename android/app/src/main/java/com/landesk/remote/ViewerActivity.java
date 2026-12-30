@@ -960,6 +960,30 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
     }
 
     @Override
+    public void onControlConflict(String current, RemoteSession.Listener.ConflictHandler handler) {
+        new AlertDialog.Builder(this)
+                .setTitle("已有控制端在操作")
+                .setMessage("当前已有控制端“" + (current == null || current.isEmpty() ? "其他控制端" : current) + "”正在操作。\n\n选择“接管控制”会断开对方；选择“仅观看”则只查看画面。")
+                .setPositiveButton("接管控制", (dialog, which) -> handler.choose("takeover"))
+                .setNegativeButton("仅观看", (dialog, which) -> handler.choose("view"))
+                .setCancelable(false)
+                .show();
+    }
+
+    @Override
+    public void onTakenOver(String by, String message) {
+        if (isFinishing()) {
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("连接已被接管")
+                .setMessage(message == null || message.isEmpty() ? "你已被其他控制端接管" : message)
+                .setPositiveButton("知道了", (dialog, which) -> {
+                })
+                .show();
+    }
+
+    @Override
     public void onModeChanged(String newMode, String reason) {
         mode = "control".equals(newMode) ? "control" : "view";
         remoteView.setControlMode("control".equals(mode));
@@ -1905,6 +1929,7 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
             case "peripheral": return "外设";
             case "security": return "安全";
             case "tools": return "工具";
+            case "power": return "电源操作";
             case "more": return "更多";
             default: return "操作";
         }
@@ -1963,6 +1988,7 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
             case "peripheral": buildPeripheralPage(body); break;
             case "security": buildSecurityPage(body); break;
             case "tools": buildToolsPage(body); break;
+            case "power": buildPowerPage(body); break;
             case "more": buildMorePage(body); break;
             default: buildRootPage(body); break;
         }
@@ -1985,6 +2011,7 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         cards.addView(makeActionCard(R.drawable.ic_taskmgr, "任务管理器", false, false, () -> sendComboIfControl("ctrl", "shift", "esc")));
         cards.addView(makeActionCard(R.drawable.ic_camera, "截图", false, false, () -> sendKeyIfControl("printscreen")));
         cards.addView(makeActionCard(R.drawable.ic_lock, "锁定电脑", false, false, () -> sendComboIfControl("win", "l")));
+        cards.addView(makeActionCard(R.drawable.ic_power, "电源操作", false, false, () -> renderControlPage(controlHeader, "power")));
         hscroll.addView(cards);
         body.addView(hscroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -2228,6 +2255,63 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
         });
         addSettingRow(view, R.drawable.ic_quality, "画质与帧率", qualitySummary(), null, () -> renderControlPage(controlHeader, "quality"));
         body.addView(view);
+    }
+
+    private void buildPowerPage(LinearLayout body) {
+        body.addView(makeSectionLabel("电源操作"));
+        LinearLayout power = makeGroup();
+        addSettingRow(power, R.drawable.ic_lock, "锁定", "立即锁定远端 Windows 桌面", null, () -> sendPowerAction("lock"));
+        addSettingRow(power, R.drawable.ic_power, "睡眠", "让远端电脑进入睡眠", null, () -> sendPowerAction("sleep"));
+        addSettingRow(power, R.drawable.ic_back, "注销", "注销远端当前用户", null, () -> sendPowerAction("logoff"));
+        addSettingRow(power, R.drawable.ic_rotate_screen, "重启", "5 秒倒计时后重启远端电脑", null, () -> confirmCriticalPower("reboot"));
+        addSettingRow(power, R.drawable.ic_power, "关机", "5 秒倒计时后关闭远端电脑", null, () -> confirmCriticalPower("shutdown"));
+        addSettingRow(power, R.drawable.ic_play, "远程开机(WOL)", "向远端网卡发送网络唤醒包", null, this::sendWakeOnLan);
+        body.addView(power);
+        body.addView(makeSectionLabel("提示"));
+        LinearLayout tip = makeGroup();
+        addSettingRow(tip, R.drawable.ic_info, "仅观看模式", "仅观看连接无法执行电源操作", null, null);
+        body.addView(tip);
+    }
+
+    private void confirmCriticalPower(String action) {
+        if (!"control".equals(mode)) {
+            showHint("当前为仅观看模式，无法操作电脑");
+            return;
+        }
+        String label = "shutdown".equals(action) ? "关闭" : "重启";
+        new AlertDialog.Builder(this)
+                .setTitle("确认" + label + "电脑")
+                .setMessage("将在 5 秒后" + label + "远端电脑，请确认已保存全部工作。\n\n确定继续吗？")
+                .setPositiveButton("确定" + label, (dialog, which) -> doSendPower(action, 5))
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void sendPowerAction(String action) {
+        if (!"control".equals(mode)) {
+            showHint("当前为仅观看模式，无法操作电脑");
+            return;
+        }
+        doSendPower(action, 0);
+    }
+
+    private void doSendPower(String action, int delay) {
+        if (session == null) {
+            return;
+        }
+        session.sendPower(action, delay);
+        showHint("正在执行电源操作…");
+    }
+
+    private void sendWakeOnLan() {
+        RemoteSession.HelloInfo current = session == null ? null : session.getInfo();
+        String mac = current == null ? "" : current.mac;
+        if (mac == null || mac.isEmpty()) {
+            showHint("未获取到远端网卡地址，无法发送远程开机包");
+            return;
+        }
+        session.sendWol(mac);
+        showHint("正在发送远程开机包…");
     }
 
     private void buildMorePage(LinearLayout body) {
@@ -2522,9 +2606,9 @@ public class ViewerActivity extends Activity implements RemoteSession.Listener {
     private String appVersion() {
         try {
             PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
-            return info.versionName == null ? "2.5.0" : info.versionName;
+            return info.versionName == null ? "2.5.1" : info.versionName;
         } catch (Exception ignored) {
-            return "2.5.0";
+            return "2.5.1";
         }
     }
 }

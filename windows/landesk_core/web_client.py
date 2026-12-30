@@ -107,6 +107,8 @@ button.danger{background:var(--red);border-color:var(--red);color:#fff}button:di
     </div>
     <div id="webDeviceList" class="device-list"></div>
     <div class="empty-state" id="webDeviceEmpty"><strong>还没有保存的设备</strong>点击右上角“添加设备”，输入对方 IP 地址即可开始连接。</div>
+    <div class="notice" id="webHistoryEmpty" style="display:none">暂无连接历史，成功连接过的设备会记录在这里。</div>
+    <div id="webHistoryList" class="device-list"></div>
     <div class="tip-card">浏览器控制端使用图片画面；音频、麦克风和批注请使用电脑客户端。<br>__CONNECT_HINT__</div>
   </div>
 </div>
@@ -169,6 +171,7 @@ button.danger{background:var(--red);border-color:var(--red);color:#fff}button:di
       <div class="row">
         <button id="lockBtn">锁定</button><button id="sleepBtn">睡眠</button><button id="logoffBtn">注销</button>
         <button id="rebootBtn" class="danger">重启</button><button id="shutdownBtn" class="danger">关机</button>
+        <button id="wolBtn">远程开机(WOL)</button>
       </div>
     </div>
   </aside>
@@ -301,7 +304,7 @@ button.danger{background:var(--red);border-color:var(--red);color:#fff}button:di
     $("gameModeBtn").disabled = !connected || mode !== "control";
     if (!connected) { stopGamepadLoop(); hideNetPanel(); if (pingTimer) { clearInterval(pingTimer); pingTimer = null; } if (document.pointerLockElement === canvas && document.exitPointerLock) document.exitPointerLock(); }
     if (connected && mode !== "control") {
-      ["textInput","sendTextBtn","winBtn","altTabBtn","taskMgrBtn","clipReadBtn","clipSendBtn","chatSendBtn","chatInput","termSendBtn","termInput","uploadBtn","uploadInput","lockBtn","sleepBtn","logoffBtn","rebootBtn","shutdownBtn"].forEach((id) => { const el = $(id); if (el) el.disabled = true; });
+      ["textInput","sendTextBtn","winBtn","altTabBtn","taskMgrBtn","clipReadBtn","clipSendBtn","chatSendBtn","chatInput","termSendBtn","termInput","uploadBtn","uploadInput","lockBtn","sleepBtn","logoffBtn","rebootBtn","shutdownBtn","wolBtn"].forEach((id) => { const el = $(id); if (el) el.disabled = true; });
     }
   };
   const connect = () => {
@@ -339,7 +342,7 @@ button.danger{background:var(--red);border-color:var(--red);color:#fff}button:di
           type: "auth", role: "controller", mode: $("modeInput").value, name: "网页控制端",
           fps: 60, codec: "jpeg", quality: $("quality").value, resolution: $("resolution").value,
           color_mode: "420", hardware: false, bitrate_kbps: Number($("bitrateInput").value || 0), custom_crf: Number($("customCrfInput").value || 20), monitor: 0, audio: false, mic: false,
-          app: "LanDesk", version: "2.5.0"
+          app: "LanDesk", version: "2.5.1", conflict_choice: true
         };
         const pw = $("passwordInput").value;
         if (pw) auth.password = pw;
@@ -350,6 +353,16 @@ button.danger{background:var(--red);border-color:var(--red);color:#fff}button:di
       }
       case "approval_pending":
         $("connectError").textContent = msg.message || "等待被控端批准…";
+        break;
+      case "control_conflict": {
+        const current = msg.current_controller || "其他控制端";
+        const takeover = confirm("当前已有控制端“" + current + "”正在操作。\n\n点击“确定”接管控制（对方会被断开）；\n点击“取消”以仅观看模式连接。");
+        send({ type: "conflict_choice", choice: takeover ? "takeover" : "view" });
+        break;
+      }
+      case "taken_over":
+        status(msg.message || "你已被其他控制端接管");
+        banner(msg.message || "你已被其他控制端接管");
         break;
       case "hello_ok":
         info = msg; mode = msg.mode || "view";
@@ -690,13 +703,25 @@ button.danger{background:var(--red);border-color:var(--red);color:#fff}button:di
   $("termInput").addEventListener("keydown", (ev) => { if (ev.key === "Enter") $("termSendBtn").click(); });
   $("listBtn").onclick = () => send({ type: "file_list", path: $("pathInput").value.trim() });
   $("uploadBtn").onclick = uploadFiles;
-  const power = (action) => { if ((action === "shutdown" || action === "reboot") && !confirm("确定要" + (action === "shutdown" ? "关闭" : "重启") + "远端电脑吗？")) return; send({ type: "power", action }); };
+  const power = (action) => {
+    const critical = action === "shutdown" || action === "reboot";
+    if (critical && !confirm("将在 5 秒后" + (action === "shutdown" ? "关闭" : "重启") + "远端电脑，请确认已保存全部工作。\n\n确定继续吗？")) return;
+    send(critical ? { type: "power", action, delay: 5 } : { type: "power", action });
+  };
+  const wol = () => {
+    const mac = info && info.mac;
+    if (!mac) { status("未获取到远端网卡地址，无法发送远程开机包"); return; }
+    send({ type: "wol", mac });
+    status("正在发送远程开机包…");
+  };
   $("lockBtn").onclick = () => power("lock"); $("sleepBtn").onclick = () => power("sleep"); $("logoffBtn").onclick = () => power("logoff");
   $("rebootBtn").onclick = () => power("reboot"); $("shutdownBtn").onclick = () => power("shutdown");
+  $("wolBtn").onclick = wol;
   $("hostInput").value = normalizeHost(location.hostname || "");
   $("tlsInput").checked = location.protocol === "https:";
   // ------------------------------------------------ device list & session shell
   const WEB_DEVICE_KEY = "landesk_web_devices";
+  const WEB_HISTORY_KEY = "landesk_web_history";
   let sessionAddressShown = false;
   const maskIp = (value) => {
     const text = String(value || "").trim();
@@ -732,16 +757,69 @@ button.danger{background:var(--red);border-color:var(--red);color:#fff}button:di
   const saveWebDevices = (devices) => {
     try { localStorage.setItem(WEB_DEVICE_KEY, JSON.stringify(devices.slice(0, 24))); } catch (e) {}
   };
+  const loadWebHistory = () => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(WEB_HISTORY_KEY) || "[]");
+      return Array.isArray(raw) ? raw.filter((d) => d && d.host) : [];
+    } catch (e) { return []; }
+  };
+  const saveWebHistory = (items) => {
+    try { localStorage.setItem(WEB_HISTORY_KEY, JSON.stringify(items.slice(0, 30))); } catch (e) {}
+  };
+  const renderWebHistory = () => {
+    const list = $("webHistoryList");
+    if (!list) return;
+    list.innerHTML = "";
+    let items = loadWebHistory();
+    const demo = new URLSearchParams(location.search).has("demo");
+    if (demo) items = [
+      { name: "演示电脑 · 办公室", host: "192.168.1.20", port: 8765, time: Date.now() - 120000, result: "已连接" },
+      { name: "演示电脑 · 家里", host: "240e:3b:2f00:1234:5678:9abc:def0:1", port: 8765, time: Date.now() - 86400000, result: "已连接" },
+    ];
+    if (!items.length) { if ($("webHistoryEmpty")) $("webHistoryEmpty").style.display = "block"; return; }
+    if ($("webHistoryEmpty")) $("webHistoryEmpty").style.display = "none";
+    const header = document.createElement("div");
+    header.className = "notice"; header.textContent = "连接历史（双击条目可重新连接）"; header.style.marginBottom = "8px";
+    list.appendChild(header);
+    items.forEach((item) => {
+      const host = normalizeHost(item.host);
+      const port = Number(item.port || 8765);
+      const card = document.createElement("div");
+      card.className = "device-card";
+      const main = document.createElement("div");
+      main.className = "device-main";
+      const name = document.createElement("div");
+      name.className = "device-name";
+      name.textContent = item.name || host;
+      const addr = document.createElement("div");
+      addr.className = "device-addr";
+      const when = item.time ? new Date(item.time).toLocaleString() : "";
+      addr.textContent = maskHostPort(host, port) + (when ? " · " + when : "");
+      main.append(name, addr);
+      const open = document.createElement("div");
+      open.className = "device-open";
+      open.textContent = "重连 ›";
+      card.append(main, open);
+      card.ondblclick = () => openConnectDialog(host, port);
+      card.onclick = () => openConnectDialog(host, port);
+      list.appendChild(card);
+    });
+  };
   const rememberWebDevice = (host, port, name) => {
     if (!host) return;
     const devices = loadWebDevices().filter((d) => !(d.host === host && Number(d.port || 8765) === Number(port || 8765)));
     devices.unshift({ name: name || host, host, port: Number(port || 8765), updated: Date.now() });
     saveWebDevices(devices);
+    const history = loadWebHistory().filter((d) => !(d.host === host && Number(d.port || 8765) === Number(port || 8765)));
+    history.unshift({ name: name || host, host, port: Number(port || 8765), time: Date.now(), result: "已连接" });
+    saveWebHistory(history);
+    renderWebHistory();
   };
   const showDevicesScreen = () => {
     $("sessionScreen").classList.remove("active");
     $("devicesScreen").classList.add("active");
     renderWebDevices();
+    renderWebHistory();
   };
   const showSessionScreen = () => {
     $("devicesScreen").classList.remove("active");
@@ -834,7 +912,7 @@ button.danger{background:var(--red);border-color:var(--red);color:#fff}button:di
     if ($("addDeviceBtn").dataset.hooked) return;
     $("addDeviceBtn").dataset.hooked = "1";
     $("addDeviceBtn").onclick = () => openConnectDialog();
-    $("refreshWebDevicesBtn").onclick = () => { if ($("deviceNotice")) $("deviceNotice").textContent = ""; renderWebDevices(); };
+    $("refreshWebDevicesBtn").onclick = () => { if ($("deviceNotice")) $("deviceNotice").textContent = ""; renderWebDevices(); renderWebHistory(); };
     $("connectCloseBtn").onclick = closeConnectDialog;
     $("moreBtn").onclick = () => {
       $("toolsDrawer").classList.add("open");
@@ -866,6 +944,7 @@ button.danger{background:var(--red);border-color:var(--red);color:#fff}button:di
 
   closeConnectDialog();
   renderWebDevices();
+  renderWebHistory();
   setConnectedUi(false);
   webExtraInit();
 })();
