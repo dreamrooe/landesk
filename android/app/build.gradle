@@ -38,8 +38,8 @@ android {
         applicationId "com.landesk.remote"
         minSdk 24
         targetSdk 34
-        versionCode 14
-        versionName "2.5.3"
+        versionCode 15
+        versionName "2.5.4"
         buildConfigField "String", "EDITION", "\"${editionName}\""
     }
 

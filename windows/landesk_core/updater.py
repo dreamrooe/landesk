@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -224,7 +225,7 @@ def _request_json(url: str, timeout: float = 15.0):
         url,
         headers={
             "Accept": "application/vnd.github+json",
-            "User-Agent": "LanDesk-Updater/2.5.3",
+            "User-Agent": "LanDesk-Updater/2.5.4",
             "X-GitHub-Api-Version": "2022-11-28",
         },
     )
@@ -234,7 +235,7 @@ def _request_json(url: str, timeout: float = 15.0):
 
 
 def _request_text(url: str, timeout: float = 15.0) -> str:
-    request = urllib.request.Request(url, headers={"User-Agent": "LanDesk-Updater/2.5.3"})
+    request = urllib.request.Request(url, headers={"User-Agent": "LanDesk-Updater/2.5.4"})
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return response.read().decode("utf-8", errors="replace")
 
@@ -339,7 +340,7 @@ class Updater:
         for attempt in range(max(0, retries) + 1):
             part = target.with_name(target.name + ".part")
             try:
-                request = urllib.request.Request(url, headers={"User-Agent": "LanDesk-Updater/2.5.3"})
+                request = urllib.request.Request(url, headers={"User-Agent": "LanDesk-Updater/2.5.4"})
                 with urllib.request.urlopen(request, timeout=60.0) as response:
                     total = int(response.headers.get("Content-Length") or 0)
                     downloaded = 0
@@ -390,19 +391,37 @@ def target_directory_writable(target_exe: Path) -> bool:
         return False
 
 
+def prepare_updater_copy(pid: int) -> Path:
+    source = Path(sys.executable)
+    candidates = [
+        updates_dir() / f"LanDeskUpdater-{int(pid)}.exe",
+        Path(tempfile_root()) / f"LanDeskUpdater-{int(pid)}-{os.getpid()}.exe",
+    ]
+    last_error = None
+    for dest in candidates:
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, dest)
+            return dest
+        except Exception as exc:
+            last_error = exc
+    raise UpdateError(f"无法准备独立更新程序，请手动覆盖新版本文件：{last_error}")
+
+
 def build_apply_command(new_exe: str, target_exe: str, pid: int, autostart: bool = False) -> list[str]:
     args = ["--apply-update", str(new_exe), str(target_exe), str(pid)]
     if autostart:
         args.append("--autostart")
     if getattr(sys, "frozen", False):
-        return [str(target_exe)] + args
+        updater_exe = prepare_updater_copy(pid)
+        return [str(updater_exe)] + args
     script = Path(__file__).resolve().parent.parent / "landesk.py"
     return [sys.executable, str(script)] + args
 
 
 def spawn_apply_update(new_exe: Path, target_exe: Path, pid: int, autostart: bool = False) -> bool:
-    command = build_apply_command(str(new_exe), str(target_exe), int(pid), autostart=autostart)
     try:
+        command = build_apply_command(str(new_exe), str(target_exe), int(pid), autostart=autostart)
         subprocess.Popen(
             command,
             cwd=str(target_exe.parent),
@@ -445,18 +464,72 @@ def _show_error_box(message: str) -> None:
         pass
 
 
-def apply_update(new_exe: str, target_exe: str, pid: int, autostart: bool = False, wait_timeout: float = 120.0) -> bool:
+def _is_file_lock_error(exc: BaseException) -> bool:
+    return getattr(exc, "winerror", None) in (5, 32) or getattr(exc, "errno", None) in (5, 13, 16, 32)
+
+
+def _cleanup_updater_copy() -> None:
+    if not getattr(sys, "frozen", False) or os.name != "nt":
+        return
+    try:
+        current = Path(sys.executable).resolve()
+        target_dir = updates_dir().resolve()
+        if current.parent not in (target_dir, Path(tempfile_root()).resolve()):
+            return
+        if not current.name.lower().startswith("landeskupdater-"):
+            return
+        subprocess.Popen(
+            ["cmd", "/c", f'ping -n 3 127.0.0.1 >nul & del /f /q "{current}"'],
+            close_fds=True,
+            creationflags=getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+        )
+    except Exception:
+        pass
+
+
+def _manual_fallback(new_path: Path, target: Path) -> Path:
+    try:
+        fallback = target.with_name(f"{target.stem}-new{target.suffix}")
+        fallback.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(new_path, fallback)
+        return fallback
+    except Exception:
+        return new_path
+
+
+def _open_folder(path: Path) -> None:
+    try:
+        os.startfile(str(path))
+    except Exception:
+        pass
+
+
+def apply_update(
+    new_exe: str,
+    target_exe: str,
+    pid: int,
+    autostart: bool = False,
+    wait_timeout: float = 120.0,
+    replace_timeout: float = 60.0,
+    retry_interval: float = 0.5,
+) -> bool:
     new_path = Path(new_exe)
     target = Path(target_exe)
     log_path = updates_dir() / "apply_update.log"
     try:
         if not new_path.exists():
             raise UpdateError("下载的新版本文件不存在")
-        _wait_for_process_exit(pid, timeout=wait_timeout)
+        if not _wait_for_process_exit(pid, timeout=wait_timeout):
+            _open_folder(new_path.parent)
+            raise UpdateError(
+                f"等待旧进程退出超时（{int(wait_timeout)} 秒），未替换程序文件。"
+                f"新版本已保留在：{new_path}。请手动退出蓝桌后重试，或手动覆盖目标程序。"
+            )
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_name(target.name + ".update_tmp")
         last_error = None
-        for _ in range(12):
+        attempts = max(1, math.ceil(max(0.0, replace_timeout) / max(0.01, retry_interval)))
+        for attempt in range(attempts):
             try:
                 shutil.copy2(new_path, tmp)
                 os.replace(tmp, target)
@@ -464,14 +537,20 @@ def apply_update(new_exe: str, target_exe: str, pid: int, autostart: bool = Fals
                 break
             except Exception as exc:
                 last_error = exc
-                time.sleep(0.5)
+                if attempt + 1 < attempts:
+                    time.sleep(max(0.0, retry_interval))
         if last_error is not None:
             try:
                 if tmp.exists():
                     tmp.unlink()
             except OSError:
                 pass
-            raise UpdateError(f"无法替换程序文件，请以管理员身份运行或手动覆盖：{last_error}")
+            fallback = _manual_fallback(new_path, target)
+            hint = "请以管理员身份运行或手动覆盖"
+            if _is_file_lock_error(last_error):
+                hint = "目标程序文件仍被占用或拒绝访问，请彻底退出蓝桌后重试，或手动覆盖"
+            _open_folder(fallback.parent)
+            raise UpdateError(f"无法替换程序文件，{hint}：{last_error}\n新版本已保留在：{fallback}")
         args = [str(target)]
         if autostart:
             args.append("--autostart")
@@ -486,6 +565,7 @@ def apply_update(new_exe: str, target_exe: str, pid: int, autostart: bool = Fals
             log_path.write_text(f"ok {time.strftime('%Y-%m-%d %H:%M:%S')} -> {target}\n", encoding="utf-8")
         except Exception:
             pass
+        _cleanup_updater_copy()
         return True
     except Exception as exc:
         try:
