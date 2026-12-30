@@ -47,6 +47,7 @@ public class HomeActivity extends Activity implements RemoteSession.Listener {
     private TextView tvModeDesc;
     private TextView tvConnectStatus;
     private TextView tvHostsEmpty;
+    private TextView tvDiscoveryStatus;
     private TextView tvOfflineHeader;
     private TextView tvOfflineEmpty;
     private LinearLayout hostsContainer;
@@ -101,6 +102,7 @@ public class HomeActivity extends Activity implements RemoteSession.Listener {
         tvModeDesc = findViewById(R.id.tvModeDesc);
         tvConnectStatus = findViewById(R.id.tvConnectStatus);
         tvHostsEmpty = findViewById(R.id.tvHostsEmpty);
+        tvDiscoveryStatus = findViewById(R.id.tvDiscoveryStatus);
         tvOfflineHeader = findViewById(R.id.tvOfflineHeader);
         tvOfflineEmpty = findViewById(R.id.tvOfflineEmpty);
         hostsContainer = findViewById(R.id.hostsContainer);
@@ -309,18 +311,26 @@ public class HomeActivity extends Activity implements RemoteSession.Listener {
             return;
         }
         discovering = true;
+        if (tvDiscoveryStatus != null) {
+            tvDiscoveryStatus.setText("正在刷新…");
+            tvDiscoveryStatus.setTextColor(getColor(R.color.accent));
+        }
         if (discovered.isEmpty()) {
             tvHostsEmpty.setText("正在搜索局域网内的电脑…");
             tvHostsEmpty.setVisibility(View.VISIBLE);
         }
         executor.execute(() -> {
-            final List<Discovery.Host> hosts = Discovery.discover(getApplicationContext(), 1200);
+            final List<Discovery.Host> hosts = Discovery.discover(getApplicationContext(), 1400);
             runOnUiThread(() -> {
                 discovering = false;
                 if (isFinishing() || isDestroyed()) {
                     return;
                 }
                 updateHosts(hosts);
+                if (tvDiscoveryStatus != null) {
+                    tvDiscoveryStatus.setText(hosts.isEmpty() ? "未发现设备" : "发现 " + hosts.size() + " 台电脑");
+                    tvDiscoveryStatus.setTextColor(getColor(R.color.muted));
+                }
             });
         });
     }

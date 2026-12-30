@@ -247,6 +247,9 @@ static const CGFloat kLDZoomStep = 1.25;
         if (CGRectIsEmpty(self.baseRect)) {
             [self recomputeLayout];
         }
+        if (self.pointerMode) {
+            [self drawCursorInContext:context];
+        }
         return;
     }
     CGContextSetFillColorWithColor(context, [UIColor blackColor].CGColor);
@@ -263,6 +266,14 @@ static const CGFloat kLDZoomStep = 1.25;
     if (!CGRectIsEmpty(self.displayRect)) {
         [image drawInRect:self.displayRect];
     }
+    if (self.pointerMode) {
+        [self drawCursorInContext:context];
+    }
+}
+
+- (void)setPointerMode:(BOOL)pointerMode {
+    _pointerMode = pointerMode;
+    [self setNeedsDisplay];
 }
 
 - (void)drawCursorInContext:(CGContextRef)context {
@@ -629,20 +640,19 @@ static const CGFloat kLDZoomStep = 1.25;
             if (self.singleDownSent && self.controlEnabled) {
                 CGFloat sensitivity = 1.25;
                 id<RemoteViewDelegate> delegate = self.delegate;
+                CGFloat width = CGRectIsEmpty(self.displayRect) ? self.bounds.size.width : self.displayRect.size.width;
+                CGFloat height = CGRectIsEmpty(self.displayRect) ? self.bounds.size.height : self.displayRect.size.height;
                 if (self.cursorRelative) {
                     if ([delegate respondsToSelector:@selector(remoteView:didMoveRelativeX:y:)]) {
                         [delegate remoteView:self didMoveRelativeX:dx * sensitivity y:dy * sensitivity];
                     }
-                } else {
-                    CGFloat width = CGRectIsEmpty(self.displayRect) ? self.bounds.size.width : self.displayRect.size.width;
-                    CGFloat height = CGRectIsEmpty(self.displayRect) ? self.bounds.size.height : self.displayRect.size.height;
-                    CGFloat nx = MAX(0.0, MIN(1.0, self.cursorX + dx * sensitivity / MAX(1.0, width)));
-                    CGFloat ny = MAX(0.0, MIN(1.0, self.cursorY + dy * sensitivity / MAX(1.0, height)));
-                    self.cursorX = nx;
-                    self.cursorY = ny;
-                    if ([delegate respondsToSelector:@selector(remoteView:didMoveDragToX:y:)]) {
-                        [delegate remoteView:self didMoveDragToX:nx y:ny];
-                    }
+                }
+                CGFloat nx = MAX(0.0, MIN(1.0, self.cursorX + dx * sensitivity / MAX(1.0, width)));
+                CGFloat ny = MAX(0.0, MIN(1.0, self.cursorY + dy * sensitivity / MAX(1.0, height)));
+                self.cursorX = nx;
+                self.cursorY = ny;
+                if (!self.cursorRelative && [delegate respondsToSelector:@selector(remoteView:didMoveDragToX:y:)]) {
+                    [delegate remoteView:self didMoveDragToX:nx y:ny];
                 }
             }
             return;
@@ -672,19 +682,18 @@ static const CGFloat kLDZoomStep = 1.25;
             }
         }
         CGFloat sensitivity = 1.25;
+        CGFloat width = CGRectIsEmpty(self.displayRect) ? self.bounds.size.width : self.displayRect.size.width;
+        CGFloat height = CGRectIsEmpty(self.displayRect) ? self.bounds.size.height : self.displayRect.size.height;
         if (self.cursorRelative) {
             if ([delegate respondsToSelector:@selector(remoteView:didMoveRelativeX:y:)]) {
                 [delegate remoteView:self didMoveRelativeX:dx * sensitivity y:dy * sensitivity];
             }
-            return;
         }
-        CGFloat width = CGRectIsEmpty(self.displayRect) ? self.bounds.size.width : self.displayRect.size.width;
-        CGFloat height = CGRectIsEmpty(self.displayRect) ? self.bounds.size.height : self.displayRect.size.height;
         CGFloat nx = MAX(0.0, MIN(1.0, self.cursorX + dx * sensitivity / MAX(1.0, width)));
         CGFloat ny = MAX(0.0, MIN(1.0, self.cursorY + dy * sensitivity / MAX(1.0, height)));
         self.cursorX = nx;
         self.cursorY = ny;
-        if ([delegate respondsToSelector:@selector(remoteView:didMoveDragToX:y:)]) {
+        if (!self.cursorRelative && [delegate respondsToSelector:@selector(remoteView:didMoveDragToX:y:)]) {
             [delegate remoteView:self didMoveDragToX:nx y:ny];
         }
     }
