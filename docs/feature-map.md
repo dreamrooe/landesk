@@ -90,3 +90,15 @@
 | 开机自启最小化 | 设置 → 常规 → 开机自动启动 | 注册表启动命令附加 `--autostart`，开机启动后默认驻留托盘、不弹出主窗口 |
 | 开机自启后打开远控 | 设置 → 常规 → 开机自启后打开远控 | 持久化配置 `autostart_open_host`；随 `--autostart` 启动时自动开启被控服务，再最小化到托盘 |
 | 测试安全 | `windows/tests/README.md` | 测试进程/`LANDESK_TEST_MODE=1` 下电源与 WOL 仅返回成功不执行真实动作；真实键鼠脚本需显式环境变量 |
+
+## v2.5.2 在线更新（Windows / Android，公网版/局域网版分渠道）
+
+| 能力 | Windows | Android | iOS / macOS |
+| --- | --- | --- | --- |
+| 检查渠道 | 公网版匹配 `^v\d+\.\d+\.\d+$`；局域网版匹配 `^v\d+\.\d+\.\d+-lan$`；官方仓库 `dreamrooe/landesk` GitHub Releases | 同左，使用 `BuildConfig.EDITION` 决定渠道 | 不做 |
+| 手动检查 | 设置 → 常规 → 在线更新 → 检查更新 | 我的 → 在线更新 → 检查更新（支持自动检查开关与安装权限引导） | 手动访问 Releases |
+| 自动检查 | 默认开启，每 24 小时最多一次；配置项 `update_auto_check` | 默认开启，每日最多一次；SharedPreferences 记录上次检查时间 | 不做 |
+| 资产 | `LanDesk-Windows.exe` | `LanDesk-Android.apk` | — |
+| 下载与校验 | 下载到本地更新目录，支持进度/取消/重试；校验 `digest` 的 `sha256` | 下载 APK 到应用缓存目录，支持进度/取消；校验 `digest` 的 `sha256` | — |
+| 安装 | 独立子进程等待旧进程退出后替换 exe 并重启，支持 `--autostart` 参数 | 请求安装未知来源应用权限，使用 `FileProvider` 调起系统安装器 | — |
+| 安全限制 | 仅接受官方仓库 HTTPS 资产 URL；测试模式不实际替换运行中的程序 | 仅接受官方仓库 HTTPS 资产 URL；同一 keystore 签名升级 | — |

@@ -195,6 +195,7 @@ def main() -> None:
     parser.add_argument("--web", action="store_true", help="启用浏览器 Web 控制端")
     parser.add_argument("--web-port", type=int, default=0, help="Web 控制端端口（默认 8767）")
     parser.add_argument("--autostart", action="store_true", help="由系统开机自启启动（默认最小化到托盘）")
+    parser.add_argument("--apply-update", nargs=3, metavar=("NEW_EXE", "TARGET_EXE", "PID"), default=None, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.version:
         print(f"{E.APP_NAME} {VERSION}（{E.EDITION_LABEL}）")
@@ -202,6 +203,14 @@ def main() -> None:
     if args.selftest:
         _run_selftest()
         return
+    if args.apply_update:
+        from landesk_core.updater import apply_update
+        new_exe, target_exe, pid_text = args.apply_update
+        try:
+            pid = int(pid_text)
+        except ValueError:
+            pid = 0
+        raise SystemExit(0 if apply_update(new_exe, target_exe, pid, autostart=bool(args.autostart)) else 1)
     if args.host:
         raise SystemExit(_run_host_cli(args))
     if args.host_addr:
