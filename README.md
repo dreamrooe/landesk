@@ -1,4 +1,4 @@
-# 蓝桌（LanDesk）公网版 v2.5.7
+# 蓝桌（LanDesk）公网版 v2.5.8
 
 > **分支导航**：[主线总览](https://github.com/dreamrooe/landesk/blob/main/README.md) · [公网版 public](https://github.com/dreamrooe/landesk/tree/public) · [局域网版 lan](https://github.com/dreamrooe/landesk/tree/lan)
 
@@ -8,7 +8,7 @@
 
 v2.4.1 按 PC 端反馈继续打磨主界面与全屏远控：新增独立“远程求助”页、主界面一屏显示不滚动、设备列表选中高亮与双击直连、全屏悬浮球可拖动/贴边收起、全屏 Alt+Tab 与 Windows 键转发到被控端、控制中心刷新率生效与 iOS 滑动开关、远控窗口自由缩放、关闭按钮悬停无白边、最小化只到任务栏。v2.4.0 的 UU 风格界面与交互迭代：Windows 控制中心改为真全屏并修复画质切换/FPS 优先、单光标、窗口悬停与拖动卡顿、圆角控制中心与全屏悬浮窗；Android 与 iOS 主界面/远控界面统一深色 UU 风格，新增完整操作面板与画质/屏幕/外设/安全/工具/更多子页。
 
-> **重要提示**：2.5.2 / 2.5.3 用户因旧更新器自身缺陷，需手动下载 2.5.7 或更新的 `LanDesk-Windows.exe` 覆盖一次，之后的在线更新正常。
+> **重要提示**：2.5.2 / 2.5.3 用户因旧更新器自身缺陷，需手动下载 2.5.8 或更新的 `LanDesk-Windows.exe` 覆盖一次，之后的在线更新正常。
 
 ## 在线更新（Windows / Android）
 
@@ -27,6 +27,17 @@ v2.4.1 按 PC 端反馈继续打磨主界面与全屏远控：新增独立“远
 ![正在下载更新](docs/screenshots/update-downloading.png)
 
 ![已是最新版本](docs/screenshots/update-latest.png)
+
+## v2.5.8 新增与修复
+
+- **修复 v2.5.7 关键帧卡死回归**：host 侧 `needs_keyframe` 等待增加 0.6 秒超时；超时先重新强制 IDR，再重建编码器，约 1.8 秒仍无关键帧则降级恢复发送普通帧。新连接建立后立即强制关键帧。
+- **强制关键帧兜底**：`force_keyframe()` 在 libx264 / libx265 / libsvtav1 / NVENC 路径上保证下一包为关键帧；硬件编码器忽略帧级强制时重建上下文再编码。
+- **采集与重连恢复**：CaptureWorker 线程自愈；无客户端时清理编码器；客户端重连重置等待状态，连接后 1 秒无视频帧自动重新请求关键帧；断开重连每次 1 秒内出首帧。
+- **诊断增强**：`viewer_diag.log` 新增 `host_encoded_fps`、`host_capture_fps`、`host_target_fps`、`host_keyframe_fallbacks`，区分目标帧率与实际编码帧率。
+- **架构调研**：新增 [docs/arch-compare.md](docs/arch-compare.md)，对比 RustDesk / Moonlight / Parsec / ToDesk / 向日葵 / UU 远程的采集、编码、传输、自适应、解码渲染与输入架构。
+- **实测**：本机 2.5K 虚拟屏首帧 322.8 ms，后续重连 198.2 / 199.5 / 193.9 / 190.2 ms。
+- **重要提示**：2.5.2 / 2.5.3 用户因旧更新器自身缺陷，需手动下载 2.5.8 或更新的 `LanDesk-Windows.exe` 覆盖一次，之后的在线更新正常。
+- **版本号**：Windows / Android / iOS / macOS 统一升级为 2.5.8（Android versionCode 19，iOS build 19）。
 
 ## v2.5.7 新增与修复
 
@@ -300,14 +311,14 @@ v2.4.1 按 PC 端反馈继续打磨主界面与全屏远控：新增独立“远
 
 ## 成品下载（GitHub Releases）
 
-成品不提交到源码仓库，统一放在 [Releases v2.5.7](https://github.com/dreamrooe/landesk/releases/tag/v2.5.7)：
+成品不提交到源码仓库，统一放在 [Releases v2.5.8](https://github.com/dreamrooe/landesk/releases/tag/v2.5.8)：
 
-- [LanDesk-Windows.exe](https://github.com/dreamrooe/landesk/releases/download/v2.5.7/LanDesk-Windows.exe)：Windows 单文件程序（被控端 + 控制端 + 网页服务），Windows 10/11 x64。
-- [LanDesk-Android.apk](https://github.com/dreamrooe/landesk/releases/download/v2.5.7/LanDesk-Android.apk)：安卓安装包（手机 + 电视通用）。
-- [LanDesk-iOS.ipa](https://github.com/dreamrooe/landesk/releases/download/v2.5.7/LanDesk-iOS.ipa)：苹果控制端（TrollStore / 巨魔，iOS 14.0+，arm64）。
-- [allow_firewall.bat](https://github.com/dreamrooe/landesk/releases/download/v2.5.7/allow_firewall.bat)：Windows 防火墙放行脚本（TCP 8765、UDP 8766、TCP 8767，专用网络和公用网络）。
-- [USAGE-zh.txt](https://github.com/dreamrooe/landesk/releases/download/v2.5.7/USAGE-zh.txt)：简明使用说明。
-- [LanDesk-2.5.7.zip](https://github.com/dreamrooe/landesk/releases/download/v2.5.7/LanDesk-2.5.7.zip)：以上文件打包合集。
+- [LanDesk-Windows.exe](https://github.com/dreamrooe/landesk/releases/download/v2.5.8/LanDesk-Windows.exe)：Windows 单文件程序（被控端 + 控制端 + 网页服务），Windows 10/11 x64。
+- [LanDesk-Android.apk](https://github.com/dreamrooe/landesk/releases/download/v2.5.8/LanDesk-Android.apk)：安卓安装包（手机 + 电视通用）。
+- [LanDesk-iOS.ipa](https://github.com/dreamrooe/landesk/releases/download/v2.5.8/LanDesk-iOS.ipa)：苹果控制端（TrollStore / 巨魔，iOS 14.0+，arm64）。
+- [allow_firewall.bat](https://github.com/dreamrooe/landesk/releases/download/v2.5.8/allow_firewall.bat)：Windows 防火墙放行脚本（TCP 8765、UDP 8766、TCP 8767，专用网络和公用网络）。
+- [USAGE-zh.txt](https://github.com/dreamrooe/landesk/releases/download/v2.5.8/USAGE-zh.txt)：简明使用说明。
+- [LanDesk-2.5.8.zip](https://github.com/dreamrooe/landesk/releases/download/v2.5.8/LanDesk-2.5.8.zip)：以上文件打包合集。
 
 源码在 `windows/`、`android/`、`ios/`、`macos/`；本地构建输出目录 `dist/` 已加入 `.gitignore`。
 

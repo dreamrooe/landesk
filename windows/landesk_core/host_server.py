@@ -102,6 +102,9 @@ _RESERVED_WIN_NAMES = {
     *{f"lpt{i}" for i in range(1, 10)},
 }
 
+KEYFRAME_TIMEOUT_S = 0.6
+KEYFRAME_MAX_RETRIES = 2
+
 
 def _friendly_bind_error(exc: Exception, port: int) -> str:
     code = getattr(exc, "winerror", None) or getattr(exc, "errno", None)
@@ -209,6 +212,10 @@ class ClientSession:
     audio: bool = False
     mic: bool = False
     needs_keyframe: bool = False
+    keyframe_wait_since: float = 0.0
+    keyframe_wait_deadline: float = 0.0
+    keyframe_retries: int = 0
+    keyframe_fallbacks: int = 0
     frames_dropped: int = 0
     connected_at: float = field(default_factory=time.monotonic)
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -1250,9 +1257,11 @@ class HostServer:
             custom_crf=max(12, min(40, int(message.get("custom_crf") or 20))),
             audio=bool(message.get("audio", False)) and self._has_permission("audio"),
             mic=bool(message.get("mic", False)) and self._has_permission("mic") and mode == "control",
-            needs_keyframe=(requested_codec != "jpeg"),
+            needs_keyframe=False,
         )
         self._clients[client_id] = client
+        if requested_codec != "jpeg":
+            self._force_keyframe_for_client(client, clear_queue=False)
         if mode == "control" and self._controller_id is None:
             self._controller_id = client_id
         if mode == "control" and self._config.get("physical_input_lock", False):
@@ -1260,11 +1269,6 @@ class HostServer:
         self._publish_clients()
         self._apply_capture_settings()
         self._audit.write("connect", client_id=client_id, name=client_name, ip=remote_ip, mode=mode, codec=requested_codec)
-        if requested_codec != "jpeg":
-            with self._h264_lock:
-                encoder = self._encoders.get(requested_codec)
-                if encoder is not None:
-                    encoder.force_keyframe()
 
         vx, vy, vw, vh = get_monitor_rect(client.monitor)
         max_width = getattr(self._capturer, "target_width", None) or getattr(self._capturer, "max_width", None)
@@ -1439,6 +1443,9 @@ class HostServer:
             self._physical_lock.set_locked(False)
         if not self._clients:
             self._capture_worker.set_active(False)
+            with self._h264_lock:
+                self._encoders.clear()
+                self._h264_encoder = None
             self._adjust_quality(100, 0.0)
             try:
                 await asyncio.to_thread(self._maybe_disable_virtual_display)
@@ -1511,7 +1518,6 @@ class HostServer:
         wanted = {
             client.codec for client in clients
             if client.codec != "jpeg"
-            and not (client.frame_queue is not None and client.frame_queue.full())
         }
         want_jpeg = any(client.codec == "jpeg" for client in clients)
         outputs = []
@@ -1556,6 +1562,8 @@ class HostServer:
                         self._encoder_rebuilds += 1
                         if codec == "h264":
                             self._h264_encoder = encoder
+                        if any(c.needs_keyframe for c in clients if c.codec == codec):
+                            encoder.force_keyframe()
                     payload, keyframe = encoder.encode(frame)
                 if payload:
                     outputs.append((codec, payload, width, height, seq, keyframe))
@@ -1564,7 +1572,7 @@ class HostServer:
                 for client in clients:
                     if client.codec == codec:
                         client.codec = "jpeg"
-                        client.needs_keyframe = False
+                        self._clear_keyframe_wait(client)
                 want_jpeg = True
         if want_jpeg:
             try:
@@ -1597,9 +1605,15 @@ class HostServer:
                 continue
             if codec != "jpeg":
                 if client.needs_keyframe and not keyframe:
-                    continue
+                    now = time.monotonic()
+                    if client.keyframe_wait_deadline and now >= client.keyframe_wait_deadline:
+                        self._recover_keyframe_wait(client, now)
+                        if client.needs_keyframe:
+                            continue
+                    else:
+                        continue
                 if keyframe:
-                    client.needs_keyframe = False
+                    self._clear_keyframe_wait(client)
                 queue = client.frame_queue
                 if queue is None:
                     queue = asyncio.Queue(maxsize=1)
@@ -1608,10 +1622,11 @@ class HostServer:
                     client.frames_dropped += 1
                     client.dropped_total += 1
                     client.rx_dropped += 1
+                    self._drop_client_queue(client)
                     # The sender is behind: drop the stale queued frame and ask
                     # for an IDR immediately instead of waiting for GOP expiry.
                     if not client.needs_keyframe:
-                        self._force_keyframe_for_client(client)
+                        self._force_keyframe_for_client(client, clear_queue=False)
                     continue
                 queue.put_nowait(frame)
                 client.frame_event.set()
@@ -1662,6 +1677,9 @@ class HostServer:
                 elapsed = max(0.001, now - self._last_stats_time)
                 self._last_stats_time = now
                 clients = list(self._clients.values())
+                if clients:
+                    self._capture_worker.ensure_running()
+                    self._watchdog_keyframes(now)
                 total_bytes = sum(client.bytes_sent for client in clients)
                 for client in clients:
                     client.bytes_sent = 0
@@ -1704,6 +1722,7 @@ class HostServer:
                         client_stats["effective_fps"] = client.effective_fps
                         client_stats["client_fps"] = client.fps
                         client_stats["needs_keyframe"] = client.needs_keyframe
+                        client_stats["keyframe_fallbacks"] = client.keyframe_fallbacks
                         client_stats["queue_dropped"] = client.frames_dropped
                         client_stats["rx_fps"] = client.rx_fps
                         client_stats["rx_decode_ms"] = client.rx_decode_ms
@@ -1755,19 +1774,76 @@ class HostServer:
             raise
 
     # ------------------------------------------------------------------- input
-    def _force_keyframe_for_client(self, client: ClientSession) -> None:
+    def _arm_keyframe_wait(self, client: ClientSession) -> None:
+        if client.codec == "jpeg":
+            self._clear_keyframe_wait(client)
+            return
+        now = time.monotonic()
+        if not client.needs_keyframe or client.keyframe_wait_since <= 0.0:
+            client.keyframe_wait_since = now
+            client.keyframe_retries = 0
         client.needs_keyframe = True
+        if client.keyframe_wait_deadline <= 0.0:
+            client.keyframe_wait_deadline = now + KEYFRAME_TIMEOUT_S
+
+    def _clear_keyframe_wait(self, client: ClientSession) -> None:
+        client.needs_keyframe = False
+        client.keyframe_wait_since = 0.0
+        client.keyframe_wait_deadline = 0.0
+        client.keyframe_retries = 0
+
+    def _drop_client_queue(self, client: ClientSession) -> None:
         if client.frame_queue is not None:
             while not client.frame_queue.empty():
                 try:
                     client.frame_queue.get_nowait()
                 except asyncio.QueueEmpty:
                     break
+
+    def _force_keyframe_for_client(self, client: ClientSession, clear_queue: bool = True) -> None:
+        if client.codec == "jpeg":
+            self._clear_keyframe_wait(client)
+            return
+        self._arm_keyframe_wait(client)
+        if clear_queue:
+            self._drop_client_queue(client)
         with self._h264_lock:
             encoder = self._encoders.get(client.codec)
             if encoder is not None:
                 encoder.force_keyframe()
                 self._keyframe_requests += 1
+
+    def _force_keyframes_for_all(self) -> None:
+        for item in list(self._clients.values()):
+            if item.codec != "jpeg":
+                self._force_keyframe_for_client(item)
+
+    def _recover_keyframe_wait(self, client: ClientSession, now: Optional[float] = None) -> None:
+        if client.codec == "jpeg":
+            self._clear_keyframe_wait(client)
+            return
+        if client.keyframe_retries >= KEYFRAME_MAX_RETRIES:
+            client.keyframe_fallbacks += 1
+            self._clear_keyframe_wait(client)
+            return
+        client.keyframe_retries += 1
+        now = time.monotonic() if now is None else now
+        if client.keyframe_retries == 1:
+            self._force_keyframe_for_client(client, clear_queue=True)
+        else:
+            with self._h264_lock:
+                self._encoders.pop(client.codec, None)
+                self._encoder_rebuilds += 1
+            self._drop_client_queue(client)
+        client.keyframe_wait_deadline = now + KEYFRAME_TIMEOUT_S
+
+    def _watchdog_keyframes(self, now: Optional[float] = None) -> None:
+        now = time.monotonic() if now is None else now
+        for client in list(self._clients.values()):
+            if client.codec == "jpeg":
+                continue
+            if client.needs_keyframe and client.keyframe_wait_deadline and now >= client.keyframe_wait_deadline:
+                self._recover_keyframe_wait(client, now)
 
     def _handle_rx_report(self, client: ClientSession, message: dict) -> None:
         try:
@@ -1869,18 +1945,11 @@ class HostServer:
             if requested != "jpeg" and not self._video_available:
                 requested = "jpeg"
             client.codec = requested
-            client.needs_keyframe = requested != "jpeg"
-            if client.frame_queue is not None:
-                while not client.frame_queue.empty():
-                    try:
-                        client.frame_queue.get_nowait()
-                    except asyncio.QueueEmpty:
-                        break
             if requested != "jpeg":
-                with self._h264_lock:
-                    encoder = self._encoders.get(requested)
-                    if encoder is not None:
-                        encoder.force_keyframe()
+                self._force_keyframe_for_client(client)
+            else:
+                self._clear_keyframe_wait(client)
+                self._drop_client_queue(client)
             self._publish_clients()
             try:
                 await self._send_json(client, {"type": "codec_changed", "codec": requested})
@@ -1894,13 +1963,11 @@ class HostServer:
                 if requested != "jpeg" and not self._video_available:
                     requested = "jpeg"
                 client.codec = requested
-                client.needs_keyframe = requested != "jpeg"
-                if client.frame_queue is not None:
-                    while not client.frame_queue.empty():
-                        try:
-                            client.frame_queue.get_nowait()
-                        except asyncio.QueueEmpty:
-                            break
+                if requested != "jpeg":
+                    self._force_keyframe_for_client(client)
+                else:
+                    self._clear_keyframe_wait(client)
+                    self._drop_client_queue(client)
                 client.latest_frame = None
             if "quality" in message:
                 client.quality = normalize_quality(message.get("quality"), client.quality)
@@ -1923,17 +1990,7 @@ class HostServer:
                 except (TypeError, ValueError):
                     pass
             self._apply_capture_settings()
-            if client.codec != "jpeg":
-                client.needs_keyframe = True
-                if client.frame_queue is not None:
-                    while not client.frame_queue.empty():
-                        try:
-                            client.frame_queue.get_nowait()
-                        except asyncio.QueueEmpty:
-                            break
-                with self._h264_lock:
-                    for encoder in self._encoders.values():
-                        encoder.force_keyframe()
+            self._force_keyframes_for_all()
             self._publish_clients()
             try:
                 await self._send_json(client, {
@@ -1957,9 +2014,7 @@ class HostServer:
             if 0 <= monitor < len(self._monitors):
                 client.monitor = monitor
                 self._apply_capture_settings()
-                with self._h264_lock:
-                    for encoder in self._encoders.values():
-                        encoder.force_keyframe()
+                self._force_keyframes_for_all()
                 self._publish_clients()
                 virtual = bool(self._monitors[monitor].get("virtual"))
                 try:
@@ -2055,9 +2110,7 @@ class HostServer:
                 client.game_prev = None
                 self._gamepad.release_all()
             self._apply_capture_settings()
-            with self._h264_lock:
-                for encoder in self._encoders.values():
-                    encoder.force_keyframe()
+            self._force_keyframes_for_all()
             self._publish_clients()
             try:
                 await self._send_json(client, {
@@ -2076,16 +2129,7 @@ class HostServer:
                 pass
             return
         if kind == "keyframe":
-            client.needs_keyframe = True
-            if client.frame_queue is not None:
-                while not client.frame_queue.empty():
-                    try:
-                        client.frame_queue.get_nowait()
-                    except asyncio.QueueEmpty:
-                        break
-            with self._h264_lock:
-                for encoder in self._encoders.values():
-                    encoder.force_keyframe()
+            self._force_keyframe_for_client(client)
             return
         if kind == "ping":
             try:
