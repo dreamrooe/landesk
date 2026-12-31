@@ -80,6 +80,8 @@ typedef NS_ENUM(NSInteger, LDSessionState) {
 @property(nonatomic, readonly) NSUInteger receivedFrameCount;
 @property(nonatomic, readonly) NSUInteger decodedFrameCount;
 @property(nonatomic, readonly) NSUInteger decodeFailureCount;
+@property(nonatomic, readonly) NSUInteger droppedFrameCount;
+@property(nonatomic, readonly) BOOL hardwareDecodeActive;
 @property(nonatomic, assign) NSInteger decodeMaxPixelSize;
 
 + (instancetype)sharedSession;
