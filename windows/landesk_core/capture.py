@@ -177,21 +177,18 @@ class ScreenCapturer:
         if not limit or width <= limit:
             return frame, width, height
         scale = limit / float(width)
-        new_size = (max(1, round(width * scale)), max(1, round(height * scale)))
+        # H.264/HEVC 4:2:0 needs even dimensions; round down to an even size.
+        new_w = max(2, int(round(width * scale)) & ~1)
+        new_h = max(2, int(round(height * scale)) & ~1)
+        new_size = (new_w, new_h)
         if isinstance(frame, Image.Image):
-            return frame.resize(new_size, Image.Resampling.BILINEAR), new_size[0], new_size[1]
+            return frame.resize(new_size, Image.Resampling.LANCZOS), new_size[0], new_size[1]
         if np is not None:
             try:
                 import av as _av
-                if getattr(frame, "ndim", 0) == 3 and frame.shape[2] == 4:
-                    vf = _av.VideoFrame.from_numpy_buffer(frame, format="bgra")
-                    vf = vf.reformat(width=new_size[0], height=new_size[1], format="bgra")
-                    out = vf.to_ndarray()
-                    if not out.flags["C_CONTIGUOUS"]:
-                        out = out.copy()
-                    return out, new_size[0], new_size[1]
-                vf = _av.VideoFrame.from_numpy_buffer(frame, format="rgb24")
-                vf = vf.reformat(width=new_size[0], height=new_size[1], format="rgb24")
+                fmt = "bgra" if getattr(frame, "ndim", 0) == 3 and frame.shape[2] == 4 else "rgb24"
+                vf = _av.VideoFrame.from_numpy_buffer(frame, format=fmt)
+                vf = vf.reformat(width=new_size[0], height=new_size[1], format=fmt, interpolation="LANCZOS")
                 out = vf.to_ndarray()
                 if not out.flags["C_CONTIGUOUS"]:
                     out = out.copy()
@@ -200,9 +197,9 @@ class ScreenCapturer:
                 pass
             if getattr(frame, "ndim", 0) == 3 and frame.shape[2] == 4:
                 image = Image.frombuffer("RGBA", (width, height), frame, "raw", "BGRA", 0, 1)
-                resized = np.asarray(image.resize(new_size, Image.Resampling.BILINEAR))
+                resized = np.asarray(image.resize(new_size, Image.Resampling.LANCZOS))
                 return np.ascontiguousarray(resized[:, :, [2, 1, 0, 3]]), new_size[0], new_size[1]
-            return np.asarray(Image.fromarray(frame).resize(new_size, Image.Resampling.BILINEAR)), new_size[0], new_size[1]
+            return np.asarray(Image.fromarray(frame).resize(new_size, Image.Resampling.LANCZOS)), new_size[0], new_size[1]
         return frame, width, height
 
     def _draw_watermark(self, frame, width: int, height: int):
@@ -344,7 +341,7 @@ class ScreenCapturer:
         if self.target_width and width > self.target_width:
             scale = self.target_width / float(width)
             new_size = (max(1, round(width * scale)), max(1, round(height * scale)))
-            image = image.resize(new_size, Image.Resampling.BILINEAR)
+            image = image.resize(new_size, Image.Resampling.LANCZOS)
         if self.draw_cursor and get_cursor_visible():
             cx, cy = get_cursor_pos()
             px = (cx - vx) * scale

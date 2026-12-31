@@ -219,6 +219,9 @@ user32.EnumDisplayMonitors.argtypes = [wintypes.HDC, ctypes.POINTER(wintypes.REC
 user32.EnumDisplayMonitors.restype = wintypes.BOOL
 user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MONITORINFOEXW)]
 user32.GetMonitorInfoW.restype = wintypes.BOOL
+user32.MonitorFromPoint.argtypes = [POINT, wintypes.DWORD]
+user32.MonitorFromPoint.restype = wintypes.HMONITOR
+MONITOR_DEFAULTTONEAREST = 2
 
 
 def enumerate_monitors() -> list[dict]:
@@ -234,6 +237,10 @@ def enumerate_monitors() -> list[dict]:
                 "y": int(info.rcMonitor.top),
                 "width": int(info.rcMonitor.right - info.rcMonitor.left),
                 "height": int(info.rcMonitor.bottom - info.rcMonitor.top),
+                "work_x": int(info.rcWork.left),
+                "work_y": int(info.rcWork.top),
+                "work_width": int(info.rcWork.right - info.rcWork.left),
+                "work_height": int(info.rcWork.bottom - info.rcWork.top),
                 "primary": bool(info.dwFlags & 1),
                 "device": str(info.szDevice),
             })
@@ -247,6 +254,46 @@ def enumerate_monitors() -> list[dict]:
         vx, vy, vw, vh = get_virtual_screen_rect()
         monitors.append({"index": 0, "x": vx, "y": vy, "width": vw, "height": vh, "primary": True, "device": "DISPLAY"})
     return monitors
+
+
+def get_monitor_work_rect_at(x: int, y: int) -> tuple[int, int, int, int]:
+    """Return the work area (rcWork) of the monitor nearest to (x, y)."""
+    try:
+        hmonitor = user32.MonitorFromPoint(POINT(int(x), int(y)), MONITOR_DEFAULTTONEAREST)
+        if hmonitor:
+            info = MONITORINFOEXW()
+            info.cbSize = ctypes.sizeof(MONITORINFOEXW)
+            if user32.GetMonitorInfoW(hmonitor, ctypes.byref(info)):
+                rect = info.rcWork
+                width = int(rect.right - rect.left)
+                height = int(rect.bottom - rect.top)
+                if width > 0 and height > 0:
+                    return (int(rect.left), int(rect.top), width, height)
+    except Exception:
+        pass
+    vx, vy, vw, vh = get_virtual_screen_rect()
+    return (vx, vy, vw, vh)
+
+
+def get_monitor_work_rect(index: int = 0) -> tuple[int, int, int, int]:
+    """Return the work area of monitor ``index`` (falls back to monitor 0)."""
+    monitors = enumerate_monitors()
+    try:
+        index = int(index)
+    except (TypeError, ValueError):
+        index = 0
+    if index < 0 or index >= len(monitors):
+        index = 0
+    info = monitors[index] if monitors else {}
+    if info.get("work_width") and info.get("work_height"):
+        return (
+            int(info.get("work_x", 0)),
+            int(info.get("work_y", 0)),
+            int(info["work_width"]),
+            int(info["work_height"]),
+        )
+    vx, vy, vw, vh = get_virtual_screen_rect()
+    return (vx, vy, vw, vh)
 
 
 def get_monitor_rect(index: int = 0) -> tuple[int, int, int, int]:

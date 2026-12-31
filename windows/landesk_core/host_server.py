@@ -27,7 +27,8 @@ from .capture import CaptureWorker, ScreenCapturer, encode_jpeg_rgb
 from .config import host_name as default_host_name, receive_dir, recordings_dir
 from .discovery import DiscoveryResponder
 from .gamepad_win import GamepadInjector
-from .input_win import InputInjector
+from .input_win import InputInjector, InputWorker
+from .net_util import enable_tcp_nodelay
 from .protocol import (
     APP_NAME,
     APPROVAL_TIMEOUT,
@@ -271,6 +272,9 @@ class ClientSession:
     udp_rtt_ms: float = 0.0
     udp_jitter_ms: float = 0.0
     udp_reorder: int = 0
+    view_width: int = 0
+    view_height: int = 0
+    view_fullscreen: bool = False
 
 
 class HostUdpProtocol(asyncio.DatagramProtocol):
@@ -323,6 +327,7 @@ class HostServer:
         self.on_terminal = on_terminal
         self.on_power = on_power
         self._injector = injector or InputInjector()
+        self._input_worker = InputWorker(self._injector, high_priority=True, on_ack=self._on_input_ack)
         self._gamepad = GamepadInjector()
         default_capturer = capturer is None
         self._capturer = capturer or ScreenCapturer(quality=90, subsampling=2, draw_cursor=False)
@@ -845,8 +850,25 @@ class HostServer:
         except Exception:
             pass
         resolution = source.resolution if source is not None else "native"
+        target_width = resolution_width(resolution)
+        if (
+            target_width is None
+            and source is not None
+            and bool(self._config.get("adaptive_resolution", True))
+            and int(getattr(source, "view_width", 0) or 0) > 0
+        ):
+            try:
+                _mx, _my, mw, mh = get_monitor_rect(monitor)
+                view_w = int(source.view_width)
+                view_h = int(getattr(source, "view_height", 0) or 0)
+                fit_w = view_w
+                if view_h > 0 and mw > 0 and mh > 0:
+                    fit_w = min(view_w, int(view_h * mw / float(mh)))
+                target_width = max(320, fit_w & ~1)
+            except Exception:
+                target_width = None
         try:
-            self._capturer.set_target_width(resolution_width(resolution))
+            self._capturer.set_target_width(target_width)
         except Exception:
             pass
         self._capture_worker.set_fps(float(self.target_fps))
@@ -943,6 +965,10 @@ class HostServer:
         self._thread = None
         self._loop = None
         self._running = False
+        try:
+            self._input_worker.stop()
+        except Exception:
+            pass
 
     def _thread_main(self) -> None:
         loop = asyncio.new_event_loop()
@@ -1305,6 +1331,7 @@ class HostServer:
 
     # ------------------------------------------------------------- connections
     async def _handle_connection(self, websocket) -> None:
+        enable_tcp_nodelay(websocket)
         try:
             remote_ip = websocket.remote_address[0]
         except Exception:
@@ -1633,6 +1660,10 @@ class HostServer:
             client.sender_task = None
         if self._controller_id == client.id:
             self._controller_id = None
+            try:
+                self._input_worker.clear_pending()
+            except Exception:
+                pass
             self._injector.release_all()
             self._gamepad.release_all()
         self._abort_client_transfers(client.id)
@@ -1735,6 +1766,7 @@ class HostServer:
         limit = int(settings.get("bandwidth_limit_kbps") or 0)
         if limit > 0:
             effective_bitrate = min(effective_bitrate, limit) if effective_bitrate else limit
+        fallback_color_codecs = set()
         for codec in list(wanted):
             try:
                 effective_color = "420" if codec == "av1" else settings["color_mode"]
@@ -1747,7 +1779,7 @@ class HostServer:
                         or encoder.height != height
                         or encoder.color_mode != effective_color
                         or encoder.hardware != settings["hardware"]
-                        or encoder.bitrate_kbps != effective_bitrate
+                        or getattr(encoder, "desired_bitrate_kbps", encoder.bitrate_kbps) != effective_bitrate
                         or encoder.crf != desired_crf
                         or encoder.low_latency != low_latency
                     ):
@@ -1768,6 +1800,8 @@ class HostServer:
                             self._h264_encoder = encoder
                         if any(c.needs_keyframe for c in clients if c.codec == codec):
                             encoder.force_keyframe()
+                    if getattr(encoder, "color_fallback", False) and effective_color == "444":
+                        fallback_color_codecs.add(codec)
                     payload, keyframe = encoder.encode(frame)
                 if payload:
                     outputs.append((codec, payload, width, height, seq, keyframe))
@@ -1778,6 +1812,8 @@ class HostServer:
                         client.codec = "jpeg"
                         self._clear_keyframe_wait(client)
                 want_jpeg = True
+        if fallback_color_codecs:
+            self._notify_color_fallback(fallback_color_codecs)
         if want_jpeg:
             try:
                 jpeg = encode_jpeg_rgb(frame, quality=quality_jpeg(settings["quality"], self.quality), subsampling=2)
@@ -1785,6 +1821,56 @@ class HostServer:
             except Exception:
                 pass
         return outputs
+
+    def _notify_color_fallback(self, codecs) -> None:
+        for client in list(self._clients.values()):
+            if client.codec in codecs and client.color_mode == "444":
+                client.color_mode = "420"
+                self._schedule(self._send_color_fallback(client))
+        try:
+            self._publish_clients()
+        except Exception:
+            pass
+
+    async def _send_color_fallback(self, client: ClientSession) -> None:
+        try:
+            await self._send_json(client, {
+                "type": "video_changed",
+                "codec": client.codec,
+                "quality": client.quality,
+                "resolution": client.resolution,
+                "color_mode": "420",
+                "hardware": client.hardware,
+                "bitrate_kbps": client.bitrate_kbps,
+                "custom_crf": client.custom_crf,
+                "color_fallback": True,
+            })
+            await self._safe_toast(client, "当前显卡或编码器不支持 4:4:4，已自动回退 4:2:0")
+        except Exception:
+            pass
+
+    def _on_input_ack(self, token, ok: bool, queue_ms: float, apply_ms: float) -> None:
+        try:
+            client_id, t = token
+        except Exception:
+            return
+        client = self._clients.get(client_id)
+        if client is None:
+            return
+        payload = {
+            "type": "input_ack",
+            "t": t,
+            "ok": bool(ok),
+            "queue_ms": round(float(queue_ms), 2),
+            "apply_ms": round(float(apply_ms), 2),
+        }
+        self._schedule(self._send_input_ack(client, payload))
+
+    async def _send_input_ack(self, client: ClientSession, payload: dict) -> None:
+        try:
+            await self._send_json(client, payload)
+        except Exception:
+            pass
 
     def _on_capture_frame(self, *args) -> None:
         loop = self._loop
@@ -1950,6 +2036,11 @@ class HostServer:
                     "encoder_rebuilds": self._encoder_rebuilds,
                     "keyframe_requests": self._keyframe_requests,
                 }
+                input_stats = self._input_worker.stats()
+                stats["input_queue_ms"] = input_stats.get("queue_p95_ms", 0.0)
+                stats["input_apply_ms"] = input_stats.get("apply_p95_ms", 0.0)
+                stats["input_coalesced"] = input_stats.get("coalesced", 0)
+                stats["input_priority"] = bool(input_stats.get("priority", False))
                 for client in clients:
                     try:
                         client_stats = dict(stats)
@@ -2290,6 +2381,17 @@ class HostServer:
             except Exception:
                 pass
             return
+        if kind == "display_size":
+            try:
+                view_w = max(0, int(message.get("width") or 0))
+                view_h = max(0, int(message.get("height") or 0))
+            except (TypeError, ValueError):
+                view_w = view_h = 0
+            client.view_width = view_w
+            client.view_height = view_h
+            client.view_fullscreen = bool(message.get("fullscreen", False))
+            self._apply_capture_settings()
+            return
         if kind == "set_monitor":
             try:
                 monitor = int(message.get("monitor", 0))
@@ -2584,6 +2686,10 @@ class HostServer:
         if kind in ("mouse", "wheel", "key", "combo", "text") and not self._has_permission("input"):
             await self._safe_toast(client, "输入控制已关闭")
             return
+        token = None
+        raw_t = message.get("t")
+        if isinstance(raw_t, (int, float)):
+            token = (client.id, float(raw_t))
         try:
             if kind == "clipboard":
                 text = message.get("text")
@@ -2603,34 +2709,34 @@ class HostServer:
                         except (TypeError, ValueError):
                             dx = 0.0
                             dy = 0.0
-                        self._injector.move_relative(dx, dy)
+                        self._input_worker.submit("move", ("rel", dx, dy), token)
                     else:
-                        self._injector.move(clamp01(message.get("x")), clamp01(message.get("y")))
+                        self._input_worker.submit("move", ("abs", clamp01(message.get("x")), clamp01(message.get("y"))), token)
                 elif action in ("down", "up", "click", "tap"):
                     button = str(message.get("button") or "left").lower()
                     x = message.get("x")
                     y = message.get("y")
                     nx = clamp01(x) if x is not None else None
                     ny = clamp01(y) if y is not None else None
-                    self._injector.button(action, button, nx, ny)
+                    self._input_worker.submit("button", (action, button, nx, ny), token)
             elif kind == "wheel":
                 try:
                     delta = int(message.get("delta", 0))
                 except (TypeError, ValueError):
                     delta = 0
-                self._injector.wheel(delta)
+                self._input_worker.submit("wheel", delta, token)
             elif kind == "key":
                 action = str(message.get("action") or "tap").lower()
                 if action in ("down", "up", "tap", "click"):
-                    self._injector.key(action, message.get("key"))
+                    self._input_worker.submit("key", (action, message.get("key")), token)
             elif kind == "combo":
                 keys = message.get("keys")
                 if isinstance(keys, list):
-                    self._injector.combo(keys)
+                    self._input_worker.submit("combo", list(keys), token)
             elif kind == "text":
                 text = message.get("text")
                 if isinstance(text, str):
-                    self._injector.text(text[:MAX_TEXT_LENGTH])
+                    self._input_worker.submit("text", text[:MAX_TEXT_LENGTH], token)
         except Exception:
             pass
 

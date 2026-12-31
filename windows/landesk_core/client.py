@@ -45,6 +45,7 @@ from .protocol import (
     unpack_video_frame,
 )
 from .security import client_ssl_context, peer_cert_fingerprint
+from .net_util import enable_tcp_nodelay
 from .video import H264_AVAILABLE, H264Decoder, VideoDecoder
 from .udp_video import (
     FrameReassembler,
@@ -241,6 +242,13 @@ class RemoteClient:
         self._pending_mouse: Optional[dict] = None
         self._mouse_flush_scheduled = False
         self._display_size = (1280, 720, False)
+        self._display_size_pending: Optional[tuple[int, int, bool]] = None
+        self._display_size_timer = None
+        self._input_rtt_samples: collections.deque = collections.deque(maxlen=240)
+        self._input_sent = 0
+        self._input_acks = 0
+        self._decode_hw = False
+        self._decode_hw_fallback = False
         self._codec = "jpeg"
         self.fps = DEFAULT_FPS
         self._audio_player: Optional[AudioPlayer] = None
@@ -258,7 +266,7 @@ class RemoteClient:
         self._codec_requested = "h264"
         self._quality = "high"
         self._resolution = "native"
-        self._color_mode = "420"
+        self._color_mode = "444"
         self._hardware = True
         self._bitrate_kbps = 0
         self._custom_crf = 20
@@ -311,7 +319,7 @@ class RemoteClient:
         codec: str = "h264",
         quality: str = "high",
         resolution: str = "native",
-        color_mode: str = "420",
+        color_mode: str = "444",
         hardware: bool = True,
         bitrate_kbps: int = 0,
         custom_crf: int = 20,
@@ -343,7 +351,7 @@ class RemoteClient:
         self._codec_requested = normalize_codec(codec, "h264")
         self._quality = normalize_quality(quality, "high")
         self._resolution = normalize_resolution(resolution, "native")
-        self._color_mode = normalize_color_mode(color_mode, "420")
+        self._color_mode = normalize_color_mode(color_mode, "444")
         self._hardware = bool(hardware)
         self._bitrate_kbps = max(0, int(bitrate_kbps or 0))
         try:
@@ -379,6 +387,11 @@ class RemoteClient:
         self._udp_reorder_reported = 0
         self._audio_enabled = bool(audio)
         self._mic_enabled = bool(mic)
+        self._display_size_pending = None
+        self._display_size_timer = None
+        self._input_rtt_samples.clear()
+        self._input_sent = 0
+        self._input_acks = 0
         self._closing = False
         self._closed_notified = False
         self._await_keyframe = False
@@ -462,6 +475,7 @@ class RemoteClient:
             ) as ws:
                 self._ws = ws
                 self._send_lock = asyncio.Lock()
+                enable_tcp_nodelay(ws)
                 if self._tls and self._fingerprint:
                     try:
                         ssl_object = ws.transport.get_extra_info("ssl_object")
@@ -943,6 +957,7 @@ class RemoteClient:
         await_total = self._diag_await_total
         if self._await_keyframe and self._diag_await_started:
             await_total += max(0.0, now - self._diag_await_started)
+        input_rtt = list(self._input_rtt_samples)
         return {
             "recv_fps": float(len(times)),
             "recv_gap_p50_ms": round(pct(gaps, 0.50), 2),
@@ -961,6 +976,12 @@ class RemoteClient:
             "frame_queue": len(self._decode_queue),
             "transport": "udp" if self._udp_active else "tcp",
             "decode_backend": str(self._decode_backend or ""),
+            "decode_hw": bool(self._decode_hw),
+            "decode_hw_fallback": bool(self._decode_hw_fallback),
+            "input_rtt_p50_ms": round(pct(input_rtt, 0.50), 2),
+            "input_rtt_p95_ms": round(pct(input_rtt, 0.95), 2),
+            "input_sent": int(self._input_sent),
+            "input_acks": int(self._input_acks),
             "udp_rtt_ms": round(float(self._udp_rtt_ms), 2),
             "udp_jitter_ms": round(float(self._udp_jitter_ms), 2),
             "udp_loss_rate": round(
@@ -1050,23 +1071,27 @@ class RemoteClient:
             self._send_udp(pack_keyframe_request(self._udp_token))
 
     def _enqueue_video(self, codec: str, seq: int, width: int, height: int, payload: bytes) -> None:
+        is_keyframe = self._is_keyframe_payload(payload)
         with self._decode_cond:
+            if self._decode_queue:
+                # The decoder is still busy: keep only the newest frame and
+                # discard the stale pending one.  A dropped inter frame breaks
+                # the reference chain, so wait for the next IDR.
+                self._decode_queue.clear()
+                self._rx_dropped += 1
+                self._diag_dropped_frames += 1
+                self._decode_overflows += 1
+                self._mark_await_keyframe()
+                self._need_keyframe_report = True
+                self._request_keyframe_now()
             if self._await_keyframe:
-                if not self._is_keyframe_payload(payload):
+                if not is_keyframe:
                     self._rx_dropped += 1
                     self._diag_dropped_frames += 1
                     return
                 self._clear_await_keyframe()
                 self._decode_queue.clear()
             self._decode_queue.append((codec, seq, width, height, payload))
-            if len(self._decode_queue) > 3:
-                self._decode_queue.clear()
-                self._mark_await_keyframe()
-                self._need_keyframe_report = True
-                self._rx_dropped += 1
-                self._diag_dropped_frames += 1
-                self._decode_overflows += 1
-                self._request_keyframe_now()
             self._decode_cond.notify()
 
     def _decode_loop(self) -> None:
@@ -1083,15 +1108,20 @@ class RemoteClient:
                 if decoder is None:
                     decoder = VideoDecoder(codec, hardware=bool(getattr(self, "_hardware", True)))
                     self._decoders[codec] = decoder
-                images = decoder.decode_arrays(payload, fit=getattr(self, "_display_size", None))
-                self._decode_backend = str(getattr(decoder, "decoder_name", "") or "")
+                images = decoder.decode_arrays(payload)
+                self._decode_backend = str(getattr(decoder, "backend_label", "") or getattr(decoder, "decoder_name", "") or "")
+                self._decode_hw = bool(getattr(decoder, "_using_hw", False))
+                self._decode_hw_fallback = bool(getattr(decoder, "hw_fallback", False))
+                if hasattr(decoder, "consume_resync") and decoder.consume_resync():
+                    self._need_keyframe_report = True
+                    self._request_keyframe_now()
             except Exception:
                 images = []
             elapsed_ms = (time.perf_counter() - started) * 1000.0
             self._decode_ms_total += elapsed_ms
             self._decode_samples += 1
             self._diag_decode_samples.append((time.monotonic(), elapsed_ms))
-            if codec != "jpeg" and elapsed_ms > max(28.0, 1500.0 / max(1, self.fps)):
+            if codec != "jpeg" and elapsed_ms > max(250.0, 4000.0 / max(1, self.fps)):
                 with self._decode_cond:
                     self._decode_queue.clear()
                     self._mark_await_keyframe()
@@ -1202,6 +1232,13 @@ class RemoteClient:
                     self.on_clipboard(text[:MAX_CLIPBOARD_LENGTH])
                 except Exception:
                     pass
+        elif kind == "input_ack":
+            sent = message.get("t")
+            if isinstance(sent, (int, float)):
+                rtt = max(0.0, (time.perf_counter() - float(sent)) * 1000.0)
+                if rtt < 5000.0:
+                    self._input_rtt_samples.append(rtt)
+                    self._input_acks += 1
         elif kind == "toast":
             text = str(message.get("text") or "")
             if text and self.on_toast is not None:
@@ -1494,8 +1531,48 @@ class RemoteClient:
 
     def set_display_size(self, width: int, height: int, fullscreen: bool = False) -> None:
         try:
-            self._display_size = (max(1, int(width)), max(1, int(height)), bool(fullscreen))
+            size = (max(1, int(width)), max(1, int(height)), bool(fullscreen))
         except (TypeError, ValueError):
+            return
+        if size == self._display_size:
+            return
+        self._display_size = size
+        self._display_size_pending = size
+        loop = self._loop
+        if loop is None or not loop.is_running():
+            return
+        try:
+            loop.call_soon_threadsafe(self._schedule_display_size_flush)
+        except RuntimeError:
+            pass
+
+    def _schedule_display_size_flush(self) -> None:
+        if self._display_size_timer is not None:
+            return
+        loop = self._loop
+        if loop is None:
+            return
+        try:
+            self._display_size_timer = loop.call_later(0.08, self._flush_display_size)
+        except RuntimeError:
+            self._display_size_timer = None
+
+    def _flush_display_size(self) -> None:
+        self._display_size_timer = None
+        size = self._display_size_pending
+        self._display_size_pending = None
+        if size is None:
+            return
+        width, height, fullscreen = size
+        payload = {
+            "type": "display_size",
+            "width": int(width),
+            "height": int(height),
+            "fullscreen": bool(fullscreen),
+        }
+        try:
+            asyncio.ensure_future(self._send_json(payload), loop=self._loop)
+        except Exception:
             pass
 
     def set_fps(self, fps: int) -> bool:
@@ -1509,27 +1586,39 @@ class RemoteClient:
         return True
 
     def _queue_mouse_move(self, payload: dict) -> None:
+        payload = dict(payload)
+        payload["t"] = time.perf_counter()
+        self._input_sent += 1
         self._pending_mouse = payload
         if self._mouse_flush_scheduled:
             return
-        self._mouse_flush_scheduled = True
         loop = self._loop
         if loop is None or not loop.is_running():
             self._mouse_flush_scheduled = False
             return
-
-        async def flush():
-            await asyncio.sleep(0.004)
-            self._mouse_flush_scheduled = False
-            payload = self._pending_mouse
-            self._pending_mouse = None
-            if payload is not None:
-                await self._send_json(payload)
-
+        self._mouse_flush_scheduled = True
         try:
-            asyncio.run_coroutine_threadsafe(flush(), loop)
+            # Flush on the next event-loop tick: bursts coalesce to the latest
+            # position without any artificial delay.
+            loop.call_soon_threadsafe(self._flush_pending_mouse)
         except RuntimeError:
             self._mouse_flush_scheduled = False
+
+    def _flush_pending_mouse(self) -> None:
+        self._mouse_flush_scheduled = False
+        payload = self._pending_mouse
+        self._pending_mouse = None
+        if payload is not None and self._loop is not None:
+            try:
+                asyncio.ensure_future(self._send_json(payload), loop=self._loop)
+            except Exception:
+                pass
+
+    def _input_message(self, payload: dict) -> dict:
+        payload = dict(payload)
+        payload["t"] = time.perf_counter()
+        self._input_sent += 1
+        return payload
 
     def send_mouse_move(self, nx: float, ny: float) -> None:
         self._queue_mouse_move({"type": "mouse", "action": "move", "x": round(clamp01(nx), 5), "y": round(clamp01(ny), 5)})
@@ -1539,17 +1628,19 @@ class RemoteClient:
 
     def send_mouse_button(self, action: str, button: str, nx: float, ny: float) -> None:
         self._send(
-            {
-                "type": "mouse",
-                "action": action,
-                "button": button,
-                "x": round(clamp01(nx), 5),
-                "y": round(clamp01(ny), 5),
-            }
+            self._input_message(
+                {
+                    "type": "mouse",
+                    "action": action,
+                    "button": button,
+                    "x": round(clamp01(nx), 5),
+                    "y": round(clamp01(ny), 5),
+                }
+            )
         )
 
     def send_mouse_button_relative(self, action: str, button: str) -> None:
-        self._send({"type": "mouse", "action": action, "button": button, "relative": True})
+        self._send(self._input_message({"type": "mouse", "action": action, "button": button, "relative": True}))
 
     def set_game_mode(self, enabled: bool) -> None:
         self.game_mode = bool(enabled)
@@ -1559,17 +1650,17 @@ class RemoteClient:
         self._send({"type": "gamepad", "buttons": dict(buttons), "axes": dict(axes)})
 
     def send_wheel(self, delta: int) -> None:
-        self._send({"type": "wheel", "delta": int(delta)})
+        self._send(self._input_message({"type": "wheel", "delta": int(delta)}))
 
     def send_key(self, action: str, key: str) -> None:
-        self._send({"type": "key", "action": action, "key": key})
+        self._send(self._input_message({"type": "key", "action": action, "key": key}))
 
     def send_combo(self, keys: list[str]) -> None:
-        self._send({"type": "combo", "keys": list(keys)})
+        self._send(self._input_message({"type": "combo", "keys": list(keys)}))
 
     def send_text(self, text: str) -> None:
         if text:
-            self._send({"type": "text", "text": text[:MAX_TEXT_LENGTH]})
+            self._send(self._input_message({"type": "text", "text": text[:MAX_TEXT_LENGTH]}))
 
     def send_clipboard(self, text: str) -> None:
         if text:

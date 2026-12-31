@@ -8,7 +8,7 @@ import struct
 from typing import Optional
 
 APP_NAME = "LanDesk"
-VERSION = "2.5.9"
+VERSION = "2.5.10"
 
 DEFAULT_PORT = 8765
 DISCOVERY_PORT = 8766
@@ -32,6 +32,9 @@ CODECS = ("jpeg", "h264", "hevc", "av1")
 QUALITY_PRESETS = ("low", "medium", "high", "ultra", "original", "custom")
 RESOLUTION_PRESETS = ("native", "4k", "1440p", "1080p", "720p", "540p")
 COLOR_MODES = ("420", "444")
+# Windows viewer defaults to 4:4:4 (sharp text on white backgrounds); mobile
+# clients keep sending 4:2:0 unless the user opts in.
+WINDOWS_DEFAULT_COLOR_MODE = "444"
 
 CODEC_LABELS = {
     "jpeg": "图片编码（兼容性最好）",
@@ -130,14 +133,14 @@ def quality_crf(value: object, custom: int = 20) -> int:
             return max(12, min(40, int(custom)))
         except (TypeError, ValueError):
             return 20
-    return {"low": 30, "medium": 25, "high": 20, "ultra": 16, "original": 12}.get(preset, 20)
+    return {"low": 26, "medium": 22, "high": 18, "ultra": 14, "original": 10}.get(preset, 18)
 
 
 def quality_bitrate_kbps(value: object) -> int:
     preset = normalize_quality(value)
     if preset == "custom":
         return 0
-    return {"low": 1500, "medium": 4000, "high": 8000, "ultra": 16000, "original": 30000}.get(preset, 8000)
+    return {"low": 2500, "medium": 6000, "high": 12000, "ultra": 24000, "original": 40000}.get(preset, 12000)
 
 def quality_jpeg(value: object, adaptive: int = 90) -> int:
     preset = normalize_quality(value)

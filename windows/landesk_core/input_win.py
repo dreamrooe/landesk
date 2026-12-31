@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import collections
 import ctypes
 import threading
+import time
 from ctypes import wintypes
 from typing import Iterable, Optional
 
@@ -288,3 +290,167 @@ class InputInjector:
                     items.append(item)
             self._pressed_keys.clear()
             self._send(items)
+
+
+THREAD_PRIORITY_HIGHEST = 2
+
+
+def set_current_thread_high_priority() -> bool:
+    """Raise the calling thread to THREAD_PRIORITY_HIGHEST on Windows."""
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.GetCurrentThread.restype = wintypes.HANDLE
+        handle = kernel32.GetCurrentThread()
+        kernel32.SetThreadPriority.argtypes = [wintypes.HANDLE, ctypes.c_int]
+        kernel32.SetThreadPriority.restype = wintypes.BOOL
+        return bool(kernel32.SetThreadPriority(handle, THREAD_PRIORITY_HIGHEST))
+    except Exception:
+        return False
+
+
+class InputWorker:
+    """Dedicated high-priority input injection thread for the host.
+
+    Remote input messages are queued without blocking the network event loop
+    and injected with SendInput as soon as they reach the worker.  Consecutive
+    pending mouse-move events are coalesced to the latest position while key
+    and button events keep their exact order; no artificial delay is added.
+    """
+
+    def __init__(self, injector, high_priority: bool = True, on_ack=None):
+        self._injector = injector
+        self._high_priority = bool(high_priority)
+        self._on_ack = on_ack
+        self._cond = threading.Condition()
+        self._queue: collections.deque = collections.deque()
+        self._stop = False
+        self._thread: Optional[threading.Thread] = None
+        self._priority_applied = False
+        self._coalesced = 0
+        self._processed = 0
+        self._failed = 0
+        self._queue_samples: collections.deque = collections.deque(maxlen=240)
+        self._apply_samples: collections.deque = collections.deque(maxlen=240)
+        self._start()
+
+    @property
+    def priority_applied(self) -> bool:
+        return self._priority_applied
+
+    def _start(self) -> None:
+        with self._cond:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            self._stop = False
+            self._thread = threading.Thread(target=self._run, name="LanDeskInput", daemon=True)
+            self._thread.start()
+
+    def submit(self, kind: str, payload, token=None) -> bool:
+        now = time.perf_counter()
+        with self._cond:
+            if self._stop:
+                return False
+            if kind == "move" and self._queue and self._queue[-1][0] == "move":
+                self._queue[-1] = (kind, payload, now, token)
+                self._coalesced += 1
+            else:
+                self._queue.append((kind, payload, now, token))
+            self._cond.notify()
+        return True
+
+    def clear_pending(self) -> int:
+        with self._cond:
+            count = len(self._queue)
+            self._queue.clear()
+        return count
+
+    def pending(self) -> int:
+        with self._cond:
+            return len(self._queue)
+
+    def _apply(self, kind: str, payload) -> bool:
+        injector = self._injector
+        if kind == "move":
+            mode, a, b = payload
+            if mode == "rel":
+                return bool(injector.move_relative(a, b))
+            return bool(injector.move(a, b))
+        if kind == "button":
+            action, button, nx, ny = payload
+            return bool(injector.button(action, button, nx, ny))
+        if kind == "wheel":
+            return bool(injector.wheel(payload))
+        if kind == "key":
+            action, name = payload
+            return bool(injector.key(action, name))
+        if kind == "combo":
+            return bool(injector.combo(payload))
+        if kind == "text":
+            return bool(injector.text(payload))
+        if kind == "release_all":
+            injector.release_all()
+            return True
+        return False
+
+    def _run(self) -> None:
+        if self._high_priority:
+            self._priority_applied = bool(set_current_thread_high_priority())
+        while True:
+            with self._cond:
+                while not self._queue and not self._stop:
+                    self._cond.wait(0.5)
+                if not self._queue and self._stop:
+                    return
+                kind, payload, queued_at, token = self._queue.popleft()
+            apply_started = time.perf_counter()
+            ok = False
+            try:
+                ok = self._apply(kind, payload)
+            except Exception:
+                ok = False
+            finished = time.perf_counter()
+            queue_ms = max(0.0, (apply_started - queued_at) * 1000.0)
+            apply_ms = max(0.0, (finished - apply_started) * 1000.0)
+            with self._cond:
+                self._processed += 1
+                if not ok:
+                    self._failed += 1
+                self._queue_samples.append(queue_ms)
+                self._apply_samples.append(apply_ms)
+            if token is not None and self._on_ack is not None:
+                try:
+                    self._on_ack(token, ok, queue_ms, apply_ms)
+                except Exception:
+                    pass
+
+    def stop(self) -> None:
+        with self._cond:
+            self._stop = True
+            self._cond.notify_all()
+        thread = self._thread
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=1.5)
+        self._thread = None
+
+    @staticmethod
+    def _pct(values, ratio: float) -> float:
+        if not values:
+            return 0.0
+        ordered = sorted(values)
+        return float(ordered[min(len(ordered) - 1, int(round((len(ordered) - 1) * ratio)))])
+
+    def stats(self) -> dict:
+        with self._cond:
+            queue = list(self._queue_samples)
+            apply = list(self._apply_samples)
+            return {
+                "pending": len(self._queue),
+                "processed": int(self._processed),
+                "failed": int(self._failed),
+                "coalesced": int(self._coalesced),
+                "queue_p50_ms": round(self._pct(queue, 0.50), 2),
+                "queue_p95_ms": round(self._pct(queue, 0.95), 2),
+                "apply_p50_ms": round(self._pct(apply, 0.50), 2),
+                "apply_p95_ms": round(self._pct(apply, 0.95), 2),
+                "priority": bool(self._priority_applied),
+            }

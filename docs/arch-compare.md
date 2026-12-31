@@ -61,7 +61,7 @@ LanDesk 当前已经具备低延迟 H.264/H.265/AV1 编解码、DXGI 采集、�
 | ToDesk | 官方帮助中心列出 RUDP(relay)、RUDP P2P、P2P TCP、TCP 中转、UDP 中转；新版优先 RTP/WebRTC | RTP 序列化、Kalman Jitter Buffer、RTT/丢包预测、HARQ（ARQ + Reed-Solomon FEC） | 六种连接模式，按 NAT 自动切换 P2P / 中转 |
 | 向日葵 | 自研传输，公开资料主要描述节点和弱网优化 | 未公开细节 | 官方节点中转 |
 | UU 远程 | 自研 UDP 私有协议；P2P 优先、中继兜底 | 官方提到 UDP P2P / Relay；未公开分包和 FEC 参数 | P2P 直连 + 中继 |
-| **LanDesk 现状** | v2.5.9 开发中：认证后通过 WS `udp_open` 协商独立 UDP 视频通道；WebSocket 继续承载认证、输入、剪贴板、文件、音频和 JSON 消息；UDP 不可用或超时自动回退 TCP WebSocket 视频 | UDP 分片（MTU 1200）、帧重组、NACK + 环形缓冲重传、单包 XOR FEC、关键帧请求；TCP 回退仍保留队列满丢旧帧/关键帧兜底 | 无 P2P、无中继服务器；局域网或用户自行提供公网端口 / 隧道 |
+| **LanDesk 现状** | v2.5.9 起：认证后通过 WS `udp_open` 协商独立 UDP 视频通道；WebSocket 继续承载认证、输入、剪贴板、文件、音频和 JSON 消息；UDP 不可用或超时自动回退 TCP WebSocket 视频 | UDP 分片（MTU 1200）、帧重组、NACK + 环形缓冲重传、单包 XOR FEC、关键帧请求；TCP 回退仍保留队列满丢旧帧/关键帧兜底 | 无 P2P、无中继服务器；局域网或用户自行提供公网端口 / 隧道 |
 
 **差距判断**：
 
@@ -78,7 +78,7 @@ LanDesk 当前已经具备低延迟 H.264/H.265/AV1 编解码、DXGI 采集、�
 | ToDesk | 官方公开 RTP + delay-based / loss-based 带宽预测，Kalman-Filter 自适应 Jitter Buffer（约 9–20 ms），HARQ |
 | 向日葵 | SADDC + 弱网码率动态调整（官方宣传） |
 | UU 远程 | 自研 UDP 协议与网络状态面板（P2P/Relay、ms、frm、loss） |
-| **LanDesk 现状** | v2.5.9 开发中：`rx_report` 在 rx_fps、decode_ms、dropped、need_keyframe 基础上增加 UDP RTT、丢包率、jitter、乱序统计；host 对丢包 >2.5% 或 RTT >120ms 连续两次异常后降帧/将码率乘 0.8，连续三次恢复后再逐步回升 |
+| **LanDesk 现状** | v2.5.9 起：`rx_report` 在 rx_fps、decode_ms、dropped、need_keyframe 基础上增加 UDP RTT、丢包率、jitter、乱序统计；host 对丢包 >2.5% 或 RTT >120ms 连续两次异常后降帧/将码率乘 0.8，连续三次恢复后再逐步回升 |
 
 **本轮已修复**：
 
@@ -114,7 +114,7 @@ LanDesk 当前已经具备低延迟 H.264/H.265/AV1 编解码、DXGI 采集、�
 | Moonlight | ENet UDP 控制通道单独承载键鼠/手柄；游戏场景强调相对鼠标和扫描码 |
 | Parsec | 独立控制通道优化输入时延，游戏场景使用相对鼠标 |
 | ToDesk / 向日葵 / UU | 游戏/远控场景提供相对鼠标、组合键和手柄；内部协议未公开 |
-| **LanDesk 现状** | v2.5.9 开发中：UDP 视频通道启用后，输入/控制消息与视频天然分离（控制走 WebSocket，视频走 UDP），输入不再被视频大帧队头阻塞；相对鼠标用于游戏模式；服务端通过 Win32 `SendInput` 注入；TCP 回退时仍共用 WS |
+| **LanDesk 现状** | v2.5.9 起：UDP 视频通道启用后，输入/控制消息与视频天然分离（控制走 WebSocket，视频走 UDP），输入不再被视频大帧队头阻塞；相对鼠标用于游戏模式；服务端通过 Win32 `SendInput` 注入；TCP 回退时仍共用 WS |
 
 **差距判断**：
 
@@ -155,7 +155,7 @@ LanDesk 当前已经具备低延迟 H.264/H.265/AV1 编解码、DXGI 采集、�
 3. **首帧/重连加速**：连接建立时立即强制 IDR；客户端连接后 1 秒无画面自动重新请求关键帧；重连重置客户端等待和解码队列。
 4. **可观测性**：诊断日志增加实际 host 编码/采集 fps、目标 fps 和关键帧降级次数；仍保留 `host_needs_keyframe`。
 5. **回归测试**：新增 `test_keyframe_recovery.py`（4 项），覆盖 5 次“连接→断开→重连”每次 1 秒内首帧、关键帧分发后 `needs_keyframe` 清除、超时重试降级、全部编码器强制关键帧；Windows 全量 112 项自动化测试通过。
-6. **UDP 视频通道（v2.5.9 开发中）**：新增 `test_udp_video.py`（9 项），覆盖分片/乱序重组、重复分片、XOR 奇偶恢复、NACK 重传、UDP 协商、UDP 不可用回退 TCP、运行期断流回退 TCP；回环基准数据见 11.1 节。
+6. **UDP 视频通道（v2.5.9）**：新增 `test_udp_video.py`（9 项），覆盖分片/乱序重组、重复分片、XOR 奇偶恢复、NACK 重传、UDP 协商、UDP 不可用回退 TCP、运行期断流回退 TCP；回环基准数据见 11.1 节。
 
 本机 2.5K 虚拟屏、真实 DXGI 采集的实测首帧时间（含握手与编码器初始化）：
 
@@ -169,7 +169,7 @@ LanDesk 当前已经具备低延迟 H.264/H.265/AV1 编解码、DXGI 采集、�
 
 说明：局域网测试机在本次复测时网络不可达（ping 与 TCP 8765 均超时），因此未纳入上述端到端数据；该场景需要在设备重新上线后补测。
 
-## 11.1 v2.5.9 开发中：UDP 视频通道落地
+## 11.1 v2.5.9 起：UDP 视频通道落地
 
 **握手与回退**
 
@@ -203,6 +203,45 @@ LanDesk 当前已经具备低延迟 H.264/H.265/AV1 编解码、DXGI 采集、�
 | UDP 3% 分片丢包 | udp | 54.5 fps | 10.20 ms | 131.25 ms | 49 | 312 |
 
 说明：丢包只作用在 UDP 视频分片上，HELLO/ACK/NACK/ping 不丢；0% 丢包时 UDP 与 TCP 基本持平（p50 差约 0.4ms），但 UDP 避免了 TCP 队头阻塞，实际公网/弱网收益更大。以上为本机回环数据，待真实局域网双机可用时补测。
+
+## 11.2 v2.5.10：贴边布局、延迟治理与 4:4:4 默认
+
+**窗口贴边自动布局**
+
+- 纯几何模块 `snap_layout.py`：`snap_zone_at` 按光标所在显示器的 `rcWork` 检测 8px 边缘（左/右半屏、顶部最大化、四角 1/4 屏）；`zone_rect` 计算目标矩形；`restore_drag_rect` 计算吸附后拖出的还原窗口矩形并保持光标水平比例。
+- `winapi.py` 新增 `get_monitor_work_rect_at` / `get_monitor_work_rect`（`MonitorFromPoint` + `GetMonitorInfo` 的 `rcWork`），支持多显示器与任务栏偏移；`enumerate_monitors` 补齐工作区字段。
+- `snap_ui.py` 半透明置顶预览框；`ViewerWindow` 支持全部 7 个区域，主窗口支持左/右半屏与最大化；最大化按钮在贴边/最大化时显示还原图标；几何变化去抖 80ms 后发送 `display_size`，被控端按新宽度自适应采集（`resolution=native` + `adaptive_resolution`）。
+
+**延迟根因修复（均有实测对比）**
+
+1. `h264_cuvid` 不支持 H.264 4:4:4，失败后静默回退软解；旧软解 `thread_type=FRAME` 额外缓冲 7–15 帧。现 NVDEC 启用 `low_delay`，检测到 High 4:4:4（profile 244）后显式改用 slice 多线程软解并标记 `h264(sw)`/`decode_hw_fallback`；解码输出统一 BGRA，硬件首帧空结果用临时软解兜底。
+2. PyAV 19 中 `frame.pict_type="I"` 抛 `TypeError`，每次强制关键帧都重建编码器（NVENC ~100–200ms）；改用 `av.video.frame.PictureType.I`，NVENC 开启 `forced-idr=1`，强制关键帧约 3–4ms 不重建。
+3. `_encode_raw_frame` 用实际码率与期望码率比较，自适应 `set_bitrate` 后每帧重建编码器形成抖动；改为区分 `desired_bitrate_kbps` 与实际码率。
+4. 客户端解码队列只保留最新待解码帧，丢旧帧触发关键帧等待；鼠标移动合并去掉 4ms sleep，改 `call_soon_threadsafe`；双端 WebSocket 启用 `TCP_NODELAY`；被控端独立高优先级 `InputWorker` 线程即时 `SendInput`、连续移动只保留最新、回传 `input_ack` 统计 RTT/排队/注入耗时。
+
+**4:4:4 默认与渲染清晰度**
+
+- Windows 查看端默认 `color_mode=444`（libx264 `high444` / NVENC `yuv444p`+`high444p`），旧配置自动迁移，控制中心可切 4:2:0/4:4:4 并显式持久化；编码失败自动回退 4:2:0 并推 `video_changed` + toast。移动端保持默认 4:2:0。
+- 画质预设：CRF 低26/中22/高18/超清14/原画10；码率 2.5/6/12/24/40 Mbps。
+- 渲染默认 1:1 像素映射；缩放仅 LANCZOS 或整数倍最近邻，移除 BILINEAR；全尺寸 `simplejpeg` 解码；被控端缩放用 LANCZOS 且输出偶数尺寸。
+
+**本机回环实测（1080p 60fps，真实 DXGI 采集，`~/.capy/work/bench_2510.log`）**
+
+| 编码/解码 | 接收帧率 | 解码 p50 | 解码 p95 | 采集→解码 p50 | 输入 RTT p50 |
+| --- | --- | --- | --- | --- | --- |
+| 4:4:4 NVENC / 软解 slice | 59.8 fps | 1.77 ms | 3.90 ms | 2.47 ms | 0.75 ms |
+| 4:4:4 软编 / 软解 | 58.2 fps | 2.74 ms | — | — | — |
+| 4:2:0 NVENC / cuvid | 60.0 fps | 2.10 ms | 2.33 ms | — | — |
+| 4:2:0 软编 / 软解 | 55.5 fps | 1.25 ms | — | — | — |
+
+**GUI 会话实测（真实 `LanDeskApp` + `ViewerWindow` 1280×730 120fps，`~/.capy/work/gui_bench_2510.log`）**
+
+- 4:4:4 默认：118 fps，解码 p50 0.85 ms / p95 1.55 ms，呈递 p50 5.26 ms，输入 RTT p50 0.92 ms / p95 1.38 ms，端到端估算约 11.5 ms；主机 NVENC 编码 1.98 ms、采集 4.19 ms、输入注入 0.68 ms、输入线程高优先级生效。
+- 切 4:2:0：117 fps，解码 p50 0.97 ms，端到端估算约 11.2 ms。
+
+**测试**
+
+- 新增 `windows/tests/test_v2510.py`（27 项）；新增纯模块 `snap_layout.py`、`snap_ui.py`、`render_geometry.py`、`net_util.py`。
 
 ## 12. 只做调研、后续建议
 

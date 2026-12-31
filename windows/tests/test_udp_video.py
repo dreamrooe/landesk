@@ -1,4 +1,4 @@
-"""Tests for the v2.5.9 UDP video transport and TCP fallback."""
+"""Tests for the UDP video transport and TCP fallback (v2.5.9+, version-checked in v2.5.10)."""
 
 from __future__ import annotations
 
@@ -252,7 +252,7 @@ class UdpIntegrationTests(unittest.IsolatedAsyncioTestCase):
             False,
             "auto",
         )
-        self.assertEqual(info.get("version"), "2.5.9")
+        self.assertEqual(info.get("version"), "2.5.10")
         ok = await self.wait_for(lambda: client.info.get("transport") == "udp", timeout=3.0)
         self.assertTrue(ok, f"UDP not negotiated: {client.info}")
         ok = await asyncio.to_thread(first.wait, 2.0)
