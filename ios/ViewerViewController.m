@@ -2989,7 +2989,7 @@ static NSString *ldFormatSize(int64_t size) {
 - (void)buildMorePage {
     __weak typeof(self) weakSelf = self;
     [self addSectionLabel:@"关于" toStack:self.toolsContentStack];
-    LDSheetRow *aboutRow = [self sheetRowWithTitle:@"蓝桌 LanDesk" subtitle:@"版本 2.5.7" accessory:nil handler:nil];
+    LDSheetRow *aboutRow = [self sheetRowWithTitle:@"蓝桌 LanDesk" subtitle:@"版本 2.5.8" accessory:nil handler:nil];
     LDSheetRow *secureRow = [self sheetRowWithTitle:@"安全连接" subtitle:@"支持 TLS 加密与本地密码验证" accessory:nil handler:nil];
     [self.toolsContentStack addArrangedSubview:[self sheetGroupWithRows:@[aboutRow, secureRow]]];
 

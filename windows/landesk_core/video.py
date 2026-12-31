@@ -261,6 +261,31 @@ class VideoEncoder:
                 return b"", False
             payload = b"".join(bytes(packet) for packet in packets)
             keyframe = any(packet.is_keyframe for packet in packets)
+            if force and not keyframe:
+                # Some hardware encoders ignore the per-frame picture type.
+                # Recreate the context and encode this frame again so a forced
+                # keyframe is guaranteed even after a long idle/reconnect.
+                try:
+                    self._ctx = None
+                    self._open()
+                    retry = self._make_video_frame(frame_rgb)
+                    target_fmt = self._pix_fmt()
+                    if retry.format.name != target_fmt:
+                        retry = retry.reformat(format=target_fmt)
+                    try:
+                        retry.pict_type = "I"
+                    except Exception:
+                        pass
+                    retry.pts = self._pts
+                    self._pts += 1
+                    retry_packets = self._ctx.encode(retry)
+                    if retry_packets:
+                        retry_payload = b"".join(bytes(packet) for packet in retry_packets)
+                        retry_key = any(packet.is_keyframe for packet in retry_packets)
+                        if retry_key:
+                            payload, keyframe = retry_payload, True
+                except Exception:
+                    pass
             return payload, keyframe
 
 

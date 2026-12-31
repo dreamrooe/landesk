@@ -1870,6 +1870,14 @@ class SessionPane:
                 effective_fps = int(host_stats.get("effective_fps") or 0)
             except (TypeError, ValueError):
                 effective_fps = 0
+            try:
+                host_encoded_fps = float(host_stats.get("encoded_fps") or host_stats.get("fps") or 0.0)
+            except (TypeError, ValueError):
+                host_encoded_fps = 0.0
+            try:
+                host_capture_fps = float(host_stats.get("capture_fps") or 0.0)
+            except (TypeError, ValueError):
+                host_capture_fps = 0.0
             self._net_effective_fps = effective_fps
             try:
                 self._net_await_count = int(snapshot.get("await_keyframe_count") or 0)
@@ -1890,7 +1898,7 @@ class SessionPane:
                 verdict = "FRAME_DROP"
             elif awaiting or await_recent > 0:
                 verdict = "KEYFRAME_WAIT"
-            elif effective_fps and self._net_effective_fps < max(15, self._net_target_fps // 2):
+            elif host_encoded_fps > 0 and host_encoded_fps < max(15, self._net_target_fps // 2):
                 verdict = "HOST_LOW_FPS"
             payload = (
                 f"{time.strftime('%Y-%m-%d %H:%M:%S')} verdict={verdict}"
@@ -1918,6 +1926,9 @@ class SessionPane:
                 f" poll_p50={_diag_pct(poll_gaps_ms, 0.5):.1f}"
                 f" poll_p95={_diag_pct(poll_gaps_ms, 0.95):.1f}"
                 f" host_effective_fps={effective_fps}"
+                f" host_encoded_fps={host_encoded_fps:.1f}"
+                f" host_capture_fps={host_capture_fps:.1f}"
+                f" host_target_fps={host_stats.get('target_fps', '')}"
                 f" host_capture_backend={host_stats.get('capture_backend', '')}"
                 f" host_capture_ms={float(host_stats.get('capture_ms') or 0):.1f}"
                 f" host_encode_ms={float(host_stats.get('encode_ms') or 0):.1f}"
@@ -1925,6 +1936,7 @@ class SessionPane:
                 f" host_rx_decode_ms={float(host_stats.get('rx_decode_ms') or 0):.1f}"
                 f" host_rx_dropped={host_stats.get('rx_dropped', '')}"
                 f" host_queue_dropped={host_stats.get('queue_dropped', '')}"
+                f" host_keyframe_fallbacks={host_stats.get('keyframe_fallbacks', '')}"
                 f" host_needs_keyframe={host_stats.get('needs_keyframe', '')}"
                 f" window={self.canvas.winfo_width()}x{self.canvas.winfo_height()}"
                 f" host_version={self._host_version or self.info.get('version', '')}"
