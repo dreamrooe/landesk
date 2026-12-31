@@ -46,6 +46,23 @@ from .protocol import (
 )
 from .security import client_ssl_context, peer_cert_fingerprint
 from .video import H264_AVAILABLE, H264Decoder, VideoDecoder
+from .udp_video import (
+    FrameReassembler,
+    UDP_ACK_MAGIC,
+    UDP_KEYFRAME_MAGIC,
+    UDP_MTU,
+    UDP_NACK_MAGIC,
+    UDP_PING_MAGIC,
+    UDP_PONG_MAGIC,
+    UDP_TOKEN_SIZE,
+    pack_hello,
+    pack_keyframe_request,
+    pack_nack,
+    pack_ping,
+    parse_fragment,
+    parse_nack,
+    parse_ping,
+)
 
 
 def friendly_error(exc: BaseException) -> str:
@@ -95,6 +112,23 @@ def _collect_files(paths: list[str]) -> list[tuple[Path, str]]:
         elif path.is_file():
             collected.append((path, path.name))
     return collected
+
+
+class ClientUdpProtocol(asyncio.DatagramProtocol):
+    """DatagramProtocol adapter for the viewer-side UDP video receiver."""
+
+    def __init__(self, owner: "RemoteClient"):
+        self._owner = owner
+        self.transport = None
+
+    def connection_made(self, transport) -> None:
+        self.transport = transport
+
+    def datagram_received(self, data: bytes, addr) -> None:
+        self._owner._on_udp_datagram(data)
+
+    def error_received(self, exc: Exception) -> None:
+        return
 
 
 class RemoteClient:
@@ -190,6 +224,7 @@ class RemoteClient:
         self._rx_frames = 0
         self._decode_ms_total = 0.0
         self._decode_samples = 0
+        self._decode_backend = ""
         self._last_seq = 0
         self._last_video_at = 0.0
         self._connected_at = 0.0
@@ -228,6 +263,34 @@ class RemoteClient:
         self._bitrate_kbps = 0
         self._custom_crf = 20
         self._monitor = 0
+        self._transport_requested = "auto"
+        self._remote_host = ""
+        self._remote_port = 0
+        self._udp_offer: Optional[dict] = None
+        self._udp_offer_event: Optional[asyncio.Event] = None
+        self._udp_ack_event: Optional[asyncio.Event] = None
+        self._udp_token: Optional[bytes] = None
+        self._udp_transport = None
+        self._udp_protocol: Optional[ClientUdpProtocol] = None
+        self._udp_active = False
+        self._udp_reassembler = FrameReassembler()
+        self._udp_task: Optional[asyncio.Task] = None
+        self._udp_negotiate_task: Optional[asyncio.Task] = None
+        self._udp_last_rx = 0.0
+        self._udp_last_data_at = 0.0
+        self._udp_rtt_ms = 0.0
+        self._udp_last_ping = 0.0
+        self._udp_ping_pending: dict = {}
+        self._udp_rx_frames = 0
+        self._udp_lost_frames = 0
+        self._udp_reorder = 0
+        self._udp_jitter_ms = 0.0
+        self._udp_last_frame_at = 0.0
+        self._udp_nacks_sent = 0
+        self._udp_retransmit_requests = 0
+        self._udp_fallback_reason = ""
+        self._udp_last_error = ""
+        self._udp_reorder_reported = 0
 
     @property
     def is_connected(self) -> bool:
@@ -255,6 +318,7 @@ class RemoteClient:
         monitor: int = 0,
         audio: bool = False,
         mic: bool = False,
+        transport: str = "auto",
     ) -> dict:
         if self._thread and self._thread.is_alive():
             raise ConnectionError("已有连接正在进行")
@@ -287,6 +351,32 @@ class RemoteClient:
         except (TypeError, ValueError):
             self._custom_crf = 20
         self._monitor = max(0, int(monitor or 0))
+        self._transport_requested = str(transport or "auto").strip().lower()
+        if self._transport_requested not in ("auto", "udp", "tcp"):
+            self._transport_requested = "auto"
+        self._remote_host = host
+        self._remote_port = port
+        self._udp_offer = None
+        self._udp_offer_event = None
+        self._udp_ack_event = None
+        self._udp_token = None
+        self._udp_active = False
+        self._udp_reassembler = FrameReassembler()
+        self._udp_last_rx = 0.0
+        self._udp_last_data_at = 0.0
+        self._udp_rtt_ms = 0.0
+        self._udp_last_ping = 0.0
+        self._udp_ping_pending.clear()
+        self._udp_rx_frames = 0
+        self._udp_lost_frames = 0
+        self._udp_reorder = 0
+        self._udp_jitter_ms = 0.0
+        self._udp_last_frame_at = 0.0
+        self._udp_nacks_sent = 0
+        self._udp_retransmit_requests = 0
+        self._udp_fallback_reason = ""
+        self._udp_last_error = ""
+        self._udp_reorder_reported = 0
         self._audio_enabled = bool(audio)
         self._mic_enabled = bool(mic)
         self._closing = False
@@ -405,6 +495,7 @@ class RemoteClient:
                     "monitor": self._monitor,
                     "audio": self._audio_enabled,
                     "mic": self._mic_enabled,
+                    "transport": self._transport_requested,
                     "app": APP_NAME,
                     "version": VERSION,
                     "conflict_choice": True,
@@ -474,6 +565,10 @@ class RemoteClient:
                     self._mic_worker = MicCaptureWorker(self._on_mic_packet)
                     self._mic_worker.start()
                 self._start_decode_worker()
+                self._udp_offer_event = asyncio.Event()
+                self._udp_ack_event = asyncio.Event()
+                if self._transport_requested != "tcp":
+                    self._udp_negotiate_task = asyncio.create_task(self._negotiate_udp())
                 self._ping_task = asyncio.create_task(self._ping_loop())
                 self._report_task = asyncio.create_task(self._rx_report_loop())
                 async for raw in ws:
@@ -496,6 +591,25 @@ class RemoteClient:
             if self._report_task is not None:
                 self._report_task.cancel()
                 self._report_task = None
+            if self._udp_task is not None:
+                self._udp_task.cancel()
+                self._udp_task = None
+            if self._udp_negotiate_task is not None:
+                self._udp_negotiate_task.cancel()
+                self._udp_negotiate_task = None
+            if self._udp_transport is not None:
+                try:
+                    self._udp_transport.close()
+                except Exception:
+                    pass
+                self._udp_transport = None
+            self._udp_protocol = None
+            self._udp_active = False
+            self._udp_reassembler.clear()
+            try:
+                await asyncio.sleep(0)
+            except Exception:
+                pass
             self._stop_decode_worker()
             if self._mic_worker is not None:
                 self._mic_worker.stop()
@@ -556,6 +670,177 @@ class RemoteClient:
         self._closed_notified = True
         self._notify_state("closed", message)
 
+    async def _negotiate_udp(self) -> None:
+        try:
+            if not await self._send_json({"type": "udp_open"}):
+                return
+            event = self._udp_offer_event
+            if event is None:
+                return
+            try:
+                await asyncio.wait_for(event.wait(), timeout=1.2)
+            except asyncio.TimeoutError:
+                self.info["transport"] = "tcp"
+                return
+            offer = self._udp_offer
+            if not isinstance(offer, dict):
+                self.info["transport"] = "tcp"
+                return
+            try:
+                port = int(offer.get("port") or 0)
+                token = bytes.fromhex(str(offer.get("token") or ""))
+            except (TypeError, ValueError):
+                self.info["transport"] = "tcp"
+                return
+            if port <= 0 or len(token) != UDP_TOKEN_SIZE or self._udp_ack_event is None:
+                self.info["transport"] = "tcp"
+                return
+            self._udp_token = token
+            self._udp_ack_event.clear()
+            self._udp_reassembler.clear()
+            loop = asyncio.get_running_loop()
+            transport, protocol = await loop.create_datagram_endpoint(
+                lambda: ClientUdpProtocol(self),
+                remote_addr=(self._remote_host, port),
+            )
+            self._udp_transport = transport
+            self._udp_protocol = protocol
+            self._send_udp(pack_hello(token))
+            try:
+                await asyncio.wait_for(self._udp_ack_event.wait(), timeout=1.0)
+            except asyncio.TimeoutError:
+                self._close_udp_transport()
+                self._udp_fallback_reason = "udp_ack_timeout"
+                self.info["transport"] = "tcp"
+                return
+            now = time.monotonic()
+            self._udp_active = True
+            self._udp_last_rx = now
+            self._udp_last_data_at = now
+            self._udp_last_ping = 0.0
+            self.info["transport"] = "udp"
+            self.info["udp_port"] = port
+            self._udp_task = asyncio.create_task(self._udp_control_loop())
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            self._close_udp_transport()
+            self._udp_fallback_reason = "udp_open_failed"
+            self.info["transport"] = "tcp"
+
+    def _send_udp(self, packet: bytes) -> bool:
+        transport = self._udp_transport
+        if transport is None:
+            return False
+        try:
+            transport.sendto(packet)
+            return True
+        except Exception:
+            return False
+
+    def _close_udp_transport(self) -> None:
+        self._udp_active = False
+        transport = self._udp_transport
+        self._udp_transport = None
+        self._udp_protocol = None
+        self._udp_token = None
+        self._udp_reassembler.clear()
+        if transport is not None:
+            try:
+                transport.close()
+            except Exception:
+                pass
+
+    async def _fallback_to_tcp(self, reason: str) -> None:
+        if not self._udp_active and self._udp_transport is None:
+            return
+        self._udp_fallback_reason = str(reason)
+        self._close_udp_transport()
+        self.info["transport"] = "tcp"
+        self._udp_last_data_at = 0.0
+        await self._send_json({"type": "udp_fallback", "reason": str(reason)})
+        self._need_keyframe_report = True
+        self._request_keyframe_now()
+
+    def _on_udp_datagram(self, data: bytes) -> None:
+        if not data or len(data) < 8:
+            return
+        magic = data[:4]
+        token = self._udp_token
+        if token is None:
+            return
+        if magic == UDP_ACK_MAGIC:
+            if len(data) >= 12 and data[4:12] == token:
+                self._udp_last_rx = time.monotonic()
+                if self._udp_ack_event is not None:
+                    self._udp_ack_event.set()
+            return
+        if magic == UDP_PONG_MAGIC:
+            parsed = parse_ping(data, UDP_PONG_MAGIC)
+            if parsed is None or parsed[0] != token:
+                return
+            now = time.monotonic()
+            self._udp_last_rx = now
+            rtt = max(0.0, (now - parsed[1]) * 1000.0)
+            if self._udp_rtt_ms > 0:
+                self._udp_jitter_ms = self._udp_jitter_ms * 0.9 + abs(rtt - self._udp_rtt_ms) * 0.1
+            self._udp_rtt_ms = rtt
+            return
+        if magic != b"LDU1":
+            return
+        fragment = parse_fragment(data)
+        if fragment is None or fragment.token != token:
+            return
+        now = time.monotonic()
+        self._udp_last_rx = now
+        self._udp_last_data_at = now
+        completed = self._udp_reassembler.add(fragment, now)
+        if completed is None:
+            return
+        seq, frame, _keyframe = completed
+        try:
+            codec, frame_seq, width, height, payload = unpack_video_frame(frame)
+        except ValueError:
+            return
+        self._udp_rx_frames += 1
+        self._udp_last_frame_at = now
+        self._process_video_frame(codec, frame_seq, width, height, payload, len(frame))
+
+    async def _udp_control_loop(self) -> None:
+        try:
+            while self._udp_active and self._ws is not None:
+                await asyncio.sleep(0.02)
+                now = time.monotonic()
+                token = self._udp_token
+                if token is None:
+                    return
+                if self._udp_last_data_at and now - self._udp_last_data_at > 1.2:
+                    await self._fallback_to_tcp("udp_timeout")
+                    return
+                expired = self._udp_reassembler.expire(now, timeout=0.1, grace=0.1)
+                if expired:
+                    final_count = 0
+                    for seq, _keyframe, missing, count, final in expired:
+                        if missing:
+                            if self._send_udp(pack_nack(token, seq, missing, count)):
+                                self._udp_nacks_sent += 1
+                                self._udp_retransmit_requests += 1
+                        if final:
+                            final_count += 1
+                    if final_count:
+                        self._udp_lost_frames += final_count
+                        self._need_keyframe_report = True
+                        self._request_keyframe_now()
+                if now - self._udp_last_ping >= 0.5:
+                    self._udp_last_ping = now
+                    self._send_udp(pack_ping(token, now))
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            self._udp_last_error = repr(exc)
+            if self._udp_active:
+                await self._fallback_to_tcp("udp_error")
+
     def _handle_binary(self, raw: bytes) -> None:
         try:
             kind, _seq, sample_rate, channels, payload = unpack_audio_frame(raw)
@@ -586,9 +871,20 @@ class RemoteClient:
             codec, seq, width, height, payload = unpack_video_frame(raw)
         except ValueError:
             return
+        self._process_video_frame(codec, seq, width, height, payload, len(raw))
+
+    def _process_video_frame(
+        self,
+        codec: str,
+        seq: int,
+        width: int,
+        height: int,
+        payload: bytes,
+        wire_bytes: Optional[int] = None,
+    ) -> None:
         self._stats_frames += 1
         self._rx_frames += 1
-        self._stats_bytes += len(raw)
+        self._stats_bytes += len(payload) if wire_bytes is None else int(wire_bytes)
         now = time.monotonic()
         self._last_video_at = now
         self._diag_frame_times.append(now)
@@ -663,6 +959,14 @@ class RemoteClient:
             "codec": str(self._codec or ""),
             "requested_fps": int(self.fps),
             "frame_queue": len(self._decode_queue),
+            "transport": "udp" if self._udp_active else "tcp",
+            "decode_backend": str(self._decode_backend or ""),
+            "udp_rtt_ms": round(float(self._udp_rtt_ms), 2),
+            "udp_jitter_ms": round(float(self._udp_jitter_ms), 2),
+            "udp_loss_rate": round(
+                self._udp_lost_frames / float(max(1, self._udp_lost_frames + self._udp_rx_frames)), 4
+            ) if self._udp_active else 0.0,
+            "udp_nacks_sent": int(self._udp_nacks_sent),
         }
 
     def _start_decode_worker(self) -> None:
@@ -742,6 +1046,8 @@ class RemoteClient:
         self._last_keyframe_request = now
         self._keyframe_requests += 1
         self._send({"type": "keyframe"})
+        if self._udp_active and self._udp_token is not None:
+            self._send_udp(pack_keyframe_request(self._udp_token))
 
     def _enqueue_video(self, codec: str, seq: int, width: int, height: int, payload: bytes) -> None:
         with self._decode_cond:
@@ -775,9 +1081,10 @@ class RemoteClient:
             try:
                 decoder = self._decoders.get(codec)
                 if decoder is None:
-                    decoder = VideoDecoder(codec)
+                    decoder = VideoDecoder(codec, hardware=bool(getattr(self, "_hardware", True)))
                     self._decoders[codec] = decoder
                 images = decoder.decode_arrays(payload, fit=getattr(self, "_display_size", None))
+                self._decode_backend = str(getattr(decoder, "decoder_name", "") or "")
             except Exception:
                 images = []
             elapsed_ms = (time.perf_counter() - started) * 1000.0
@@ -837,6 +1144,15 @@ class RemoteClient:
                     need_keyframe = True
                     self._request_keyframe_now()
                 self._need_keyframe_report = False
+                udp_frames = int(self._udp_rx_frames)
+                udp_lost = int(self._udp_lost_frames)
+                loss_rate = 0.0
+                if self._udp_active:
+                    total = udp_frames + udp_lost
+                    loss_rate = (udp_lost / total) if total > 0 else 0.0
+                reorder_total = int(self._udp_reassembler.reorder_events)
+                reorder_delta = max(0, reorder_total - self._udp_reorder_reported)
+                self._udp_reorder_reported = reorder_total
                 report = {
                     "type": "rx_report",
                     "seq": int(self._last_seq),
@@ -844,7 +1160,14 @@ class RemoteClient:
                     "decode_ms": round(avg_decode, 2),
                     "dropped": int(dropped),
                     "need_keyframe": need_keyframe,
+                    "transport": "udp" if self._udp_active else "tcp",
+                    "rtt_ms": round(self._udp_rtt_ms, 2),
+                    "loss_rate": round(loss_rate, 4),
+                    "jitter_ms": round(self._udp_jitter_ms, 2),
+                    "reorder": reorder_delta,
                 }
+                self._udp_rx_frames = 0
+                self._udp_lost_frames = 0
                 self._rx_frames = 0
                 self._rx_started = now
                 await self._send_json(report)
@@ -861,6 +1184,17 @@ class RemoteClient:
         if not isinstance(message, dict):
             return
         kind = message.get("type")
+        if kind == "udp_ready":
+            self._udp_offer = dict(message)
+            if self._udp_offer_event is not None:
+                self._udp_offer_event.set()
+            return
+        if kind == "udp_unavailable":
+            self._udp_offer = None
+            if self._udp_offer_event is not None:
+                self._udp_offer_event.set()
+            self.info["transport"] = "tcp"
+            return
         if kind == "clipboard":
             text = message.get("text")
             if isinstance(text, str) and self.on_clipboard is not None:

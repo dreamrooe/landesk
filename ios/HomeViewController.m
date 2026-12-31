@@ -448,7 +448,7 @@ static NSString *ldMaskHostPort(NSString *host, NSInteger port) {
 
     UILabel *fpsNote = [self labelWithText:@"刷新率由控制端选择，默认 120 FPS；带宽不足时自动降低码率并跳帧，分辨率不变。" size:12 weight:UIFontWeightRegular color:ldColor(0x8E8E93)];
     [form addArrangedSubview:fpsNote];
-    UILabel *noPasswordLabel = [self labelWithText:@"无需密码：输入网络地址和端口即可直接连接；局域网版仅支持同一局域网内连接。" size:12 weight:UIFontWeightRegular color:ldColor(0x8E8E93)];
+    UILabel *noPasswordLabel = [self labelWithText:@"无需密码：输入网络地址和端口即可直接连接；被控端开启 TLS 加密时手机端会自动尝试加密连接。" size:12 weight:UIFontWeightRegular color:ldColor(0x8E8E93)];
     [form addArrangedSubview:noPasswordLabel];
 
     UILabel *modeLabel = [self labelWithText:@"连接模式" size:12 weight:UIFontWeightRegular color:ldColor(0x8E8E93)];
@@ -505,8 +505,8 @@ static NSString *ldMaskHostPort(NSString *host, NSInteger port) {
         [stack.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-18.0],
         [stack.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-18.0],
     ]];
-    [stack addArrangedSubview:[self labelWithText:@"蓝桌局域网版" size:20 weight:UIFontWeightBold color:ldColor(0xFFFFFF)]];
-    [stack addArrangedSubview:[self labelWithText:@"v2.5.8 · 苹果手机控制端" size:13 weight:UIFontWeightRegular color:ldColor(0x8E8E93)]];
+    [stack addArrangedSubview:[self labelWithText:@"蓝桌 LanDesk" size:20 weight:UIFontWeightBold color:ldColor(0xFFFFFF)]];
+    [stack addArrangedSubview:[self labelWithText:@"v2.5.9 · 苹果手机控制端" size:13 weight:UIFontWeightRegular color:ldColor(0x8E8E93)]];
     [stack addArrangedSubview:[self labelWithText:@"仅作为控制端，不能被其他设备控制；支持控制 / 仅观看。" size:13 weight:UIFontWeightRegular color:ldColor(0x8E8E93)]];
     self.meFpsLabel = [self labelWithText:@"" size:13 weight:UIFontWeightMedium color:ldColor(0xFFFFFF)];
     [stack addArrangedSubview:self.meFpsLabel];
@@ -1240,8 +1240,14 @@ static NSString *ldMaskHostPort(NSString *host, NSInteger port) {
         return;
     }
     if ([ip containsString:@":"]) {
-        [self setStatus:@"局域网版仅支持局域网 IPv4 地址，公网直连请使用公网版。" color:ldColor(0xFF3B30)];
-        [self.ipField becomeFirstResponder];
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"公网连接安全提醒"
+                                                                       message:@"你正在使用公网 IPv6 地址连接。手机端会自动尝试 TLS 加密连接（自签证书，不校验证书指纹）；如果被控端未开启 TLS 加密，画面、键盘和文件可能被网络中的其他人截获。\n\n建议在电脑端开启 TLS 加密后再连接。\n\n仍要继续连接吗？"
+                                                                preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"继续连接" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            [self startConnectWithIP:ip port:port];
+        }]];
+        [self presentViewController:alert animated:YES completion:nil];
         return;
     }
     [self startConnectWithIP:ip port:port];

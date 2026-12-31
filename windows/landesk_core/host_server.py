@@ -9,6 +9,7 @@ import json
 import os
 import re
 import secrets
+import socket
 import ssl
 import sys
 import threading
@@ -80,6 +81,26 @@ from .security import (
     verify_totp,
 )
 from .video import H264_AVAILABLE, VIDEO_AVAILABLE, VideoEncoder
+from .udp_video import (
+    FrameRing,
+    UDP_ACK_MAGIC,
+    UDP_CONTROL_HEADER,
+    UDP_DEFAULT_PORT_OFFSET,
+    UDP_HELLO_MAGIC,
+    UDP_KEYFRAME_MAGIC,
+    UDP_MTU,
+    UDP_NACK_MAGIC,
+    UDP_PING_MAGIC,
+    UDP_PONG_MAGIC,
+    UDP_TOKEN_SIZE,
+    fragment_frame,
+    pack_ack,
+    pack_pong,
+    parse_bitmap,
+    parse_nack,
+    parse_ping,
+    retransmit_packets,
+)
 from .virtual_display import VirtualDisplayManager, list_displays as list_display_adapters, preference_enabled
 from .web_client import WebClientServer
 from .winapi import (
@@ -237,6 +258,36 @@ class ClientSession:
     rx_good_reports: int = 0
     rx_last_report: float = 0.0
     bitrate_recovery_at: float = 0.0
+    udp_token: Optional[bytes] = None
+    udp_addr: Optional[tuple] = None
+    udp_transport: object = None
+    udp_ready: bool = False
+    udp_fec: bool = False
+    udp_ring: FrameRing = field(default_factory=FrameRing)
+    udp_frames_sent: int = 0
+    udp_nacks: int = 0
+    udp_retransmits: int = 0
+    udp_loss_rate: float = 0.0
+    udp_rtt_ms: float = 0.0
+    udp_jitter_ms: float = 0.0
+    udp_reorder: int = 0
+
+
+class HostUdpProtocol(asyncio.DatagramProtocol):
+    """DatagramProtocol adapter forwarding packets into HostServer."""
+
+    def __init__(self, server: "HostServer"):
+        self._server = server
+        self.transport = None
+
+    def connection_made(self, transport) -> None:
+        self.transport = transport
+
+    def datagram_received(self, data: bytes, addr) -> None:
+        self._server._handle_udp_datagram(data, addr, self.transport)
+
+    def error_received(self, exc: Exception) -> None:
+        return
 
 
 class HostServer:
@@ -295,6 +346,9 @@ class HostServer:
         self._server = None
         self._servers: list = []
         self._clients: dict[int, ClientSession] = {}
+        self._udp_transports: list = []
+        self._udp_sessions: dict[bytes, ClientSession] = {}
+        self.udp_port: int = 0
         self._clients_snapshot: list[dict] = []
         self._controller_id: Optional[int] = None
         self._next_client_id = 1
@@ -966,6 +1020,7 @@ class HostServer:
         if not self._servers:
             raise last_error or OSError("无法监听端口")
         self._server = self._servers[0]
+        await self._start_udp()
         self._running = True
         if self._config.get("prevent_sleep", True):
             self._prevent_sleep.set_active(True)
@@ -990,8 +1045,153 @@ class HostServer:
         self._cursor_task = asyncio.create_task(self._cursor_loop())
         self._ready.set()
 
+    async def _start_udp(self) -> None:
+        loop = asyncio.get_running_loop()
+        bind_host = str(self._bind_host or "0.0.0.0")
+        if bind_host in ("0.0.0.0", "::", "", "dual"):
+            targets = [("0.0.0.0", socket.AF_INET)]
+            if E.SUPPORTS_PUBLIC_IPV6:
+                targets.append(("::", socket.AF_INET6))
+        elif ":" in bind_host:
+            targets = [(bind_host, socket.AF_INET6)]
+        else:
+            targets = [(bind_host, socket.AF_INET)]
+        preferred = self.port + UDP_DEFAULT_PORT_OFFSET
+        if not (1 <= preferred <= 65535):
+            preferred = 0
+        for host, family in targets:
+            if self.udp_port:
+                candidates = [self.udp_port]
+            else:
+                candidates = [preferred] if preferred else [0]
+                if 0 not in candidates:
+                    candidates.append(0)
+            for port_candidate in candidates:
+                sock = None
+                try:
+                    sock = socket.socket(family, socket.SOCK_DGRAM)
+                    sock.setblocking(False)
+                    if family == socket.AF_INET6:
+                        try:
+                            sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                        except OSError:
+                            pass
+                    sock.bind((host, port_candidate))
+                    transport, protocol = await loop.create_datagram_endpoint(
+                        lambda: HostUdpProtocol(self),
+                        sock=sock,
+                    )
+                    self._udp_transports.append(transport)
+                    if not self.udp_port:
+                        try:
+                            self.udp_port = int(transport.get_extra_info("sockname")[1])
+                        except Exception:
+                            self.udp_port = port_candidate
+                    break
+                except Exception:
+                    try:
+                        if sock is not None:
+                            sock.close()
+                    except Exception:
+                        pass
+                    continue
+
+    def _stop_udp(self) -> None:
+        for transport in list(self._udp_transports):
+            try:
+                transport.close()
+            except Exception:
+                pass
+        self._udp_transports.clear()
+        self._udp_sessions.clear()
+        for client in list(self._clients.values()):
+            client.udp_ready = False
+            client.udp_addr = None
+            client.udp_transport = None
+            client.udp_ring.clear()
+        self.udp_port = 0
+
+    def _handle_udp_datagram(self, data: bytes, addr, transport) -> None:
+        if not data or len(data) < 8:
+            return
+        magic = data[:4]
+        if magic == UDP_HELLO_MAGIC:
+            if len(data) != UDP_CONTROL_HEADER.size:
+                return
+            _, token = UDP_CONTROL_HEADER.unpack_from(data, 0)
+            client = self._udp_sessions.get(token)
+            if client is None:
+                return
+            client.udp_token = token
+            client.udp_addr = addr
+            client.udp_transport = transport
+            if not client.udp_ready:
+                client.udp_ready = True
+                client.udp_ring.clear()
+                self._drop_client_queue(client)
+                self._force_keyframe_for_client(client, clear_queue=True)
+            try:
+                transport.sendto(pack_ack(token), addr)
+            except Exception:
+                pass
+            return
+        if magic == UDP_NACK_MAGIC:
+            parsed = parse_nack(data)
+            if parsed is None:
+                return
+            token, seq, bitmap = parsed
+            client = self._udp_sessions.get(token)
+            if client is None or client.udp_addr is None or addr != client.udp_addr:
+                return
+            packets = client.udp_ring.get(seq)
+            if not packets:
+                return
+            missing = parse_bitmap(bitmap, len(packets))
+            client.udp_nacks += 1
+            client.udp_fec = True
+            selected = retransmit_packets(packets, missing)
+            for packet in selected:
+                try:
+                    transport.sendto(packet, addr)
+                except Exception:
+                    break
+            client.udp_retransmits += len(selected)
+            return
+        if magic == UDP_PING_MAGIC:
+            parsed_ping = parse_ping(data, UDP_PING_MAGIC)
+            if parsed_ping is None:
+                return
+            token, timestamp = parsed_ping
+            client = self._udp_sessions.get(token)
+            if client is None or client.udp_addr is None or addr != client.udp_addr:
+                return
+            try:
+                transport.sendto(pack_pong(token, timestamp), addr)
+            except Exception:
+                pass
+            return
+        if magic == UDP_KEYFRAME_MAGIC:
+            if len(data) != UDP_CONTROL_HEADER.size:
+                return
+            _, token = UDP_CONTROL_HEADER.unpack_from(data, 0)
+            client = self._udp_sessions.get(token)
+            if client is None or client.udp_addr is None or addr != client.udp_addr:
+                return
+            self._force_keyframe_for_client(client, clear_queue=False)
+            return
+
+    def _disable_udp(self, client: ClientSession) -> None:
+        if client.udp_token is not None:
+            self._udp_sessions.pop(client.udp_token, None)
+        client.udp_ready = False
+        client.udp_addr = None
+        client.udp_transport = None
+        client.udp_token = None
+        client.udp_ring.clear()
+
     async def _stop_async(self) -> None:
         self._running = False
+        self._stop_udp()
         if self._stats_task is not None:
             self._stats_task.cancel()
             self._stats_task = None
@@ -1045,6 +1245,7 @@ class HostServer:
             pass
 
     async def _shutdown_async(self) -> None:
+        self._stop_udp()
         for server in list(self._servers):
             server.close()
             try:
@@ -1323,6 +1524,8 @@ class HostServer:
             "mac": get_mac_address(),
             "web_port": self._web_port,
             "web_client": self.web_client_running,
+            "udp_available": bool(self._udp_transports),
+            "udp_port": self.udp_port,
             "recording": self.recording,
             "version": VERSION,
             "cursor_x": round(clamp01((cx - vx) / float(vw or 1)), 5),
@@ -1424,6 +1627,7 @@ class HostServer:
     async def _remove_client(self, client: ClientSession) -> None:
         if self._clients.pop(client.id, None) is None:
             return
+        self._disable_udp(client)
         if client.sender_task is not None:
             client.sender_task.cancel()
             client.sender_task = None
@@ -1595,14 +1799,38 @@ class HostServer:
             codec, payload, width, height, seq, keyframe = args
         frame = pack_video_frame(codec, seq, width, height, payload)
         try:
-            loop.call_soon_threadsafe(self._distribute_frame, codec, frame, bool(keyframe))
+            loop.call_soon_threadsafe(self._distribute_frame, codec, frame, bool(keyframe), seq)
         except RuntimeError:
             pass
 
-    def _distribute_frame(self, codec: str, frame: bytes, keyframe: bool) -> None:
+    def _send_udp_frame(self, client: ClientSession, seq: int, frame: bytes, keyframe: bool) -> bool:
+        token = client.udp_token
+        transport = client.udp_transport
+        addr = client.udp_addr
+        if not token or transport is None or addr is None:
+            return False
+        try:
+            packets = fragment_frame(token, seq, frame, keyframe=keyframe, mtu=UDP_MTU, fec=client.udp_fec)
+            if not packets:
+                return False
+            client.udp_ring.add(seq, packets)
+            for packet in packets:
+                transport.sendto(packet, addr)
+            client.udp_frames_sent += 1
+            client.bytes_sent += len(frame)
+            return True
+        except Exception:
+            self._disable_udp(client)
+            self._drop_client_queue(client)
+            self._force_keyframe_for_client(client, clear_queue=True)
+            return False
+
+    def _distribute_frame(self, codec: str, frame: bytes, keyframe: bool, seq: Optional[int] = None) -> None:
         for client in list(self._clients.values()):
             if client.codec != codec:
                 continue
+            if seq is None:
+                seq = int.from_bytes(frame[4:8], "big") if len(frame) >= 8 else 0
             if codec != "jpeg":
                 if client.needs_keyframe and not keyframe:
                     now = time.monotonic()
@@ -1614,6 +1842,9 @@ class HostServer:
                         continue
                 if keyframe:
                     self._clear_keyframe_wait(client)
+                if client.udp_ready:
+                    self._send_udp_frame(client, seq, frame, keyframe)
+                    continue
                 queue = client.frame_queue
                 if queue is None:
                     queue = asyncio.Queue(maxsize=1)
@@ -1630,6 +1861,9 @@ class HostServer:
                     continue
                 queue.put_nowait(frame)
                 client.frame_event.set()
+                continue
+            if client.udp_ready:
+                self._send_udp_frame(client, seq, frame, keyframe)
                 continue
             if client.frame_event.is_set():
                 client.frames_dropped += 1
@@ -1727,6 +1961,13 @@ class HostServer:
                         client_stats["rx_fps"] = client.rx_fps
                         client_stats["rx_decode_ms"] = client.rx_decode_ms
                         client_stats["rx_dropped"] = client.rx_dropped
+                        client_stats["transport"] = "udp" if client.udp_ready else "tcp"
+                        client_stats["udp_frames"] = client.udp_frames_sent
+                        client_stats["udp_nacks"] = client.udp_nacks
+                        client_stats["udp_retransmits"] = client.udp_retransmits
+                        client_stats["udp_loss_rate"] = round(client.udp_loss_rate, 4)
+                        client_stats["udp_rtt_ms"] = round(client.udp_rtt_ms, 2)
+                        client_stats["udp_jitter_ms"] = round(client.udp_jitter_ms, 2)
                         await self._send_json(client, client_stats)
                     except Exception:
                         pass
@@ -1850,11 +2091,19 @@ class HostServer:
             fps = float(message.get("rx_fps") or 0.0)
             decode_ms = float(message.get("decode_ms") or 0.0)
             dropped = int(message.get("dropped") or 0)
+            loss_rate = float(message.get("loss_rate") or 0.0)
+            rtt_ms = float(message.get("rtt_ms") or 0.0)
+            jitter_ms = float(message.get("jitter_ms") or 0.0)
+            reorder = int(message.get("reorder") or 0)
         except (TypeError, ValueError):
             return
         client.rx_fps = fps
         client.rx_decode_ms = decode_ms
         client.rx_dropped += max(0, dropped)
+        client.udp_loss_rate = max(0.0, loss_rate)
+        client.udp_rtt_ms = max(0.0, rtt_ms)
+        client.udp_jitter_ms = max(0.0, jitter_ms)
+        client.udp_reorder += max(0, reorder)
         now = time.monotonic()
         client.rx_last_report = now
         target = max(1, client.fps)
@@ -1867,7 +2116,13 @@ class HostServer:
             return
         if now - client.connected_at < 1.2:
             return
-        bad = dropped > 1 or fps < target * 0.75 or decode_ms > max(45.0, 0.8 * (1000.0 / target))
+        bad = (
+            dropped > 1
+            or fps < target * 0.75
+            or decode_ms > max(45.0, 0.8 * (1000.0 / target))
+            or loss_rate > 0.025
+            or rtt_ms > 120.0
+        )
         if bad and not adaptive:
             return
         if bad:
@@ -1924,6 +2179,35 @@ class HostServer:
         kind = message.get("type")
         if kind == "rx_report":
             self._handle_rx_report(client, message)
+            return
+        if kind == "udp_open":
+            if not self._udp_transports or self.udp_port <= 0:
+                try:
+                    await self._send_json(client, {"type": "udp_unavailable"})
+                except Exception:
+                    pass
+                return
+            if client.udp_token is None:
+                client.udp_token = secrets.token_bytes(UDP_TOKEN_SIZE)
+                self._udp_sessions[client.udp_token] = client
+            try:
+                await self._send_json(
+                    client,
+                    {
+                        "type": "udp_ready",
+                        "port": self.udp_port,
+                        "token": client.udp_token.hex(),
+                        "mtu": UDP_MTU,
+                    },
+                )
+            except Exception:
+                pass
+            return
+        if kind == "udp_fallback":
+            self._disable_udp(client)
+            self._drop_client_queue(client)
+            if client.codec != "jpeg":
+                self._force_keyframe_for_client(client, clear_queue=True)
             return
         if kind == "set_fps":
             fps = normalize_fps(message.get("fps"), 0)
