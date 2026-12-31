@@ -55,6 +55,16 @@ from .security import (
     set_autostart,
     totp_code,
 )
+from .snap_layout import (
+    MAIN_WINDOW_ZONES,
+    SNAP_EDGE_PX,
+    ZONE_MAXIMIZE,
+    is_maximized_zone,
+    restore_drag_rect,
+    snap_zone_at,
+    zone_rect,
+)
+from .snap_ui import SnapPreview
 from .tray import TrayIcon
 from .ui_viewer import ViewerWindow
 from .virtual_display import VirtualDisplayManager, detect_summary as detect_virtual_displays, preference_enabled
@@ -73,6 +83,7 @@ from .winapi import (
     format_host_port,
     get_clipboard_text,
     get_local_ips,
+    get_monitor_work_rect_at,
     get_local_ipv6,
     minimize_window_native,
     move_window_native,
@@ -261,9 +272,14 @@ class LanDeskApp:
                 pass
         self._maximized = False
         self._normal_geometry = None
+        self._normal_rect = None
+        self._snap_zone = None
+        self._main_snap_target = None
+        self._main_pending_restore = None
         self._move_offset = None
         self._resize_start = None
         self._restore_borderless = False
+        self._snap_preview = SnapPreview(self.root)
         self._golden_after = None
         self._main_geom_after = None
         self._main_geom_pending = None
@@ -489,10 +505,48 @@ class LanDeskApp:
         widget.bind("<ButtonRelease-1>", self._end_main_move, add="+")
         widget.bind("<Double-Button-1>", lambda _e: self._toggle_maximize_main(), add="+")
 
+    def _main_window_rect(self) -> tuple[int, int, int, int]:
+        return (
+            int(self.root.winfo_x()),
+            int(self.root.winfo_y()),
+            max(1, int(self.root.winfo_width())),
+            max(1, int(self.root.winfo_height())),
+        )
+
+    def _set_main_max_button(self) -> None:
+        try:
+            self.main_max_btn.configure(text="❐" if (self._maximized or self._snap_zone) else "□")
+        except (AttributeError, tk.TclError):
+            pass
+
+    def _apply_main_snap(self, zone: str, cursor: Optional[tuple[int, int]] = None) -> None:
+        if cursor is None:
+            try:
+                cursor = self.root.winfo_pointerxy()
+            except tk.TclError:
+                cursor = (0, 0)
+        work = get_monitor_work_rect_at(int(cursor[0]), int(cursor[1]))
+        if not self._snap_zone and not self._maximized:
+            self._normal_rect = self._main_window_rect()
+        x, y, w, h = zone_rect(zone, work)
+        self._snap_zone = zone
+        self._maximized = is_maximized_zone(zone)
+        self._set_main_max_button()
+        self._queue_main_geometry(w, h, x, y)
+        self._flush_main_geometry()
+        try:
+            self.root.update_idletasks()
+        except tk.TclError:
+            pass
+
     def _start_main_move(self, event) -> None:
-        if self._maximized:
-            return
-        self._move_offset = (event.x_root - self.root.winfo_x(), event.y_root - self.root.winfo_y())
+        self._main_snap_target = None
+        if self._maximized or self._snap_zone:
+            self._main_pending_restore = (self._normal_rect, self._main_window_rect(), event.x_root, event.y_root)
+            self._move_offset = None
+        else:
+            self._main_pending_restore = None
+            self._move_offset = (event.x_root - self.root.winfo_x(), event.y_root - self.root.winfo_y())
 
     def _queue_main_geometry(self, w, h, x, y) -> None:
         self._main_geom_pending = (w, h, x, y)
@@ -529,15 +583,49 @@ class LanDeskApp:
         self._apply_main_geometry()
 
     def _on_main_move(self, event) -> None:
-        if self._move_offset is None or self._maximized:
+        if self._main_pending_restore is not None:
+            normal, snapped, px, py = self._main_pending_restore
+            if abs(event.x_root - px) < 3 and abs(event.y_root - py) < 3:
+                return
+            self._main_pending_restore = None
+            normal = normal or (snapped[0], snapped[1], 1180, 840)
+            ratio = (px - snapped[0]) / float(max(1, snapped[2]))
+            grab_y = py - snapped[1]
+            rx, ry, rw, rh = restore_drag_rect(normal, px, py, ratio, grab_y)
+            self._snap_zone = None
+            self._maximized = False
+            self._normal_rect = None
+            self._set_main_max_button()
+            self._queue_main_geometry(rw, rh, rx, ry)
+            self._flush_main_geometry()
+            self._move_offset = (px - rx, py - ry)
+        if self._move_offset is None:
             return
         x = event.x_root - self._move_offset[0]
         y = event.y_root - self._move_offset[1]
         self._queue_main_geometry(None, None, x, y)
+        work = get_monitor_work_rect_at(event.x_root, event.y_root)
+        zone = snap_zone_at(event.x_root, event.y_root, work, SNAP_EDGE_PX, allowed=MAIN_WINDOW_ZONES)
+        self._main_snap_target = zone
+        preview = getattr(self, "_snap_preview", None)
+        if preview is not None:
+            if zone:
+                preview.show(zone_rect(zone, work))
+            else:
+                preview.hide()
 
     def _end_main_move(self, _event=None) -> None:
         self._move_offset = None
-        self._flush_main_geometry()
+        self._main_pending_restore = None
+        preview = getattr(self, "_snap_preview", None)
+        if preview is not None:
+            preview.hide()
+        zone = self._main_snap_target
+        self._main_snap_target = None
+        if zone:
+            self._apply_main_snap(zone)
+        else:
+            self._flush_main_geometry()
         self._layout_golden()
 
     def _minimize_main(self) -> None:
@@ -564,20 +652,29 @@ class LanDeskApp:
 
     def _toggle_maximize_main(self) -> None:
         try:
-            if not self._maximized:
-                self._normal_geometry = self.root.geometry()
-                sw = self.root.winfo_screenwidth()
-                sh = self.root.winfo_screenheight()
-                self.root.geometry(f"{sw}x{sh}+0+0")
-                self._maximized = True
-                self.main_max_btn.configure(text="❐")
-            else:
-                if self._normal_geometry:
-                    self.root.geometry(self._normal_geometry)
+            if self._maximized or self._snap_zone:
+                rect = self._normal_rect
                 self._maximized = False
-                self.main_max_btn.configure(text="□")
+                self._snap_zone = None
+                self._normal_rect = None
+                self._set_main_max_button()
+                if rect:
+                    self._queue_main_geometry(rect[2], rect[3], rect[0], rect[1])
+                    self._flush_main_geometry()
+            else:
+                self._normal_rect = self._main_window_rect()
+                cx = int(self.root.winfo_x()) + max(1, int(self.root.winfo_width())) // 2
+                cy = int(self.root.winfo_y()) + max(1, int(self.root.winfo_height())) // 2
+                work = get_monitor_work_rect_at(cx, cy)
+                x, y, w, h = zone_rect(ZONE_MAXIMIZE, work)
+                self._maximized = True
+                self._snap_zone = ZONE_MAXIMIZE
+                self._set_main_max_button()
+                self._queue_main_geometry(w, h, x, y)
+                self._flush_main_geometry()
         except tk.TclError:
             pass
+        self._layout_golden()
 
     def _build_main_grips(self) -> None:
         for grip in getattr(self, "_main_grips", []):
@@ -616,6 +713,10 @@ class LanDeskApp:
     def _start_main_resize(self, event, edge: str) -> None:
         if self._maximized:
             return
+        if self._snap_zone:
+            self._snap_zone = None
+            self._normal_rect = None
+            self._set_main_max_button()
         self._resize_start = (event.x_root, event.y_root, self.root.winfo_width(), self.root.winfo_height(), self.root.winfo_x(), self.root.winfo_y(), edge)
 
     def _on_main_resize(self, event) -> None:
@@ -3313,7 +3414,7 @@ class LanDeskApp:
                 codec=normalize_codec(cfg.get("codec"), "h264"),
                 quality=normalize_quality(cfg.get("quality"), "high"),
                 resolution=normalize_resolution(cfg.get("resolution"), "native"),
-                color_mode=normalize_color_mode(cfg.get("color_mode"), "420"),
+                color_mode=normalize_color_mode(cfg.get("color_mode"), "444"),
                 hardware=bool(cfg.get("hardware", True)),
                 bitrate_kbps=int(cfg.get("bitrate_kbps") or 0),
                 custom_crf=int(cfg.get("custom_crf") or 20),
@@ -4186,7 +4287,7 @@ class LanDeskApp:
         resolution_labels = [RESOLUTION_LABELS[r] for r in RESOLUTION_PRESETS]
         resolution_rev = {label: key for key, label in RESOLUTION_LABELS.items()}
         field("分辨率", "原始分辨率跟随被控电脑；分辨率越高画面越清晰但越吃带宽和性能；网络差时选 720p 或 540p 更流畅。", T.make_option(body, resolution_var, resolution_labels, width=34))
-        color_var = tk.StringVar(value=COLOR_LABELS[normalize_color_mode(self.cfg.get("color_mode"), "420")])
+        color_var = tk.StringVar(value=COLOR_LABELS[normalize_color_mode(self.cfg.get("color_mode"), "444")])
         color_labels = [COLOR_LABELS[c] for c in ("420", "444")]
         color_rev = {label: key for key, label in COLOR_LABELS.items()}
         field("色彩模式", "标准色彩 4:2:0 省带宽、颜色稍淡；全色彩 4:4:4 颜色更鲜艳、文字边缘更清晰，但带宽更高。", T.make_option(body, color_var, color_labels, width=34))
@@ -4225,7 +4326,8 @@ class LanDeskApp:
                 "codec": normalize_codec(codec_rev.get(codec_var.get(), "h264"), "h264"),
                 "quality": normalize_quality(quality_rev.get(quality_var.get(), "high"), "high"),
                 "resolution": normalize_resolution(resolution_rev.get(resolution_var.get(), "native"), "native"),
-                "color_mode": normalize_color_mode(color_rev.get(color_var.get(), "420"), "420"),
+                "color_mode": normalize_color_mode(color_rev.get(color_var.get(), "444"), "444"),
+                "color_mode_explicit": True,
                 "hardware": bool(hw_var.get()),
                 "bitrate_kbps": as_int(bitrate_var.get()),
                 "custom_crf": max(12, min(40, as_int(custom_crf_var.get(), 20) or 20)),
