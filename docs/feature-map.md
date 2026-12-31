@@ -124,6 +124,17 @@
 
 
 
+## v2.5.7 iOS 硬解 H.264 与 Windows 虚拟屏 PnP
+
+| 能力 | 行为 |
+| --- | --- |
+| iOS 默认硬解 | 默认请求 H.264；`VideoToolbox` / `AVSampleBufferDisplayLayer` 硬解；JPEG 仅在硬解失败时兜底 |
+| iOS 参数集与诊断 | 非关键帧也缓存 SPS/PPS，切回 H.264 时请求关键帧；诊断浮层显示硬解状态、收帧/解码/丢帧与关键帧等待原因 |
+| 虚拟屏 PnP 启用 | 默认优先虚拟屏；对未启用的已安装虚拟显示适配器尝试 PnP 启用；支持 GameViewer / ToDesk / 向日葵 / Parsec；管理员权限不足时提示 |
+| 虚拟屏分辨率 | 修复 `ChangeDisplaySettingsEx` 参数；支持 1920×1080 / 2560×1440，60/120 Hz；主虚拟屏也会应用配置分辨率 |
+| 虚拟屏恢复 | 记录 `pnp_enabled`；断开、退出、异常重启时禁用本次启用的设备并恢复原显示拓扑；失败保留状态并提示手动恢复 |
+| 版本 | Windows / Android / iOS / macOS 2.5.7；Android versionCode 18；iOS build 18 |
+
 ## v2.5.6 虚拟显示器、延迟诊断与 iOS JPEG 优化
 
 | 能力 | 行为 |

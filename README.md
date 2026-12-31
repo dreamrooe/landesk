@@ -1,4 +1,4 @@
-# 蓝桌局域网版（LanDesk LAN）v2.5.6
+# 蓝桌局域网版（LanDesk LAN）v2.5.7
 
 > **分支导航**：[主线总览](https://github.com/dreamrooe/landesk/blob/main/README.md) · [公网版 public](https://github.com/dreamrooe/landesk/tree/public) · [局域网版 lan](https://github.com/dreamrooe/landesk/tree/lan)
 
@@ -8,7 +8,7 @@ v2.4.1 按 PC 端反馈继续打磨主界面与全屏远控：新增独立“远
 
 > 公网版在 `public` 分支，包含局域网版的全部功能，并额外支持公网 IPv6 直连、IPv6 地址复制/粘贴和加密提醒。局域网版只监听和显示局域网地址，不开放公网 IPv6 连接。
 
-> **重要提示**：2.5.2 / 2.5.3 用户因旧更新器自身缺陷，需手动下载 2.5.6 或更新的 `LanDesk-Windows.exe` 覆盖一次，之后的在线更新正常。
+> **重要提示**：2.5.2 / 2.5.3 用户因旧更新器自身缺陷，需手动下载 2.5.7 或更新的 `LanDesk-Windows.exe` 覆盖一次，之后的在线更新正常。
 
 ## 在线更新（Windows / Android）
 
@@ -27,6 +27,14 @@ v2.4.1 按 PC 端反馈继续打磨主界面与全屏远控：新增独立“远
 ![正在下载更新](docs/screenshots/update-downloading.png)
 
 ![已是最新版本](docs/screenshots/update-latest.png)
+
+## v2.5.7 新增与修复
+
+- **iOS 默认硬解 H.264**：默认请求 H.264，使用 `VideoToolbox` / `AVSampleBufferDisplayLayer` 硬件解码；JPEG 仅在硬解失败时兜底；缓存 SPS/PPS，切换 H.264 时自动请求关键帧；诊断浮层显示硬解状态、收帧/解码/丢帧与关键帧等待原因。
+- **Windows 虚拟屏 PnP 启用**：默认优先虚拟显示器；对未启用的已安装虚拟显示适配器尝试 PnP 启用，覆盖 GameViewer / ToDesk / 向日葵 / Parsec；管理员权限不足时提示；断开、退出、崩溃恢复时自动禁用本次启用的设备并恢复原显示拓扑。
+- **虚拟屏分辨率修复**：修复 `ChangeDisplaySettingsEx` 调用参数；支持 1920×1080 / 2560×1440 与 60/120 刷新率；修复主虚拟屏不应用配置分辨率的问题。
+- **重要提示**：2.5.2 / 2.5.3 用户因旧更新器自身缺陷，需手动下载 2.5.7 或更新的 `LanDesk-Windows.exe` 覆盖一次，之后的在线更新正常。
+- **版本号**：Windows / Android / iOS / macOS 统一升级为 2.5.7（Android versionCode 18，iOS build 18）。
 
 ## v2.5.6 新增与修复
 
@@ -275,14 +283,14 @@ v2.4.1 按 PC 端反馈继续打磨主界面与全屏远控：新增独立“远
 
 ## 成品下载（GitHub Releases）
 
-成品不提交到源码仓库，统一放在 [Releases v2.5.6-lan](https://github.com/dreamrooe/landesk/releases/tag/v2.5.6-lan)：
+成品不提交到源码仓库，统一放在 [Releases v2.5.7-lan](https://github.com/dreamrooe/landesk/releases/tag/v2.5.7-lan)：
 
-- [LanDesk-Windows.exe](https://github.com/dreamrooe/landesk/releases/download/v2.5.6-lan/LanDesk-Windows.exe)：Windows 单文件程序（被控端 + 控制端 + 网页服务，仅 IPv4 监听），Windows 10/11 x64。
-- [LanDesk-Android.apk](https://github.com/dreamrooe/landesk/releases/download/v2.5.6-lan/LanDesk-Android.apk)：安卓安装包（手机 + 电视通用，仅接受局域网 IPv4 地址）。
-- [LanDesk-iOS.ipa](https://github.com/dreamrooe/landesk/releases/download/v2.5.6-lan/LanDesk-iOS.ipa)：苹果控制端（TrollStore / 巨魔，iOS 14.0+，arm64，仅接受局域网 IPv4 地址）。
-- [allow_firewall.bat](https://github.com/dreamrooe/landesk/releases/download/v2.5.6-lan/allow_firewall.bat)：Windows 防火墙放行脚本（TCP 8765、UDP 8766、TCP 8767，专用网络和公用网络）。
-- [USAGE-zh.txt](https://github.com/dreamrooe/landesk/releases/download/v2.5.6-lan/USAGE-zh.txt)：局域网版使用说明。
-- [LanDesk-2.5.6-lan.zip](https://github.com/dreamrooe/landesk/releases/download/v2.5.6-lan/LanDesk-2.5.6-lan.zip)：以上文件打包合集。
+- [LanDesk-Windows.exe](https://github.com/dreamrooe/landesk/releases/download/v2.5.7-lan/LanDesk-Windows.exe)：Windows 单文件程序（被控端 + 控制端 + 网页服务，仅 IPv4 监听），Windows 10/11 x64。
+- [LanDesk-Android.apk](https://github.com/dreamrooe/landesk/releases/download/v2.5.7-lan/LanDesk-Android.apk)：安卓安装包（手机 + 电视通用，仅接受局域网 IPv4 地址）。
+- [LanDesk-iOS.ipa](https://github.com/dreamrooe/landesk/releases/download/v2.5.7-lan/LanDesk-iOS.ipa)：苹果控制端（TrollStore / 巨魔，iOS 14.0+，arm64，仅接受局域网 IPv4 地址）。
+- [allow_firewall.bat](https://github.com/dreamrooe/landesk/releases/download/v2.5.7-lan/allow_firewall.bat)：Windows 防火墙放行脚本（TCP 8765、UDP 8766、TCP 8767，专用网络和公用网络）。
+- [USAGE-zh.txt](https://github.com/dreamrooe/landesk/releases/download/v2.5.7-lan/USAGE-zh.txt)：局域网版使用说明。
+- [LanDesk-2.5.7-lan.zip](https://github.com/dreamrooe/landesk/releases/download/v2.5.7-lan/LanDesk-2.5.7-lan.zip)：以上文件打包合集。
 
 源码在 `windows/`、`android/`、`ios/`、`macos/`；本地构建输出目录 `dist/` 已加入 `.gitignore`。
 

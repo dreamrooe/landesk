@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import threading
 import time
 from dataclasses import dataclass, asdict
@@ -77,6 +78,92 @@ class DisplayAdapter:
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+
+def _decode_process_output(data: bytes) -> str:
+    if not data:
+        return ""
+    for encoding in ("utf-8", "mbcs", "cp936", "cp1252"):
+        try:
+            text = data.decode(encoding)
+        except (LookupError, UnicodeDecodeError):
+            continue
+        if "�" not in text:
+            return text
+    return data.decode("utf-8", errors="replace")
+
+
+def _run_command(args: list[str], timeout: float = 8.0) -> tuple[int, str]:
+    try:
+        kwargs = {"capture_output": True, "timeout": timeout}
+        if os.name == "nt":
+            kwargs["creationflags"] = 0x08000000
+        result = subprocess.run(args, **kwargs)
+        raw = (result.stdout or b"") + (result.stderr or b"")
+        return int(result.returncode), _decode_process_output(raw)
+    except Exception as exc:
+        return -1, str(exc)
+
+
+def pnp_display_devices() -> list[dict]:
+    command = (
+        "Get-PnpDevice -Class Display | "
+        "Select-Object InstanceId,Status,FriendlyName | "
+        "ConvertTo-Json -Compress"
+    )
+    rc, output = _run_command(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", command], timeout=8.0
+    )
+    if rc != 0 or not output.strip():
+        return []
+    try:
+        data = json.loads(output.strip())
+    except ValueError:
+        return []
+    if isinstance(data, dict):
+        data = [data]
+    if not isinstance(data, list):
+        return []
+    return [item for item in data if isinstance(item, dict)]
+
+
+def _pnp_needs_admin(output: str) -> bool:
+    text = (output or "").lower()
+    return any(token in text for token in ("拒绝访问", "access is denied", "需要提升", "elevation", "administrator"))
+
+
+def enable_inactive_virtual_pnp_devices() -> dict:
+    devices = pnp_display_devices()
+    enabled = []
+    errors = []
+    needs_admin = False
+    for item in devices:
+        name = str(item.get("FriendlyName") or "")
+        status = str(item.get("Status") or "").strip().lower()
+        instance = str(item.get("InstanceId") or "").strip()
+        if not instance or not is_virtual_adapter(name):
+            continue
+        if status in ("ok", "started"):
+            continue
+        rc, output = _run_command(["pnputil", "/enable-device", instance], timeout=10.0)
+        if rc == 0:
+            enabled.append(instance)
+        else:
+            if _pnp_needs_admin(output):
+                needs_admin = True
+            errors.append(f"{instance}: {' '.join(output.split())[:160]}")
+    if enabled:
+        time.sleep(0.5)
+    return {"enabled": enabled, "errors": errors, "needs_admin": needs_admin}
+
+
+def disable_pnp_devices(instance_ids: list[str]) -> None:
+    for instance in instance_ids or []:
+        if not instance:
+            continue
+        _run_command(["pnputil", "/disable-device", str(instance)], timeout=10.0)
+    if instance_ids:
+        time.sleep(0.3)
 
 
 def state_path() -> Path:
@@ -289,7 +376,7 @@ def _change_display(device: Optional[str], mode, flags: int) -> int:
     if win32api is None:
         return -2
     try:
-        return int(win32api.ChangeDisplaySettingsEx(device, mode, 0, flags))
+        return int(win32api.ChangeDisplaySettingsEx(device, mode, flags))
     except Exception:
         return -2
 
@@ -388,7 +475,7 @@ class VirtualDisplayManager:
                 return item.attached
         return False
 
-    def _apply_saved_topology(self, original: list[dict]) -> bool:
+    def _apply_saved_topology(self, original: list[dict], pnp_enabled: Optional[list[str]] = None) -> bool:
         if win32api is None:
             return False
         current = {item.device: item for item in list_displays()}
@@ -444,9 +531,15 @@ class VirtualDisplayManager:
             if rc != 0 and rc != getattr(win32con, "DISP_CHANGE_RESTART", 1):
                 ok = False
         try:
-            win32api.ChangeDisplaySettingsEx(None, None, 0, 0)
+            win32api.ChangeDisplaySettingsEx(None, None, 0)
         except Exception:
             pass
+        if pnp_enabled:
+            disable_pnp_devices(list(pnp_enabled))
+            try:
+                win32api.ChangeDisplaySettingsEx(None, None, 0)
+            except Exception:
+                pass
         return ok
 
     def recover_pending(self) -> dict:
@@ -458,10 +551,13 @@ class VirtualDisplayManager:
             if not isinstance(original, list) or not original:
                 self._clear_state()
                 return {"ok": True, "recovered": False}
-            ok = self._apply_saved_topology(original)
+            pnp_enabled = state.get("pnp_enabled")
+            if not isinstance(pnp_enabled, list):
+                pnp_enabled = []
+            self._enabled_by_us = False
+            self._device = None
+            ok = self._apply_saved_topology(original, pnp_enabled)
             if ok:
-                self._enabled_by_us = False
-                self._device = None
                 self._clear_state()
                 self._last_error = ""
                 return {"ok": True, "recovered": True}
@@ -486,7 +582,7 @@ class VirtualDisplayManager:
                 target_w, target_h = parse_resolution(self.resolution)
                 target_refresh = max(30, min(240, self.refresh))
                 changed = False
-                if not current.primary and (
+                if (
                     current.width != target_w
                     or current.height != target_h
                     or (target_refresh and current.refresh != target_refresh)
@@ -534,6 +630,39 @@ class VirtualDisplayManager:
                 "enabled_by_us": True,
             }
             self._write_state(state_payload)
+            pnp_result = enable_inactive_virtual_pnp_devices()
+            pnp_enabled = [item for item in (pnp_result.get("enabled") or []) if item]
+            pnp_errors = list(pnp_result.get("errors") or [])
+            pnp_needs_admin = bool(pnp_result.get("needs_admin"))
+            if pnp_enabled:
+                state_payload["pnp_enabled"] = pnp_enabled
+                self._write_state(state_payload)
+                time.sleep(0.4)
+                displays = list_displays()
+                virtuals = [d for d in displays if d.virtual]
+                active_after_pnp = [d for d in virtuals if d.attached]
+                if active_after_pnp:
+                    current = active_after_pnp[0]
+                    target_w, target_h = parse_resolution(self.resolution)
+                    target_refresh = max(30, min(240, self.refresh))
+                    if (
+                        current.width != target_w
+                        or current.height != target_h
+                        or (target_refresh and current.refresh != target_refresh)
+                    ):
+                        mode = _build_mode_for(
+                            current, displays, target_w, target_h, target_refresh, current.x, current.y
+                        )
+                        if mode is not None:
+                            flags = getattr(win32con, "CDS_UPDATEREGISTRY", 1)
+                            _change_display(current.device, mode, flags)
+                    self._enabled_by_us = True
+                    self._device = current.device
+                    self._last_error = ""
+                    state_payload["device"] = current.device
+                    state_payload["mode_changed"] = True
+                    self._write_state(state_payload)
+                    return {"ok": True, "already_active": False, "pnp_enabled": pnp_enabled, "status": self.status()}
             tried = set()
             for candidate in [d for d in virtuals if not d.attached]:
                 attempts = []
@@ -556,18 +685,32 @@ class VirtualDisplayManager:
                             self._device = candidate.device
                             self._last_error = ""
                             state_payload["device"] = candidate.device
+                            if pnp_enabled:
+                                state_payload["pnp_enabled"] = pnp_enabled
                             self._write_state(state_payload)
-                            return {"ok": True, "already_active": False, "status": self.status()}
-                self._last_error = f"虚拟显示适配器启用失败（{candidate.device}，返回码 {attempts[-1] if attempts else 'no-mode'}）"
-            self._apply_saved_topology(original)
+                            return {"ok": True, "already_active": False, "pnp_enabled": pnp_enabled, "status": self.status()}
+                self._last_error = (
+                    f"虚拟显示适配器启用失败（{candidate.device}，返回码 {attempts[-1] if attempts else 'no-mode'}）；"
+                    "请确认虚拟显示驱动已启用，或启动 GameViewer / ToDesk / 向日葵等虚拟显示软件后重试。"
+                )
+            self._enabled_by_us = False
+            self._device = None
+            self._apply_saved_topology(original, pnp_enabled)
             self._clear_state()
-            return {"ok": False, "error": "enable_failed", "message": self._last_error}
+            if pnp_needs_admin:
+                self._last_error += "；启用虚拟显示驱动需要管理员权限，请以管理员身份运行被控端后重试。"
+            elif pnp_errors:
+                self._last_error += "；PnP 启用失败：" + "；".join(pnp_errors[:2])
+            return {"ok": False, "error": "enable_failed", "pnp_enabled": pnp_enabled, "needs_admin": pnp_needs_admin, "message": self._last_error}
 
     def disable(self, restore: bool = True) -> dict:
         with self._lock:
             state = self._read_state()
             if restore and isinstance(state, dict) and isinstance(state.get("original"), list):
-                ok = self._apply_saved_topology(state["original"])
+                pnp_enabled = state.get("pnp_enabled")
+                if not isinstance(pnp_enabled, list):
+                    pnp_enabled = []
+                ok = self._apply_saved_topology(state["original"], pnp_enabled)
                 if ok:
                     self._enabled_by_us = False
                     self._device = None
@@ -590,7 +733,7 @@ class VirtualDisplayManager:
                 flags = getattr(win32con, "CDS_UPDATEREGISTRY", 1)
                 _change_display(item.device, None, flags)
             try:
-                win32api.ChangeDisplaySettingsEx(None, None, 0, 0)
+                win32api.ChangeDisplaySettingsEx(None, None, 0)
             except Exception:
                 pass
             self._enabled_by_us = False
