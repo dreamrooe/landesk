@@ -476,7 +476,7 @@ static NSString *ldFormatSize(int64_t size) {
     self.clipboardSyncEnabled = YES;
     self.currentQuality = @"high";
     self.currentResolution = @"native";
-    self.currentCodec = @"jpeg";
+    self.currentCodec = @"h264";
     self.currentColorMode = @"420";
     self.currentMonitor = 0;
     self.monitorCount = 1;
@@ -790,7 +790,7 @@ static NSString *ldFormatSize(int64_t size) {
     self.videoDebugLabel.layer.cornerRadius = 4.0;
     self.videoDebugLabel.layer.masksToBounds = YES;
     self.videoDebugLabel.userInteractionEnabled = NO;
-    self.videoDebugLabel.text = @"连接: 等待连接 · 编码: jpeg · 收帧: 0 · 解码: 0/0";
+    self.videoDebugLabel.text = @"连接: 等待连接 · 编码: h264 · 硬解: 等待";
     [self.view addSubview:self.videoDebugLabel];
     [NSLayoutConstraint activateConstraints:@[
         [self.videoDebugLabel.topAnchor constraintEqualToAnchor:self.topBar.bottomAnchor constant:4.0],
@@ -2016,11 +2016,15 @@ static NSString *ldFormatSize(int64_t size) {
     } else if (session.decodeFailureCount > 0 && session.decodedFrameCount == 0) {
         warning = @"\n⚠ 画面解码失败，正在尝试 JPEG 回退";
     }
-    self.videoDebugLabel.text = [NSString stringWithFormat:@"连接:%@ · 编码:%@ · 收帧:%lu · 解码:%lu/%lu · 缩放:%.1fx%@",
-                                 state, self.currentCodec,
+    NSString *hardware = ([self.currentCodec isEqualToString:@"h264"] && session.hardwareDecodeActive)
+        ? @"AVSampleBuffer"
+        : @"关";
+    self.videoDebugLabel.text = [NSString stringWithFormat:@"连接:%@ · 编码:%@ · 硬解:%@\n收帧:%lu · 解码:%lu/%lu · 丢帧:%lu · 缩放:%.1fx%@",
+                                 state, self.currentCodec, hardware,
                                  (unsigned long)session.receivedFrameCount,
                                  (unsigned long)session.decodedFrameCount,
                                  (unsigned long)session.decodeFailureCount,
+                                 (unsigned long)session.droppedFrameCount,
                                  self.remoteView.zoom,
                                  warning];
     if (now - self.lastVideoDebugLogTime > 3.0) {
@@ -2985,7 +2989,7 @@ static NSString *ldFormatSize(int64_t size) {
 - (void)buildMorePage {
     __weak typeof(self) weakSelf = self;
     [self addSectionLabel:@"关于" toStack:self.toolsContentStack];
-    LDSheetRow *aboutRow = [self sheetRowWithTitle:@"蓝桌 LanDesk" subtitle:@"版本 2.5.6" accessory:nil handler:nil];
+    LDSheetRow *aboutRow = [self sheetRowWithTitle:@"蓝桌 LanDesk" subtitle:@"版本 2.5.7" accessory:nil handler:nil];
     LDSheetRow *secureRow = [self sheetRowWithTitle:@"安全连接" subtitle:@"支持 TLS 加密与本地密码验证" accessory:nil handler:nil];
     [self.toolsContentStack addArrangedSubview:[self sheetGroupWithRows:@[aboutRow, secureRow]]];
 

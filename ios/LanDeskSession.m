@@ -34,7 +34,7 @@ static UIImage *ld_decode_jpeg_frame(NSData *data, NSInteger maxPixelSize) {
 }
 
 static NSString *const kLDAppName = @"LanDesk";
-static NSString *const kLDVersion = @"2.5.6";
+static NSString *const kLDVersion = @"2.5.7";
 static NSString *const kLDDiscoveryMagic = @"LANDESK_DISCOVER_V1";
 static const NSInteger kLDDiscoveryPort = 8766;
 static const NSUInteger kLDMaxFrameSize = 8 * 1024 * 1024;
@@ -279,7 +279,7 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
         _decodeMaxPixelSize = 2560;
         _requestedFps = [LanDeskSession defaultFps];
         _videoLock = [[NSLock alloc] init];
-        _requestedCodec = @"jpeg";
+        _requestedCodec = @"h264";
         _h264NeedKeyframe = YES;
     }
     return self;
@@ -332,7 +332,7 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
     self.requestedMode = [mode isEqualToString:@"control"] ? @"control" : @"view";
     self.clientName = name.length > 0 ? name : @"苹果手机";
     self.requestedFps = [LanDeskSession normalizeFps:fps];
-    self.requestedCodec = @"jpeg";
+    self.requestedCodec = @"h264";
     _tlsFallbackTried = NO;
     _usingTLS = NO;
     [self resetH264State];
@@ -345,6 +345,7 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
     _rxDroppedSinceReport = 0;
     _rxDecodedSinceReport = 0;
     _rxDecodeMsTotal = 0.0;
+    _droppedFrames = 0;
     [_frameLock unlock];
     [self notifyState:LDSessionStateConnecting message:@"正在连接…"];
 
@@ -587,6 +588,7 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
             });
         } else {
             [_videoLock lock];
+            _h264Failed = NO;
             _h264NeedKeyframe = YES;
             [_videoLock unlock];
             [self requestKeyframe];
@@ -947,54 +949,57 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
     if (_h264NeedKeyframe && !keyframe) {
         [self requestKeyframeLocked];
         [_videoLock unlock];
+        [_frameLock lock];
+        _droppedFrames++;
+        [_frameLock unlock];
         return;
     }
     [_videoLock unlock];
 
-    if (keyframe) {
-        NSData *sps = ld_h264_parameter_set(units, 7);
-        NSData *pps = ld_h264_parameter_set(units, 8);
-        if (sps != nil && pps != nil) {
-            [_videoLock lock];
-            BOOL changed = (_h264FormatDescription == NULL || _h264Sps == nil || _h264Pps == nil ||
-                            ![_h264Sps isEqualToData:sps] || ![_h264Pps isEqualToData:pps]);
-            [_videoLock unlock];
-            if (changed) {
-                CMVideoFormatDescriptionRef desc = NULL;
-                const uint8_t *params[2] = {sps.bytes, pps.bytes};
-                size_t sizes[2] = {sps.length, pps.length};
-                OSStatus status = CMVideoFormatDescriptionCreateFromH264ParameterSets(kCFAllocatorDefault, 2, params, sizes, 4, &desc);
-                if (status != noErr || desc == NULL) {
-                    [self fallbackToJpeg];
-                    return;
-                }
-                [_videoLock lock];
-                if (_h264FormatDescription != NULL) {
-                    CFRelease(_h264FormatDescription);
-                }
-                _h264FormatDescription = desc;
-                _h264Sps = sps;
-                _h264Pps = pps;
-                _h264NeedKeyframe = NO;
-                _h264FormatChanged = YES;
-                [_videoLock unlock];
-            } else {
-                [_videoLock lock];
-                _h264NeedKeyframe = NO;
-                [_videoLock unlock];
-            }
-        } else {
-            [_videoLock lock];
-            BOOL hasFormat = _h264FormatDescription != NULL;
-            if (hasFormat) {
-                _h264NeedKeyframe = NO;
-            } else {
-                [self requestKeyframeLocked];
-            }
-            [_videoLock unlock];
-            if (!hasFormat) {
+    NSData *sps = ld_h264_parameter_set(units, 7);
+    NSData *pps = ld_h264_parameter_set(units, 8);
+    if (sps != nil && pps != nil) {
+        [_videoLock lock];
+        BOOL changed = (_h264FormatDescription == NULL || _h264Sps == nil || _h264Pps == nil ||
+                        ![_h264Sps isEqualToData:sps] || ![_h264Pps isEqualToData:pps]);
+        [_videoLock unlock];
+        if (changed) {
+            CMVideoFormatDescriptionRef desc = NULL;
+            const uint8_t *params[2] = {sps.bytes, pps.bytes};
+            size_t sizes[2] = {sps.length, pps.length};
+            OSStatus status = CMVideoFormatDescriptionCreateFromH264ParameterSets(kCFAllocatorDefault, 2, params, sizes, 4, &desc);
+            if (status != noErr || desc == NULL) {
+                [self fallbackToJpeg];
                 return;
             }
+            [_videoLock lock];
+            if (_h264FormatDescription != NULL) {
+                CFRelease(_h264FormatDescription);
+            }
+            _h264FormatDescription = desc;
+            _h264Sps = sps;
+            _h264Pps = pps;
+            _h264FormatChanged = YES;
+            if (keyframe) {
+                _h264NeedKeyframe = NO;
+            }
+            [_videoLock unlock];
+        } else if (keyframe) {
+            [_videoLock lock];
+            _h264NeedKeyframe = NO;
+            [_videoLock unlock];
+        }
+    }
+    if (keyframe) {
+        [_videoLock lock];
+        BOOL hasFormat = _h264FormatDescription != NULL;
+        if (hasFormat) {
+            _h264NeedKeyframe = NO;
+        }
+        [_videoLock unlock];
+        if (!hasFormat) {
+            [self requestKeyframe];
+            return;
         }
     }
 
@@ -1046,6 +1051,10 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
         return;
     }
     CMSetAttachment(sampleBuffer, kCMSampleAttachmentKey_DisplayImmediately, kCFBooleanTrue, kCMAttachmentMode_ShouldPropagate);
+    if (keyframe) {
+        CMSetAttachment(sampleBuffer, kCMSampleBufferAttachmentKey_ForceKeyFrame, kCFBooleanTrue, kCMAttachmentMode_ShouldPropagate);
+    }
+    _decodedFrameCount++;
     CFRetain(sampleBuffer);
     dispatch_async(dispatch_get_main_queue(), ^{
         id<LDSessionDelegate> delegate = self.delegate;
@@ -1080,6 +1089,20 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
             }
         });
     }
+}
+
+- (NSUInteger)droppedFrameCount {
+    [_frameLock lock];
+    NSUInteger value = _droppedFrames;
+    [_frameLock unlock];
+    return value;
+}
+
+- (BOOL)hardwareDecodeActive {
+    [_videoLock lock];
+    BOOL active = (_h264FormatDescription != NULL && !_h264Failed);
+    [_videoLock unlock];
+    return active;
 }
 
 - (void)sendConflictChoice:(NSString *)choice {
@@ -1264,6 +1287,21 @@ static NSData *ld_h264_avcc_payload(NSArray<NSData *> *units) {
         else if ([key isEqualToString:@"bitrate_kbps"]) current.bitrateKbps = [value integerValue];
         else if ([key isEqualToString:@"custom_crf"]) current.customCrf = [value integerValue];
         else if ([key isEqualToString:@"codec"]) current.codec = [value description];
+    }
+    if ([key isEqualToString:@"codec"]) {
+        NSString *codec = [value description];
+        if ([codec isEqualToString:@"h264"]) {
+            [_videoLock lock];
+            _h264Failed = NO;
+            _h264NeedKeyframe = YES;
+            [_videoLock unlock];
+            [self requestKeyframe];
+        } else {
+            [_videoLock lock];
+            _h264Failed = YES;
+            _h264NeedKeyframe = YES;
+            [_videoLock unlock];
+        }
     }
 }
 

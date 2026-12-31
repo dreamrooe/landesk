@@ -343,7 +343,7 @@ button.danger{background:var(--red);border-color:var(--red);color:#fff}button:di
           type: "auth", role: "controller", mode: $("modeInput").value, name: "网页控制端",
           fps: 60, codec: "jpeg", quality: $("quality").value, resolution: $("resolution").value,
           color_mode: "420", hardware: false, bitrate_kbps: Number($("bitrateInput").value || 0), custom_crf: Number($("customCrfInput").value || 20), monitor: 0, audio: false, mic: false,
-          app: "LanDesk", version: "2.5.6", conflict_choice: true
+          app: "LanDesk", version: "2.5.7", conflict_choice: true
         };
         const pw = $("passwordInput").value;
         if (pw) auth.password = pw;

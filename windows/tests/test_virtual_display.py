@@ -60,6 +60,14 @@ class VirtualDisplayTests(unittest.TestCase):
         self.assertTrue(vd.is_virtual_adapter("Sunlogin Virtual Display"))
         self.assertFalse(vd.is_virtual_adapter("NVIDIA GeForce RTX 5070", "PCI\\VEN_10DE&DEV_2F04"))
 
+    def test_change_display_uses_three_argument_win32_signature(self):
+        mode = object()
+        with mock.patch.object(vd, "win32api") as api:
+            api.ChangeDisplaySettingsEx.return_value = 0
+            rc = vd._change_display(r"\\.\DISPLAY5", mode, 1)
+        self.assertEqual(rc, 0)
+        api.ChangeDisplaySettingsEx.assert_called_once_with(r"\\.\DISPLAY5", mode, 1)
+
     def test_resolution_aliases(self):
         self.assertEqual(vd.parse_resolution("1080p"), (1920, 1080))
         self.assertEqual(vd.parse_resolution("2.5K"), (2560, 1440))
@@ -102,6 +110,20 @@ class VirtualDisplayTests(unittest.TestCase):
             self.assertEqual(calls[0][0], active.device)
             self.assertTrue((Path(tmp) / "state.json").exists())
 
+    def test_active_primary_virtual_applies_configured_resolution(self):
+        active = virtual_display(attached=True, primary=True, width=2778, height=1284, refresh=144)
+        calls = []
+        with tempfile.TemporaryDirectory() as tmp:
+            manager = VirtualDisplayManager(resolution="1920x1080", refresh=60, state_file=Path(tmp) / "state.json")
+            with mock.patch.object(vd, "list_displays", return_value=[active]),                     mock.patch.object(vd, "_build_mode_for", return_value=object()) as build,                     mock.patch.object(vd, "_change_display", side_effect=lambda d, m, f: calls.append((d, m, f)) or 0):
+                result = manager.enable()
+            self.assertTrue(result["ok"])
+            self.assertTrue(result["already_active"])
+            self.assertTrue(result["mode_changed"])
+            build.assert_called_once()
+            self.assertEqual(calls[0][0], active.device)
+            self.assertTrue((Path(tmp) / "state.json").exists())
+
     def test_restore_disables_remote_only_virtual_and_keeps_primary(self):
         original = [
             {
@@ -135,6 +157,57 @@ class VirtualDisplayTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertTrue(any(call[0] == extra.device and call[1] is None for call in calls))
         self.assertFalse(any(call[0] == physical.device for call in calls))
+
+    def test_pnp_enables_inactive_virtual_adapter(self):
+        physical = physical_display()
+        inactive = virtual_display(attached=False)
+        active = virtual_display(attached=True, width=1920, height=1080, refresh=60, x=1920)
+        flags = {"enabled": False}
+
+        def fake_list_displays(*args, **kwargs):
+            return [physical, active] if flags["enabled"] else [physical, inactive]
+
+        def fake_enable_pnp():
+            flags["enabled"] = True
+            return {"enabled": ["ROOT\\DISPLAY\\0001"], "errors": []}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state_file = Path(tmp) / "state.json"
+            manager = VirtualDisplayManager(resolution="1920x1080", refresh=60, state_file=state_file)
+            with mock.patch.object(vd, "list_displays", side_effect=fake_list_displays), \
+                    mock.patch.object(vd, "enable_inactive_virtual_pnp_devices", side_effect=fake_enable_pnp), \
+                    mock.patch.object(vd, "_build_mode_for", return_value=None):
+                result = manager.enable()
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["pnp_enabled"], ["ROOT\\DISPLAY\\0001"])
+            state = json.loads(state_file.read_text(encoding="utf-8"))
+            self.assertEqual(state.get("pnp_enabled"), ["ROOT\\DISPLAY\\0001"])
+
+    def test_restore_disables_pnp_device_enabled_by_manager(self):
+        original = [
+            {
+                "device": "\\\\.\\DISPLAY1",
+                "name": "NVIDIA",
+                "virtual": False,
+                "primary": True,
+                "width": 1920,
+                "height": 1080,
+                "refresh": 60,
+                "bits": 32,
+                "x": 0,
+                "y": 0,
+            }
+        ]
+        physical = physical_display()
+        with tempfile.TemporaryDirectory() as tmp:
+            manager = VirtualDisplayManager(state_file=Path(tmp) / "state.json")
+            with mock.patch.object(vd, "list_displays", return_value=[physical]), \
+                    mock.patch.object(vd, "disable_pnp_devices") as disable, \
+                    mock.patch.object(vd, "win32api") as api:
+                api.ChangeDisplaySettingsEx.return_value = 0
+                ok = manager._apply_saved_topology(original, ["ROOT\\DISPLAY\\0001"])
+        self.assertTrue(ok)
+        disable.assert_called_once_with(["ROOT\\DISPLAY\\0001"])
 
     def test_crash_recovery_reads_state_and_clears_it(self):
         with tempfile.TemporaryDirectory() as tmp:
