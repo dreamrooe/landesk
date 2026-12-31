@@ -61,7 +61,7 @@ LanDesk 当前已经具备低延迟 H.264/H.265/AV1 编解码、DXGI 采集、�
 | ToDesk | 官方帮助中心列出 RUDP(relay)、RUDP P2P、P2P TCP、TCP 中转、UDP 中转；新版优先 RTP/WebRTC | RTP 序列化、Kalman Jitter Buffer、RTT/丢包预测、HARQ（ARQ + Reed-Solomon FEC） | 六种连接模式，按 NAT 自动切换 P2P / 中转 |
 | 向日葵 | 自研传输，公开资料主要描述节点和弱网优化 | 未公开细节 | 官方节点中转 |
 | UU 远程 | 自研 UDP 私有协议；P2P 优先、中继兜底 | 官方提到 UDP P2P / Relay；未公开分包和 FEC 参数 | P2P 直连 + 中继 |
-| **LanDesk 现状** | 单条 WebSocket（TCP）双向复用；JSON 控制消息与二进制视频帧同连接 | 视频帧为一个 WS 二进制消息，整包发送；无 FEC、无帧级 ARQ；TCP 丢包会队头阻塞；队列满时丢弃旧帧/触发关键帧 | 无 P2P、无中继服务器；局域网或用户自行提供公网端口 / 隧道 |
+| **LanDesk 现状** | v2.5.9 开发中：认证后通过 WS `udp_open` 协商独立 UDP 视频通道；WebSocket 继续承载认证、输入、剪贴板、文件、音频和 JSON 消息；UDP 不可用或超时自动回退 TCP WebSocket 视频 | UDP 分片（MTU 1200）、帧重组、NACK + 环形缓冲重传、单包 XOR FEC、关键帧请求；TCP 回退仍保留队列满丢旧帧/关键帧兜底 | 无 P2P、无中继服务器；局域网或用户自行提供公网端口 / 隧道 |
 
 **差距判断**：
 
@@ -78,7 +78,7 @@ LanDesk 当前已经具备低延迟 H.264/H.265/AV1 编解码、DXGI 采集、�
 | ToDesk | 官方公开 RTP + delay-based / loss-based 带宽预测，Kalman-Filter 自适应 Jitter Buffer（约 9–20 ms），HARQ |
 | 向日葵 | SADDC + 弱网码率动态调整（官方宣传） |
 | UU 远程 | 自研 UDP 协议与网络状态面板（P2P/Relay、ms、frm、loss） |
-| **LanDesk 现状** | 客户端每 0.35 秒发 `rx_report`（rx_fps、decode_ms、dropped、need_keyframe）；host 连续两次异常就降低 `effective_fps` 并将码率乘 0.8，连续三次恢复后再逐步回升；无 RTT 探测、无丢包率、无拥塞窗口 |
+| **LanDesk 现状** | v2.5.9 开发中：`rx_report` 在 rx_fps、decode_ms、dropped、need_keyframe 基础上增加 UDP RTT、丢包率、jitter、乱序统计；host 对丢包 >2.5% 或 RTT >120ms 连续两次异常后降帧/将码率乘 0.8，连续三次恢复后再逐步回升 |
 
 **本轮已修复**：
 
@@ -99,7 +99,7 @@ LanDesk 当前已经具备低延迟 H.264/H.265/AV1 编解码、DXGI 采集、�
 | Moonlight | 客户端使用平台硬解（Windows D3D11VA、Apple VideoToolbox、Android MediaCodec 等），低延迟显示队列与帧节奏控制 |
 | Parsec | 官方强调全平台硬件解码、GPU 零拷贝管线和帧时序优化 |
 | ToDesk / 向日葵 / UU | 未公开内部渲染细节；移动端普遍使用平台硬解 |
-| **LanDesk 现状** | Windows 查看端通过 PyAV 解码（非 D3D11VA 纹理链路），Tk Canvas / PIL 呈递；iOS 本轮已改为 `VideoToolbox` / `AVSampleBufferDisplayLayer` 默认硬解，JPEG 仅兜底；Android 使用平台解码 |
+| **LanDesk 现状** | Windows 查看端通过 PyAV 解码，v2.5.9 开发中加入 NVDEC（`h264_cuvid` / `hevc_cuvid`）优先、软解自动回退的硬件解码探测，并提高软解线程数；当前 PyAV 19.1 构建未暴露 D3D11VA hwdevice API，Tk Canvas / PIL 仍作为最终呈递；iOS 已改为 `VideoToolbox` / `AVSampleBufferDisplayLayer` 默认硬解，JPEG 仅兜底；Android 使用平台解码 |
 
 **差距判断**：
 
@@ -114,7 +114,7 @@ LanDesk 当前已经具备低延迟 H.264/H.265/AV1 编解码、DXGI 采集、�
 | Moonlight | ENet UDP 控制通道单独承载键鼠/手柄；游戏场景强调相对鼠标和扫描码 |
 | Parsec | 独立控制通道优化输入时延，游戏场景使用相对鼠标 |
 | ToDesk / 向日葵 / UU | 游戏/远控场景提供相对鼠标、组合键和手柄；内部协议未公开 |
-| **LanDesk 现状** | 输入与视频共用 WebSocket；相对鼠标用于游戏模式；服务端通过 Win32 `SendInput` 注入；没有独立输入 UDP 通道和 Raw Input 采集优化 |
+| **LanDesk 现状** | v2.5.9 开发中：UDP 视频通道启用后，输入/控制消息与视频天然分离（控制走 WebSocket，视频走 UDP），输入不再被视频大帧队头阻塞；相对鼠标用于游戏模式；服务端通过 Win32 `SendInput` 注入；TCP 回退时仍共用 WS |
 
 **差距判断**：
 
@@ -138,12 +138,12 @@ LanDesk 当前已经具备低延迟 H.264/H.265/AV1 编解码、DXGI 采集、�
 
 | 维度 | 主流 | LanDesk 现状 | 优先级 |
 | --- | --- | --- | --- |
-| 视频传输 | UDP/QUIC/KCP + FEC/ARQ，控制/视频分离 | TCP WebSocket 单连接，无 FEC | 高 |
-| 自适应码控 | RTT/丢包/ack 驱动，Jitter Buffer | 0.35s rx_report 触发粗粒度降帧/降码率 | 高 |
-| 关键帧恢复 | 关键帧优先、超时重建/请求 | **本轮已补超时重建、强制 IDR、队列保护** | 已修 |
-| Windows 解码渲染 | D3D11VA + SwapChain/直接呈递 | PyAV / 软件链路 | 中高 |
+| 视频传输 | UDP/QUIC/KCP + FEC/ARQ，控制/视频分离 | **v2.5.9 已加 UDP 视频通道、分片重组、NACK、单包 FEC、自动 TCP 回退** | 已落地 |
+| 自适应码控 | RTT/丢包/ack 驱动，Jitter Buffer | 0.35s rx_report 已加入 RTT/丢包/jitter/乱序触发降帧降码率 | 已增强 |
+| 关键帧恢复 | 关键帧优先、超时重建/请求 | **已补超时重建、强制 IDR、队列保护** | 已修 |
+| Windows 解码渲染 | D3D11VA + SwapChain/直接呈递 | NVDEC 探测与软解自动回退；D3D11VA 受 PyAV API 限制 | 中高 |
 | 采集 | DXGI + WGC 双后端、GPU 零拷贝 | dxcam DXGI + mss 回退 | 中 |
-| 输入通道 | 独立通道/低延迟优先级 | 与视频同连接 | 高 |
+| 输入通道 | 独立通道/低延迟优先级 | **UDP 模式下控制走独立 WS，不再被视频阻塞**；TCP 回退仍共用 | 已改善 |
 | P2P/中继 | STUN/打洞 + 官方中继 | 无 | 中（需服务端基础设施） |
 | 虚拟显示 | 自有 IddCx 驱动/随产品安装 | 复用第三方驱动 + PnP 启用 | 中 |
 | 编码特性 | intra-refresh、ROI、低延迟预设 | 无 B 帧 + GOP；无 intra-refresh/ROI | 中 |
@@ -155,6 +155,7 @@ LanDesk 当前已经具备低延迟 H.264/H.265/AV1 编解码、DXGI 采集、�
 3. **首帧/重连加速**：连接建立时立即强制 IDR；客户端连接后 1 秒无画面自动重新请求关键帧；重连重置客户端等待和解码队列。
 4. **可观测性**：诊断日志增加实际 host 编码/采集 fps、目标 fps 和关键帧降级次数；仍保留 `host_needs_keyframe`。
 5. **回归测试**：新增 `test_keyframe_recovery.py`（4 项），覆盖 5 次“连接→断开→重连”每次 1 秒内首帧、关键帧分发后 `needs_keyframe` 清除、超时重试降级、全部编码器强制关键帧；Windows 全量 112 项自动化测试通过。
+6. **UDP 视频通道（v2.5.9 开发中）**：新增 `test_udp_video.py`（9 项），覆盖分片/乱序重组、重复分片、XOR 奇偶恢复、NACK 重传、UDP 协商、UDP 不可用回退 TCP、运行期断流回退 TCP；回环基准数据见 11.1 节。
 
 本机 2.5K 虚拟屏、真实 DXGI 采集的实测首帧时间（含握手与编码器初始化）：
 
@@ -168,9 +169,44 @@ LanDesk 当前已经具备低延迟 H.264/H.265/AV1 编解码、DXGI 采集、�
 
 说明：局域网测试机在本次复测时网络不可达（ping 与 TCP 8765 均超时），因此未纳入上述端到端数据；该场景需要在设备重新上线后补测。
 
+## 11.1 v2.5.9 开发中：UDP 视频通道落地
+
+**握手与回退**
+
+- WebSocket 认证完成后，客户端发送 `udp_open`；host 返回临时 UDP 端口和 8 字节随机会话 token。
+- 客户端发送 UDP HELLO(token)，host 校验 token 后记录客户端端点并回复 ACK；之后视频帧改走 UDP，WS 只保留控制面。
+- 若 host 不支持 UDP、ACK 超时或 UDP 断流 1.2 秒，客户端自动发送 `udp_fallback` 切回 TCP WebSocket 视频并请求关键帧。
+
+**封装与恢复**
+
+- 分片格式：`magic LDU1 + session(8) + frameSeq(4) + chunkIdx(2) + chunkCount(2) + flags(1) + payload`，MTU 1200。
+- 接收端按帧重组、支持乱序、去重；超过 100ms 未齐的帧发送 NACK（缺失位图），host 从最近 32 帧环形缓冲重传缺失分片；再过 100ms 仍缺失则丢弃并请求关键帧。
+- 4 分片以上的帧附带一个 XOR 奇偶校验包，可立即修复单分片丢失；host 在收到首个 NACK 后动态开启 FEC，零丢包时不增加带宽。
+- 客户端通过 UDP ping/pong 测量 RTT，并将 loss_rate、jitter、reorder 与 rx_fps 一起通过 `rx_report` 上报；host 据此平滑降帧/降码率，恢复后逐步回升。
+
+**实现文件**
+
+- `windows/landesk_core/udp_video.py`：分片、重组、NACK 位图、XOR FEC、环形缓冲与重传工具。
+- `windows/landesk_core/host_server.py`：UDP 监听、`udp_open` 协商、视频分流、重传与回退处理。
+- `windows/landesk_core/client.py`：UDP 客户端协议、握手、重组、NACK/关键帧请求、RTT 与自动 TCP 回退。
+- `windows/landesk_core/video.py`：Windows NVDEC 硬件解码探测与软解回退、软解线程化。
+- `windows/tests/test_udp_video.py`：9 项 UDP 单元/回环集成测试。
+- `windows/tests/bench_udp_vs_tcp.py`：UDP vs TCP 回环基准脚本，支持 UDP 丢包中继。
+
+**本机回环实测（640×360 H.264 随机帧，60fps，4 秒）**
+
+| 场景 | 传输 | 接收帧率 | 端到端 p50 | p95 | NACK | 重传 |
+| --- | --- | --- | --- | --- | --- | --- |
+| TCP | tcp | 59.7 fps | 8.34 ms | 8.85 ms | 0 | 0 |
+| UDP 0% | udp | 59.7 fps | 8.77 ms | 9.51 ms | 0 | 0 |
+| UDP 1% 分片丢包 | udp | 59.0 fps | 10.03 ms | 11.16 ms | 7 | 12 |
+| UDP 3% 分片丢包 | udp | 54.5 fps | 10.20 ms | 131.25 ms | 49 | 312 |
+
+说明：丢包只作用在 UDP 视频分片上，HELLO/ACK/NACK/ping 不丢；0% 丢包时 UDP 与 TCP 基本持平（p50 差约 0.4ms），但 UDP 避免了 TCP 队头阻塞，实际公网/弱网收益更大。以上为本机回环数据，待真实局域网双机可用时补测。
+
 ## 12. 只做调研、后续建议
 
-- **高优先级**：将视频通道迁移到 QUIC 或 KCP/UDP，控制/输入独立通道；实现基于 RTT/丢包的码率和帧率平滑控制；加入轻量 FEC（Reed-Solomon 或包级奇偶）。
+- **高优先级**：在 UDP 视频通道上继续完善拥塞控制（带宽估计、发送节奏）、多路径/中继与 FEC 组级恢复；TCP 回退场景下将输入控制拆分为独立连接。
 - **中优先级**：Windows D3D11VA 硬解和零拷贝呈递；Sunshine 式 DXGI/WGC 双采集后端；intra-refresh 与 ROI；基于运动/窗口变化的局部编码。
 - **中低优先级**：P2P + 中继信令（需要公网基础设施）；自研 IddCx 虚拟显示驱动（需要签名与安装策略）；多显示器独立码流和更低延迟的相对鼠标/扫描码通道。
 

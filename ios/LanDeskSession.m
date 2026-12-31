@@ -34,7 +34,7 @@ static UIImage *ld_decode_jpeg_frame(NSData *data, NSInteger maxPixelSize) {
 }
 
 static NSString *const kLDAppName = @"LanDesk";
-static NSString *const kLDVersion = @"2.5.8";
+static NSString *const kLDVersion = @"2.5.9";
 static NSString *const kLDDiscoveryMagic = @"LANDESK_DISCOVER_V1";
 static const NSInteger kLDDiscoveryPort = 8766;
 static const NSUInteger kLDMaxFrameSize = 8 * 1024 * 1024;

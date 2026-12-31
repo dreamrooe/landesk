@@ -1,4 +1,4 @@
-# 蓝桌（LanDesk）公网版 v2.5.8
+# 蓝桌（LanDesk）公网版 v2.5.9
 
 > **分支导航**：[主线总览](https://github.com/dreamrooe/landesk/blob/main/README.md) · [公网版 public](https://github.com/dreamrooe/landesk/tree/public) · [局域网版 lan](https://github.com/dreamrooe/landesk/tree/lan)
 
@@ -27,6 +27,19 @@ v2.4.1 按 PC 端反馈继续打磨主界面与全屏远控：新增独立“远
 ![正在下载更新](docs/screenshots/update-downloading.png)
 
 ![已是最新版本](docs/screenshots/update-latest.png)
+
+## v2.5.9 新增与修复
+
+- **UDP 视频通道**：WebSocket 继续承载认证、输入、剪贴板、文件、音频和 JSON 控制消息，视频帧改走独立 UDP。认证后客户端发送 `udp_open`，host 返回临时 UDP 端口和 8 字节随机会话 token；客户端发送 UDP HELLO(token)，host 记录端点并回 ACK 后切换视频传输。
+- **分片与重组**：UDP 包格式为 `LDU1 + session + frameSeq + chunkIdx + chunkCount + flags + payload`，MTU 约 1200；接收端按帧重组，支持乱序和重复分片去重。
+- **丢包恢复**：帧超过 100ms 未收齐时发送 NACK 位图，host 从最近 32 帧环形缓冲重传缺失分片；再过 100ms 仍不完整则丢弃并请求关键帧。4 分片以上帧附带单包 XOR 奇偶校验，host 收到首个 NACK 后动态开启 FEC，零丢包时不增加带宽。
+- **RTT 与自适应**：客户端通过 UDP ping-pong 测量 RTT，并把 loss_rate、jitter、reorder 与 rx_fps 一起写入 `rx_report`；host 在丢包率 > 2.5% 或 RTT > 120ms 连续两次异常后降帧率/降码率，连续恢复后逐步回升。
+- **自动回退**：host 不支持 UDP、ACK 超时或 UDP 断流 1.2 秒时，客户端自动发送 `udp_fallback` 切回 TCP WebSocket 视频并请求关键帧；连接参数支持 `transport=auto|udp|tcp`，默认 `auto`。
+- **Windows 解码**：查看端优先探测 NVDEC（`h264_cuvid` / `hevc_cuvid`），失败自动回退软件解码；软件解码线程数提高。当前 PyAV 19.1 未暴露 D3D11VA hwdevice API，D3D11VA 作为后续项。
+- **防火墙**：UDP 视频端口默认为 host 端口 + 3（默认 8768），`allow_firewall.bat` 已加入 UDP 8768 入站放行规则；公网 IPv6 环境也需放行该 UDP 端口。
+- **实测（本机回环，640×360 H.264 随机帧 60fps，4 秒）**：TCP 59.7 fps / p50 8.34ms / p95 8.85ms；UDP 0% 59.7 fps / 8.77ms / 9.51ms；UDP 1% 分片丢包 59.0 fps / 10.03ms / 11.16ms（NACK 7、重传 12）；UDP 3% 分片丢包 54.5 fps / 10.20ms / 131.25ms（NACK 49、重传 312）。
+- **重要提示**：2.5.2 / 2.5.3 用户因旧更新器自身缺陷，需手动下载 2.5.8 或更新的 `LanDesk-Windows.exe` 覆盖一次，之后的在线更新正常。
+- **版本号**：Windows / Android / iOS / macOS 统一升级为 2.5.9（Android versionCode 20，iOS build 20）。
 
 ## v2.5.8 新增与修复
 
@@ -311,14 +324,14 @@ v2.4.1 按 PC 端反馈继续打磨主界面与全屏远控：新增独立“远
 
 ## 成品下载（GitHub Releases）
 
-成品不提交到源码仓库，统一放在 [Releases v2.5.8](https://github.com/dreamrooe/landesk/releases/tag/v2.5.8)：
+成品不提交到源码仓库，统一放在 [Releases v2.5.9](https://github.com/dreamrooe/landesk/releases/tag/v2.5.9)：
 
-- [LanDesk-Windows.exe](https://github.com/dreamrooe/landesk/releases/download/v2.5.8/LanDesk-Windows.exe)：Windows 单文件程序（被控端 + 控制端 + 网页服务），Windows 10/11 x64。
-- [LanDesk-Android.apk](https://github.com/dreamrooe/landesk/releases/download/v2.5.8/LanDesk-Android.apk)：安卓安装包（手机 + 电视通用）。
-- [LanDesk-iOS.ipa](https://github.com/dreamrooe/landesk/releases/download/v2.5.8/LanDesk-iOS.ipa)：苹果控制端（TrollStore / 巨魔，iOS 14.0+，arm64）。
-- [allow_firewall.bat](https://github.com/dreamrooe/landesk/releases/download/v2.5.8/allow_firewall.bat)：Windows 防火墙放行脚本（TCP 8765、UDP 8766、TCP 8767，专用网络和公用网络）。
-- [USAGE-zh.txt](https://github.com/dreamrooe/landesk/releases/download/v2.5.8/USAGE-zh.txt)：简明使用说明。
-- [LanDesk-2.5.8.zip](https://github.com/dreamrooe/landesk/releases/download/v2.5.8/LanDesk-2.5.8.zip)：以上文件打包合集。
+- [LanDesk-Windows.exe](https://github.com/dreamrooe/landesk/releases/download/v2.5.9/LanDesk-Windows.exe)：Windows 单文件程序（被控端 + 控制端 + 网页服务），Windows 10/11 x64。
+- [LanDesk-Android.apk](https://github.com/dreamrooe/landesk/releases/download/v2.5.9/LanDesk-Android.apk)：安卓安装包（手机 + 电视通用）。
+- [LanDesk-iOS.ipa](https://github.com/dreamrooe/landesk/releases/download/v2.5.9/LanDesk-iOS.ipa)：苹果控制端（TrollStore / 巨魔，iOS 14.0+，arm64）。
+- [allow_firewall.bat](https://github.com/dreamrooe/landesk/releases/download/v2.5.9/allow_firewall.bat)：Windows 防火墙放行脚本（TCP 8765、UDP 8766、TCP 8767、UDP 8768，专用网络和公用网络）。
+- [USAGE-zh.txt](https://github.com/dreamrooe/landesk/releases/download/v2.5.9/USAGE-zh.txt)：简明使用说明。
+- [LanDesk-2.5.9.zip](https://github.com/dreamrooe/landesk/releases/download/v2.5.9/LanDesk-2.5.9.zip)：以上文件打包合集。
 
 源码在 `windows/`、`android/`、`ios/`、`macos/`；本地构建输出目录 `dist/` 已加入 `.gitignore`。
 

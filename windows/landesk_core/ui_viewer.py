@@ -405,6 +405,9 @@ class SessionPane:
         self._net_quality = self.quality
         self._net_unstable_count = 0
         self._net_encoder = str(info.get("encoder_name") or "")
+        self._net_transport = str(info.get("transport") or "tcp")
+        self._net_udp_rtt = 0.0
+        self._net_udp_loss = 0.0
         self._net_quality_prompted = False
         self._net_panel_visible = False
         self._net_panel_after = None
@@ -1237,9 +1240,12 @@ class SessionPane:
         encoder = self._net_encoder or "未命名"
         backend = self._net_capture_backend.upper() if self._net_capture_backend else "未知"
         verdict = f"客户端延迟 {self._net_client_latency_ms:.0f} ms · 丢帧 {self._net_dropped} · 等待关键帧 {self._net_await_count} 次"
+        transport = self._net_transport.upper()
+        if self._net_transport == "udp":
+            transport = f"UDP · RTT {self._net_udp_rtt:.0f} ms · 丢包 {self._net_udp_loss * 100:.1f}%"
         version_line = f"本机 v{VERSION} · 被控端 v{self._host_version or '未知'}"
         return (
-            f"接收 {self._net_fps:.0f} fps · 采集 {self._net_capture_fps:.0f} fps\n"
+            f"接收 {self._net_fps:.0f} fps · 采集 {self._net_capture_fps:.0f} fps · {transport}\n"
             f"编码 {self._net_encoded_fps:.0f} fps · 有效 {self._net_effective_fps} fps · 采集后端 {backend} · {self._net_capture_ms:.1f} ms\n"
             f"{mbps:.1f} Mbps\n{self._latency_ms:.0f} ms · 丢帧 {self._net_dropped}\n"
             f"{verdict}\n"
@@ -1940,6 +1946,12 @@ class SessionPane:
                 f" host_needs_keyframe={host_stats.get('needs_keyframe', '')}"
                 f" window={self.canvas.winfo_width()}x{self.canvas.winfo_height()}"
                 f" host_version={self._host_version or self.info.get('version', '')}"
+                f" transport={snapshot.get('transport', 'tcp')}"
+                f" decode_backend={snapshot.get('decode_backend', '')}"
+                f" udp_rtt_ms={float(snapshot.get('udp_rtt_ms') or 0):.1f}"
+                f" udp_loss={float(snapshot.get('udp_loss_rate') or 0):.3f}"
+                f" udp_jitter_ms={float(snapshot.get('udp_jitter_ms') or 0):.1f}"
+                f" udp_nacks={snapshot.get('udp_nacks_sent', 0)}"
                 f" client_version={VERSION}"
             )
             log_dir = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "LanDesk" / "logs"
@@ -1977,6 +1989,13 @@ class SessionPane:
                 encoder_name = str(payload.get("encoder_name") or "")
                 if encoder_name:
                     self._net_encoder = encoder_name
+                if payload.get("transport"):
+                    self._net_transport = str(payload.get("transport"))
+                try:
+                    self._net_udp_rtt = float(payload.get("udp_rtt_ms") or 0.0)
+                    self._net_udp_loss = float(payload.get("udp_loss_rate") or 0.0)
+                except (TypeError, ValueError):
+                    pass
                 try:
                     self._net_target_fps = int(payload.get("target_fps") or self._net_target_fps)
                 except (TypeError, ValueError):
