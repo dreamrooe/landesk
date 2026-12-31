@@ -54,11 +54,13 @@ def default_config() -> dict:
         "codec": "h264",
         "quality": "high",
         "resolution": "native",
-        "color_mode": "420",
+        "color_mode": "444",
+        "color_mode_explicit": False,
         "hardware": True,
         "bitrate_kbps": 0,
         "custom_crf": 20,
         "adaptive_bitrate": True,
+        "adaptive_resolution": True,
         "virtual_display": "auto",
         "virtual_display_resolution": "1920x1080",
         "virtual_display_refresh": 60,
@@ -116,7 +118,8 @@ def load_config() -> dict:
             if data.get("last_mode") in ("control", "view"):
                 cfg["last_mode"] = data["last_mode"]
             for key in (
-                "allow_multi_control", "require_approval", "tls", "hardware", "adaptive_bitrate",
+                "allow_multi_control", "require_approval", "tls", "hardware", "adaptive_bitrate", "adaptive_resolution",
+                "color_mode_explicit",
                 "audio", "mic", "privacy_screen", "host_mute", "auto_lock", "physical_input_lock",
                 "hide_wallpaper", "prevent_sleep", "recording", "autostart", "autostart_open_host", "update_auto_check", "web_client", "password_enabled",
             ):
@@ -152,6 +155,11 @@ def load_config() -> dict:
             cfg["quality"] = normalize_quality(data.get("quality"), cfg["quality"])
             cfg["resolution"] = normalize_resolution(data.get("resolution"), cfg["resolution"])
             cfg["color_mode"] = normalize_color_mode(data.get("color_mode"), cfg["color_mode"])
+            if not cfg.get("color_mode_explicit") and data.get("color_mode") == "420":
+                # v2.5.9 and earlier always persisted the old 4:2:0 default.
+                # Upgrade those configs to the new Windows 4:4:4 default while
+                # keeping an explicit 4:2:0 choice once the user makes one.
+                cfg["color_mode"] = "444"
             virtual_pref = data.get("virtual_display")
             if isinstance(virtual_pref, bool):
                 cfg["virtual_display"] = "auto"

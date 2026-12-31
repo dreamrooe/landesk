@@ -11,6 +11,7 @@ sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
 from landesk_core.host_server import ClientSession, HostServer
+from landesk_core.protocol import quality_bitrate_kbps
 from landesk_core.video import VideoEncoder
 from test_v2 import FakeRawCapturer, make_frame
 
@@ -56,7 +57,8 @@ class RxAdaptiveTests(unittest.TestCase):
         self.client.connected_at = time.monotonic() - 5.0
         self.server._clients[7] = self.client
         self.server._controller_id = 7
-        self.encoder = VideoEncoder(160, 90, fps=120, crf=20, codec="h264", hardware=False, bitrate_kbps=8000)
+        self.high_bitrate = quality_bitrate_kbps("high")
+        self.encoder = VideoEncoder(160, 90, fps=120, crf=20, codec="h264", hardware=False, bitrate_kbps=self.high_bitrate)
         self.server._encoders["h264"] = self.encoder
 
     def tearDown(self):
@@ -77,19 +79,19 @@ class RxAdaptiveTests(unittest.TestCase):
         self.client.connected_at = time.monotonic()
         self.report(20.0)
         self.assertEqual(self.client.effective_fps, 120)
-        self.assertEqual(self.server._encoders["h264"].bitrate_kbps, 8000)
+        self.assertEqual(self.server._encoders["h264"].bitrate_kbps, self.high_bitrate)
 
     def test_bad_reports_degrade_fps_and_bitrate_then_recover(self):
         self.report(40.0)
         self.assertEqual(self.client.effective_fps, 120)
         self.report(40.0)
         self.assertEqual(self.client.effective_fps, 90)
-        self.assertLess(self.encoder.bitrate_kbps, 8000)
+        self.assertLess(self.encoder.bitrate_kbps, self.high_bitrate)
 
         self.report(30.0)
         self.report(30.0)
         self.assertEqual(self.client.effective_fps, 60)
-        self.assertLess(self.encoder.bitrate_kbps, 8000)
+        self.assertLess(self.encoder.bitrate_kbps, self.high_bitrate)
 
         self.client.bitrate_recovery_at = time.monotonic() - 10.0
         for _ in range(3):
@@ -101,7 +103,7 @@ class RxAdaptiveTests(unittest.TestCase):
             for _ in range(3):
                 self.report(120.0)
         self.assertEqual(self.client.effective_fps, 120)
-        self.assertEqual(self.encoder.bitrate_kbps, 8000)
+        self.assertEqual(self.encoder.bitrate_kbps, self.high_bitrate)
 
     def test_need_keyframe_works_during_connect_guard(self):
         self.client.connected_at = time.monotonic()
@@ -126,7 +128,7 @@ class RxAdaptiveTests(unittest.TestCase):
         self.report(90.0)
         self.report(90.0)
         self.assertEqual(self.client.effective_fps, 120)
-        self.assertEqual(self.encoder.bitrate_kbps, 8000)
+        self.assertEqual(self.encoder.bitrate_kbps, self.high_bitrate)
 
     def test_udp_loss_and_rtt_reports_degrade_bitrate_and_fps(self):
         bad = {
@@ -141,7 +143,7 @@ class RxAdaptiveTests(unittest.TestCase):
         self.assertEqual(self.client.effective_fps, 120)
         self.server._handle_rx_report(self.client, dict(bad))
         self.assertEqual(self.client.effective_fps, 90)
-        self.assertLess(self.encoder.bitrate_kbps, 8000)
+        self.assertLess(self.encoder.bitrate_kbps, self.high_bitrate)
         self.assertEqual(self.client.udp_loss_rate, 0.05)
         self.assertEqual(self.client.udp_rtt_ms, 150.0)
 

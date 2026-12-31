@@ -19,10 +19,17 @@ from landesk_core.protocol import VERSION
 def _run_selftest() -> None:
     from landesk_core.audio import AUDIO_AVAILABLE, OpusDecoder, OpusEncoder
     from landesk_core.capture import ScreenCapturer
+    from landesk_core.protocol import WINDOWS_DEFAULT_COLOR_MODE
     from landesk_core.security import generate_totp_secret, totp_code, verify_totp
     from landesk_core.video import H264_AVAILABLE, VideoDecoder, VideoEncoder
 
-    result = {"version": VERSION, "edition": E.EDITION, "h264": bool(H264_AVAILABLE), "audio": bool(AUDIO_AVAILABLE)}
+    result = {
+        "version": VERSION,
+        "edition": E.EDITION,
+        "h264": bool(H264_AVAILABLE),
+        "audio": bool(AUDIO_AVAILABLE),
+        "default_color_mode": WINDOWS_DEFAULT_COLOR_MODE,
+    }
     try:
         secret = generate_totp_secret()
         result["totp"] = bool(verify_totp(secret, totp_code(secret)))
@@ -46,6 +53,22 @@ def _run_selftest() -> None:
                 }
             except Exception as exc:
                 result[f"video_{codec}_error"] = repr(exc)
+        try:
+            enc444 = VideoEncoder(320, 180, fps=30, codec="h264", hardware=False, color_mode="444")
+            payload444, keyframe444 = enc444.encode(frame)
+            dec444 = VideoDecoder("h264", hardware=True)
+            images444 = dec444.decode(payload444)
+            result["video_h264_444"] = {
+                "encoder": enc444.encoder_name,
+                "color_mode": enc444.color_mode,
+                "bytes": len(payload444),
+                "keyframe": bool(keyframe444),
+                "decoded": len(images444),
+                "decode_backend": getattr(dec444, "backend_label", dec444.decoder_name),
+                "hw_fallback": bool(getattr(dec444, "hw_fallback", False)),
+            }
+        except Exception as exc:
+            result["video_h264_444_error"] = repr(exc)
     except Exception as exc:
         result["video_error"] = repr(exc)
     try:
@@ -184,7 +207,7 @@ def main() -> None:
     parser.add_argument("--codec", default="h264")
     parser.add_argument("--quality", default="high")
     parser.add_argument("--resolution", default="native")
-    parser.add_argument("--color", default="420")
+    parser.add_argument("--color", default="444")
     parser.add_argument("--no-hardware", action="store_true")
     parser.add_argument("--bitrate", type=int, default=0)
     parser.add_argument("--monitor", type=int, default=0)

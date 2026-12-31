@@ -38,13 +38,25 @@ from .protocol import (
     tk_keysym_to_key,
     VERSION,
 )
+from .render_geometry import SCALE_NEAREST, SCALE_NONE, compute_render_geometry
 from .security import SessionRecorder
+from .snap_layout import (
+    ALL_ZONES,
+    SNAP_EDGE_PX,
+    ZONE_MAXIMIZE,
+    is_maximized_zone,
+    restore_drag_rect,
+    snap_zone_at,
+    zone_rect,
+)
+from .snap_ui import SnapPreview
 from .winapi import (
     LowLevelKeyboardHook,
     NativeVideoSurface,
     ensure_taskbar_window,
     get_clipboard_image,
     get_clipboard_text,
+    get_monitor_work_rect_at,
     get_toplevel_hwnd,
     is_key_down,
     minimize_window_native,
@@ -331,7 +343,7 @@ class SessionPane:
         self.codec = str(info.get("codec") or "h264")
         self.quality = normalize_quality(info.get("quality_preset") or info.get("quality"), "high")
         self.resolution = str(info.get("resolution") or "native")
-        self.color_mode = str(info.get("color_mode") or "420")
+        self.color_mode = str(info.get("color_mode") or getattr(self.app, "cfg", {}).get("color_mode") or "444")
         self.hardware = bool(info.get("hardware", True))
         self.bitrate_kbps = int(info.get("bitrate_kbps") or getattr(self.app, "cfg", {}).get("bitrate_kbps", 0) or 0)
         self.custom_crf = int(info.get("custom_crf") or getattr(self.app, "cfg", {}).get("custom_crf", 20) or 20)
@@ -397,6 +409,14 @@ class SessionPane:
         self._net_encoded_fps = 0.0
         self._net_capture_backend = str(info.get("capture_backend") or "")
         self._net_capture_ms = float(info.get("capture_ms") or 0.0)
+        self._net_encode_ms = 0.0
+        self._net_decode_ms = 0.0
+        self._net_present_lat_ms = 0.0
+        self._net_input_rtt_ms = 0.0
+        self._net_e2e_ms = 0.0
+        self._net_host_input_ms = 0.0
+        self._net_decode_backend = ""
+        self._render_cache = None
         self._net_capture_warning = ""
         self._net_capture_backend_warned = False
         self._net_kbps = 0.0
@@ -1244,11 +1264,13 @@ class SessionPane:
         if self._net_transport == "udp":
             transport = f"UDP · RTT {self._net_udp_rtt:.0f} ms · 丢包 {self._net_udp_loss * 100:.1f}%"
         version_line = f"本机 v{VERSION} · 被控端 v{self._host_version or '未知'}"
+        decode_backend = self._net_decode_backend or "未知"
         return (
             f"接收 {self._net_fps:.0f} fps · 采集 {self._net_capture_fps:.0f} fps · {transport}\n"
             f"编码 {self._net_encoded_fps:.0f} fps · 有效 {self._net_effective_fps} fps · 采集后端 {backend} · {self._net_capture_ms:.1f} ms\n"
             f"{mbps:.1f} Mbps\n{self._latency_ms:.0f} ms · 丢帧 {self._net_dropped}\n"
             f"{verdict}\n"
+            f"解码 {self._net_decode_ms:.1f} ms（{decode_backend}）· 输入延迟 {self._net_input_rtt_ms:.1f} ms · 端到端约 {self._net_e2e_ms:.0f} ms\n"
             f"画质 {quality} · {encoder}\n"
             f"{version_line}"
         )
@@ -1616,17 +1638,42 @@ class SessionPane:
             self._render_cond.notify()
 
     @staticmethod
-    def _swscale_bgr(array, dw: int, dh: int, fmt: str = "rgb24"):
-        import av as _av
-        if array is None:
-            return None
+    def _scale_bgr(array, dw: int, dh: int, fmt: str = "bgra", mode: str = "lanczos"):
         try:
+            import av as _av
+            if array is None:
+                return None
             frame = _av.VideoFrame.from_numpy_buffer(array, format=fmt)
-            frame = frame.reformat(width=dw, height=dh, format="bgra")
-            arr = frame.to_ndarray()
-            return arr if arr.flags["C_CONTIGUOUS"] else arr.copy()
+            if mode == "none":
+                out = frame.reformat(width=dw, height=dh, format="bgra").to_ndarray()
+            else:
+                interpolation = "POINT" if mode == SCALE_NEAREST else "LANCZOS"
+                out = frame.reformat(width=dw, height=dh, format="bgra", interpolation=interpolation).to_ndarray()
+            return out if out.flags["C_CONTIGUOUS"] else out.copy()
         except Exception:
-            return None
+            try:
+                import numpy as _np
+                from PIL import Image as _Image
+                if fmt in ("bgra", "bgr24"):
+                    if getattr(array, "ndim", 0) == 3 and array.shape[2] == 4:
+                        rgb = array[:, :, [2, 1, 0]]
+                    else:
+                        rgb = array[:, :, ::-1]
+                else:
+                    rgb = array
+                image = _Image.fromarray(_np.ascontiguousarray(rgb))
+                if (dw, dh) != image.size:
+                    resample = _Image.Resampling.NEAREST if mode == SCALE_NEAREST else _Image.Resampling.LANCZOS
+                    image = image.resize((dw, dh), resample)
+                arr = _np.asarray(image)
+                bgra = _np.empty((dh, dw, 4), dtype=_np.uint8)
+                bgra[:, :, 0] = arr[:, :, 2]
+                bgra[:, :, 1] = arr[:, :, 1]
+                bgra[:, :, 2] = arr[:, :, 0]
+                bgra[:, :, 3] = 255
+                return bgra
+            except Exception:
+                return None
 
     def _render_loop(self) -> None:
         from PIL import Image as _Image
@@ -1649,72 +1696,80 @@ class SessionPane:
                 array_fmt = "rgb24"
                 if hasattr(payload, "array"):
                     array = payload.array
-                    array_fmt = getattr(payload, "format", "rgb24")
+                    array_fmt = getattr(payload, "format", "bgra") or "bgra"
                 elif hasattr(payload, "shape"):
                     array = payload
+                    array_fmt = "bgra" if getattr(array, "ndim", 0) == 3 and array.shape[2] == 4 else "rgb24"
                 elif isinstance(payload, _Image.Image):
                     array = _np.asarray(payload.convert("RGB")) if _np is not None else None
+                    array_fmt = "rgb24"
                 else:
                     if _simplejpeg is not None and _np is not None:
-                        decode_w = max(cw, ch)
-                        decode_h = max(cw, ch)
                         array = _simplejpeg.decode_jpeg(
                             payload,
                             colorspace="BGRA",
                             fastdct=True,
                             fastupsample=True,
-                            min_width=decode_w,
-                            min_height=decode_h,
                         )
                         array_fmt = "bgra"
+                    elif _np is not None:
+                        image = _Image.open(io.BytesIO(payload))
+                        array = _np.asarray(image.convert("RGB"))
+                        array_fmt = "rgb24"
                     else:
                         image = _Image.open(io.BytesIO(payload))
-                        image.draft("RGB", (cw, ch))
-                        array = _np.asarray(image.convert("RGB")) if _np is not None else None
-                        if array is None:
-                            iw, ih = image.size
-                            scale = max(cw / float(iw), ch / float(ih)) if fullscreen else min(cw / float(iw), ch / float(ih))
-                            dw = max(1, int(iw * scale))
-                            dh = max(1, int(ih * scale))
-                            image = image.resize((dw, dh), _Image.Resampling.BILINEAR)
-                            ox = (cw - dw) // 2
-                            oy = (ch - dh) // 2
-                            with self._render_cond:
-                                self._render_ready = (image, dw, dh, ox, oy, seq, recv_time)
-                            continue
+                        iw, ih = image.size
+                        geo = compute_render_geometry(iw, ih, cw, ch, fullscreen)
+                        if geo.scale_mode != SCALE_NONE:
+                            resample = _Image.Resampling.NEAREST if geo.scale_mode == SCALE_NEAREST else _Image.Resampling.LANCZOS
+                            image = image.resize((geo.dw, geo.dh), resample)
+                        with self._render_cond:
+                            self._render_ready = (image, geo.dw, geo.dh, geo.ox, geo.oy, seq, recv_time)
+                        continue
                 if array is None:
                     continue
                 ih, iw = array.shape[:2]
                 if iw <= 0 or ih <= 0:
                     continue
-                scale = max(cw / float(iw), ch / float(ih)) if fullscreen else min(cw / float(iw), ch / float(ih))
-                dw = max(1, int(iw * scale))
-                dh = max(1, int(ih * scale))
-                if (dw, dh) == (iw, ih):
-                    bgra = array if array.flags["C_CONTIGUOUS"] else array.copy()
+                geo = compute_render_geometry(iw, ih, cw, ch, fullscreen)
+                cached = self._render_cache
+                if (
+                    cached is not None
+                    and cached[0] is payload
+                    and cached[1] == seq
+                    and cached[2] == geo.dw
+                    and cached[3] == geo.dh
+                    and cached[4] == geo.scale_mode
+                ):
+                    bgra = cached[5]
                 else:
-                    bgra = self._swscale_bgr(array, dw, dh, array_fmt)
-                native = getattr(self, "_native_video", None)
-                if native is not None and getattr(native, "hwnd", None) and bgra is not None and bgra.ndim == 3 and bgra.shape[2] == 4:
-                    ox = (cw - dw) // 2
-                    oy = (ch - dh) // 2
-                    with self._render_cond:
-                        self._render_ready = ("native", bgra, dw, dh, ox, oy, seq, recv_time)
-                    continue
-                if bgra is None:
-                    if array_fmt in ("bgr24", "bgra"):
-                        image = _Image.fromarray(array[:, :, 2::-1] if array.shape[2] == 3 else array[:, :, 2::-1])
+                    if geo.scale_mode == SCALE_NONE:
+                        if array_fmt == "bgra":
+                            bgra = array if array.flags["C_CONTIGUOUS"] else array.copy()
+                        elif array_fmt == "bgr24" and _np is not None:
+                            bgra = _np.empty((ih, iw, 4), dtype=_np.uint8)
+                            bgra[:, :, :3] = array
+                            bgra[:, :, 3] = 255
+                        else:
+                            bgra = self._scale_bgr(array, iw, ih, array_fmt, SCALE_NONE)
                     else:
-                        image = _Image.fromarray(array)
-                    if (dw, dh) != (iw, ih):
-                        image = image.resize((dw, dh), _Image.Resampling.BILINEAR)
+                        bgra = self._scale_bgr(array, geo.dw, geo.dh, array_fmt, geo.scale_mode)
+                    if bgra is not None:
+                        self._render_cache = (payload, seq, geo.dw, geo.dh, geo.scale_mode, bgra)
+                if bgra is None:
+                    continue
+                native = getattr(self, "_native_video", None)
+                if native is not None and getattr(native, "hwnd", None) and bgra.ndim == 3 and bgra.shape[2] == 4:
+                    with self._render_cond:
+                        self._render_ready = ("native", bgra, geo.dw, geo.dh, geo.ox, geo.oy, seq, recv_time)
+                    continue
+                if bgra.ndim == 3 and bgra.shape[2] == 4:
+                    image = _Image.frombuffer("RGB", (geo.dw, geo.dh), bgra, "raw", "BGRX", 0, 1)
                 else:
-                    image = _Image.frombuffer("RGB", (dw, dh), bgra, "raw", "BGRX", 0, 1)
-                ox = (cw - dw) // 2
-                oy = (ch - dh) // 2
+                    image = _Image.fromarray(bgra)
                 with self._render_cond:
-                    self._render_ready = (image, dw, dh, ox, oy, seq, recv_time)
-            except Exception as exc:
+                    self._render_ready = (image, geo.dw, geo.dh, geo.ox, geo.oy, seq, recv_time)
+            except Exception:
                 import traceback
                 self._render_error = traceback.format_exc(limit=3)
 
@@ -1890,6 +1945,17 @@ class SessionPane:
             except (TypeError, ValueError):
                 self._net_await_count = 0
             self._net_client_latency_ms = present_lat_p95
+            decode_p50 = float(snapshot.get("decode_p50_ms") or 0.0)
+            decode_p95 = float(snapshot.get("decode_p95_ms") or 0.0)
+            input_rtt_p50 = float(snapshot.get("input_rtt_p50_ms") or 0.0)
+            input_rtt_p95 = float(snapshot.get("input_rtt_p95_ms") or 0.0)
+            net_oneway = (float(self._net_udp_rtt) / 2.0) if self._net_transport == "udp" else (float(self._latency_ms) / 2.0)
+            e2e_est = float(self._net_capture_ms) + float(self._net_encode_ms) + net_oneway + decode_p50 + present_lat_p50
+            self._net_decode_ms = decode_p50
+            self._net_present_lat_ms = present_lat_p50
+            self._net_input_rtt_ms = input_rtt_p50
+            self._net_e2e_ms = e2e_est
+            self._net_decode_backend = str(snapshot.get("decode_backend") or "")
             overflow = int(snapshot.get("overflow_count") or 0)
             await_count = int(snapshot.get("await_keyframe_count") or 0)
             overflow_recent = max(0, overflow - self._diag_prev_overflow)
@@ -1920,8 +1986,15 @@ class SessionPane:
                 f" present_lat_p50={present_lat_p50:.1f}"
                 f" present_lat_p95={present_lat_p95:.1f}"
                 f" present_lat_max={present_lat_max:.1f}"
-                f" decode_p50={float(snapshot.get('decode_p50_ms') or 0):.1f}"
-                f" decode_p95={float(snapshot.get('decode_p95_ms') or 0):.1f}"
+                f" decode_p50={decode_p50:.1f}"
+                f" decode_p95={decode_p95:.1f}"
+                f" decode_hw={int(bool(snapshot.get('decode_hw')))}"
+                f" decode_hw_fallback={int(bool(snapshot.get('decode_hw_fallback')))}"
+                f" input_rtt_p50={input_rtt_p50:.1f}"
+                f" input_rtt_p95={input_rtt_p95:.1f}"
+                f" input_sent={snapshot.get('input_sent', 0)}"
+                f" input_acks={snapshot.get('input_acks', 0)}"
+                f" e2e_est_ms={e2e_est:.1f}"
                 f" await_count={await_count}"
                 f" await_recent={await_recent}"
                 f" await_ms={float(snapshot.get('await_keyframe_ms') or 0):.0f}"
@@ -1938,6 +2011,8 @@ class SessionPane:
                 f" host_capture_backend={host_stats.get('capture_backend', '')}"
                 f" host_capture_ms={float(host_stats.get('capture_ms') or 0):.1f}"
                 f" host_encode_ms={float(host_stats.get('encode_ms') or 0):.1f}"
+                f" host_input_apply_ms={float(host_stats.get('input_apply_ms') or 0):.1f}"
+                f" host_input_queue_ms={float(host_stats.get('input_queue_ms') or 0):.1f}"
                 f" host_rx_fps={float(host_stats.get('rx_fps') or 0):.1f}"
                 f" host_rx_decode_ms={float(host_stats.get('rx_decode_ms') or 0):.1f}"
                 f" host_rx_dropped={host_stats.get('rx_dropped', '')}"
@@ -2007,6 +2082,10 @@ class SessionPane:
                         self._net_encoded_fps = float(payload.get("encoded_fps") or 0.0)
                     if payload.get("capture_ms") is not None:
                         self._net_capture_ms = float(payload.get("capture_ms") or 0.0)
+                    if payload.get("encode_ms") is not None:
+                        self._net_encode_ms = float(payload.get("encode_ms") or 0.0)
+                    if payload.get("input_apply_ms") is not None:
+                        self._net_host_input_ms = float(payload.get("input_apply_ms") or 0.0)
                 except (TypeError, ValueError):
                     pass
                 try:
@@ -2224,6 +2303,17 @@ class SessionPane:
         self._clipboard_after = self.win.after(500, self._poll_clipboard)
 
     # --------------------------------------------------------------- rendering
+    def _sync_display_size(self) -> None:
+        if self._closed:
+            return
+        try:
+            cw = self.canvas.winfo_width()
+            ch = self.canvas.winfo_height()
+            if cw > 1 and ch > 1:
+                self.client.set_display_size(cw, ch, bool(self._fullscreen))
+        except Exception:
+            pass
+
     def _on_canvas_configure(self, _event=None) -> None:
         if self._closed:
             return
@@ -2231,10 +2321,7 @@ class SessionPane:
             self._sync_native_video()
         if getattr(self.shell, "_moving", False) or getattr(self.shell, "_resizing", False):
             return
-        try:
-            self.client.set_display_size(self.canvas.winfo_width(), self.canvas.winfo_height(), bool(self._fullscreen))
-        except Exception:
-            pass
+        self._sync_display_size()
         self._place_net_panel()
         if self._last_jpeg is None:
             self._draw_placeholder()
@@ -2244,12 +2331,14 @@ class SessionPane:
                 self.win.after_cancel(self._resize_after)
             except tk.TclError:
                 pass
-        self._resize_after = self.win.after(80, self._rerender_last)
+        self._resize_after = self.win.after(60, self._rerender_last)
 
     def _rerender_last(self) -> None:
         self._resize_after = None
         if not self._closed and self._last_jpeg is not None and self.canvas.winfo_width() > 1:
-            self._render_jpeg(self._last_jpeg)
+            # Decode and any required scaling run on the render worker, never
+            # on the Tk main thread.
+            self._submit_render(self._last_jpeg, 0, 0.0)
 
     def _draw_placeholder(self) -> None:
         cw = max(1, self.canvas.winfo_width())
@@ -2295,12 +2384,11 @@ class SessionPane:
         iw, ih = image.size
         if iw <= 0 or ih <= 0:
             return
-        scale = max(cw / float(iw), ch / float(ih)) if self._fullscreen else min(cw / float(iw), ch / float(ih))
-        dw = max(1, int(iw * scale))
-        dh = max(1, int(ih * scale))
-        if (dw, dh) != (iw, ih):
-            image = image.resize((dw, dh), Image.Resampling.BILINEAR)
-        self._present_image(image, dw, dh, (cw - dw) // 2, (ch - dh) // 2)
+        geo = compute_render_geometry(iw, ih, cw, ch, self._fullscreen)
+        if geo.scale_mode != SCALE_NONE:
+            resample = Image.Resampling.NEAREST if geo.scale_mode == SCALE_NEAREST else Image.Resampling.LANCZOS
+            image = image.resize((geo.dw, geo.dh), resample)
+        self._present_image(image, geo.dw, geo.dh, geo.ox, geo.oy)
 
     # ------------------------------------------------------------------ input
     def _norm(self, event) -> Optional[tuple[float, float]]:
@@ -2675,7 +2763,7 @@ class SessionPane:
                 self.client.set_fps(fps)
             try:
                 cfg = self.app.cfg
-                cfg.update({"custom_crf": crf, "bitrate_kbps": bitrate, "resolution": resolution, "codec": codec, "color_mode": color_mode, "hardware": hardware, "last_fps": fps})
+                cfg.update({"custom_crf": crf, "bitrate_kbps": bitrate, "resolution": resolution, "codec": codec, "color_mode": color_mode, "color_mode_explicit": True, "hardware": hardware, "last_fps": fps})
                 save_config(cfg)
             except Exception:
                 pass
@@ -2706,6 +2794,13 @@ class SessionPane:
         self.color_mode = normalize_color_mode(mode, self.color_mode)
         if hasattr(self.client, "set_video"):
             self.client.set_video(color_mode=self.color_mode)
+        try:
+            if hasattr(self.app, "cfg"):
+                self.app.cfg["color_mode"] = self.color_mode
+                self.app.cfg["color_mode_explicit"] = True
+                save_config(self.app.cfg)
+        except Exception:
+            pass
         self._show_toast(f"已请求色彩：{_COLOR_SHORT.get(self.color_mode, self.color_mode)}")
         self._refresh_control_center()
         self._focus_canvas()
@@ -3760,6 +3855,11 @@ class ViewerWindow:
         self._moving = False
         self._resizing = False
         self._last_window_size = None
+        self._snap_zone = None
+        self._normal_rect = None
+        self._snap_target = None
+        self._pending_restore = None
+        self._snap_preview = None
 
         self.win = tk.Toplevel(app.root)
         self.win.title(f"{E.APP_NAME} · 多会话远控")
@@ -3783,6 +3883,7 @@ class ViewerWindow:
         self.content.pack(fill="both", expand=True)
         self._build_resize_grip()
         self._build_edge_grips()
+        self._snap_preview = SnapPreview(self.win)
 
         self.win.bind("<KeyPress>", self._dispatch_key_press)
         self.win.bind("<KeyRelease>", self._dispatch_key_release)
@@ -3958,6 +4059,71 @@ class ViewerWindow:
             grip.bind("<ButtonRelease-1>", self._end_edge_resize)
             self._resize_grips.append(grip)
 
+    def _window_rect(self) -> tuple[int, int, int, int]:
+        return (
+            int(self.win.winfo_x()),
+            int(self.win.winfo_y()),
+            max(1, int(self.win.winfo_width())),
+            max(1, int(self.win.winfo_height())),
+        )
+
+    def _apply_window_rect(self, x: int, y: int, w: int, h: int) -> None:
+        if self._geom_after is not None:
+            try:
+                self.win.after_cancel(self._geom_after)
+            except tk.TclError:
+                pass
+            self._geom_after = None
+        self._geom_pending = None
+        try:
+            if not move_window_native(self.win, int(x), int(y), int(w), int(h)):
+                self.win.geometry(f"{int(w)}x{int(h)}+{int(x)}+{int(y)}")
+        except tk.TclError:
+            pass
+
+    def _set_max_button(self) -> None:
+        try:
+            self.max_btn.configure(text="❐" if (self._maximized or self._snap_zone) else "□")
+        except tk.TclError:
+            pass
+
+    def _sync_active_display(self) -> None:
+        active = self._active
+        if active is None or getattr(active, "_closed", False):
+            return
+        try:
+            active._sync_display_size()
+        except Exception:
+            pass
+
+    def _finish_geometry_change(self) -> None:
+        self._after_window_configure()
+        self._sync_active_display()
+        if self._active is not None:
+            self._active._rerender_last()
+
+    def _apply_snap(self, zone: str, cursor: Optional[tuple[int, int]] = None) -> None:
+        if self._fullscreen:
+            return
+        if cursor is None:
+            try:
+                cursor = self.win.winfo_pointerxy()
+            except tk.TclError:
+                cursor = (0, 0)
+        work = get_monitor_work_rect_at(int(cursor[0]), int(cursor[1]))
+        if not self._snap_zone and not self._maximized:
+            self._normal_rect = self._window_rect()
+        rect = zone_rect(zone, work)
+        self._snap_zone = zone
+        self._maximized = is_maximized_zone(zone)
+        self._set_max_button()
+        self._apply_window_rect(*rect)
+        try:
+            self.win.update_idletasks()
+        except tk.TclError:
+            pass
+        self._finish_geometry_change()
+
     def _queue_geometry(self, w, h, x, y) -> None:
         self._geom_pending = (w, h, x, y)
         if self._geom_after is None:
@@ -3993,8 +4159,12 @@ class ViewerWindow:
         self._apply_geometry()
 
     def _start_edge_resize(self, event, edge: str) -> None:
-        if self._fullscreen:
+        if self._fullscreen or self._maximized:
             return
+        if self._snap_zone:
+            self._snap_zone = None
+            self._normal_rect = None
+            self._set_max_button()
         self._resizing = True
         self._resize_start = (event.x_root, event.y_root, self.win.winfo_width(), self.win.winfo_height(), self.win.winfo_x(), self.win.winfo_y(), edge)
 
@@ -4023,10 +4193,17 @@ class ViewerWindow:
         self._resizing = False
         self._flush_geometry()
         self._after_window_configure()
+        self._sync_active_display()
         if self._active is not None:
             self._active._rerender_last()
 
     def _start_resize(self, event) -> None:
+        if self._fullscreen or self._maximized:
+            return
+        if self._snap_zone:
+            self._snap_zone = None
+            self._normal_rect = None
+            self._set_max_button()
         self._resizing = True
         self._resize_start = (event.x_root, event.y_root, self.win.winfo_width(), self.win.winfo_height(), self.win.winfo_x(), self.win.winfo_y())
 
@@ -4041,23 +4218,62 @@ class ViewerWindow:
     def _start_move(self, event) -> None:
         if self._fullscreen:
             return
+        self._snap_target = None
         self._moving = True
-        self._move_offset = (event.x_root - self.win.winfo_x(), event.y_root - self.win.winfo_y())
+        if self._snap_zone or self._maximized:
+            self._pending_restore = (self._normal_rect, self._window_rect(), event.x_root, event.y_root)
+            self._move_offset = None
+        else:
+            self._pending_restore = None
+            self._move_offset = (event.x_root - self.win.winfo_x(), event.y_root - self.win.winfo_y())
 
     def _on_move(self, event) -> None:
-        if self._move_offset is None or self._fullscreen:
+        if self._fullscreen:
+            return
+        if self._pending_restore is not None:
+            normal, snapped, px, py = self._pending_restore
+            if abs(event.x_root - px) < 3 and abs(event.y_root - py) < 3:
+                return
+            self._pending_restore = None
+            normal = normal or (snapped[0], snapped[1], 1280, 800)
+            ratio = (px - snapped[0]) / float(max(1, snapped[2]))
+            grab_y = py - snapped[1]
+            rx, ry, rw, rh = restore_drag_rect(normal, px, py, ratio, grab_y)
+            self._snap_zone = None
+            self._maximized = False
+            self._normal_rect = None
+            self._set_max_button()
+            self._apply_window_rect(rx, ry, rw, rh)
+            self._move_offset = (px - rx, py - ry)
+        if self._move_offset is None:
             return
         x = event.x_root - self._move_offset[0]
         y = event.y_root - self._move_offset[1]
         self._queue_geometry(None, None, x, y)
+        work = get_monitor_work_rect_at(event.x_root, event.y_root)
+        zone = snap_zone_at(event.x_root, event.y_root, work, SNAP_EDGE_PX, allowed=ALL_ZONES)
+        self._snap_target = zone
+        preview = self._snap_preview
+        if preview is not None:
+            if zone:
+                preview.show(zone_rect(zone, work))
+            else:
+                preview.hide()
 
     def _end_move(self, _event=None) -> None:
         self._move_offset = None
+        self._pending_restore = None
         self._moving = False
-        self._flush_geometry()
-        self._after_window_configure()
-        if self._active is not None:
-            self._active._rerender_last()
+        preview = self._snap_preview
+        if preview is not None:
+            preview.hide()
+        zone = self._snap_target
+        self._snap_target = None
+        if zone and not self._fullscreen:
+            self._apply_snap(zone)
+        else:
+            self._flush_geometry()
+            self._finish_geometry_change()
 
     def _minimize(self) -> None:
         if self._fullscreen:
@@ -4087,20 +4303,26 @@ class ViewerWindow:
         if self._fullscreen:
             return
         try:
-            if not self._maximized:
-                self._normal_geometry = self.win.geometry()
-                sw = self.win.winfo_screenwidth()
-                sh = self.win.winfo_screenheight()
-                self.win.geometry(f"{sw}x{sh}+0+0")
-                self._maximized = True
-                self.max_btn.configure(text="❐")
-            else:
-                if self._normal_geometry:
-                    self.win.geometry(self._normal_geometry)
+            if self._maximized or self._snap_zone:
+                rect = self._normal_rect
                 self._maximized = False
-                self.max_btn.configure(text="□")
+                self._snap_zone = None
+                self._normal_rect = None
+                self._set_max_button()
+                if rect:
+                    self._apply_window_rect(*rect)
+            else:
+                self._normal_rect = self._window_rect()
+                cx = int(self.win.winfo_x()) + max(1, int(self.win.winfo_width())) // 2
+                cy = int(self.win.winfo_y()) + max(1, int(self.win.winfo_height())) // 2
+                work = get_monitor_work_rect_at(cx, cy)
+                self._maximized = True
+                self._snap_zone = ZONE_MAXIMIZE
+                self._set_max_button()
+                self._apply_window_rect(*zone_rect(ZONE_MAXIMIZE, work))
         except tk.TclError:
             pass
+        self._finish_geometry_change()
 
     # ------------------------------------------------------------- sessions
     def add_session(self, client, info: dict) -> SessionPane:
@@ -4337,6 +4559,7 @@ class ViewerWindow:
         if active._control_open:
             active._open_control_center()
         active._place_net_panel()
+        active._sync_display_size()
 
     def _dispatch_key_press(self, event):
         active = self._active
@@ -4510,6 +4733,11 @@ class ViewerWindow:
                     pass
         self._timer_after = None
         self._configure_after = None
+        if self._snap_preview is not None:
+            try:
+                self._snap_preview.destroy()
+            except Exception:
+                pass
         try:
             self.win.destroy()
         except tk.TclError:
