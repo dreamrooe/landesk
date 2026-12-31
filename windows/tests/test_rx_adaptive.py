@@ -128,6 +128,23 @@ class RxAdaptiveTests(unittest.TestCase):
         self.assertEqual(self.client.effective_fps, 120)
         self.assertEqual(self.encoder.bitrate_kbps, 8000)
 
+    def test_udp_loss_and_rtt_reports_degrade_bitrate_and_fps(self):
+        bad = {
+            "rx_fps": 120.0,
+            "dropped": 0,
+            "decode_ms": 1.0,
+            "need_keyframe": False,
+            "loss_rate": 0.05,
+            "rtt_ms": 150.0,
+        }
+        self.server._handle_rx_report(self.client, dict(bad))
+        self.assertEqual(self.client.effective_fps, 120)
+        self.server._handle_rx_report(self.client, dict(bad))
+        self.assertEqual(self.client.effective_fps, 90)
+        self.assertLess(self.encoder.bitrate_kbps, 8000)
+        self.assertEqual(self.client.udp_loss_rate, 0.05)
+        self.assertEqual(self.client.udp_rtt_ms, 150.0)
+
     def test_need_keyframe_emits_real_keyframe(self):
         frame = make_frame()
         self.assertTrue(self.server._encode_raw_frame(frame, 160, 90, 1))

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 from fractions import Fraction
 from typing import Optional
@@ -36,6 +37,15 @@ _DECODERS = {
     "h264": "h264",
     "hevc": "hevc",
     "av1": "libdav1d",
+}
+
+# PyAV 19.x exposes NVDEC decoders by name on Windows builds that include
+# libavcodec's cuvid wrapper.  D3D11VA decoding is not surfaced by PyAV's
+# current public hwdevice API, so try NVDEC first and always fall back to the
+# software decoder.  Set LANDESK_HWDECODE=0 to force software decoding.
+_HARDWARE_DECODERS = {
+    "h264": "h264_cuvid",
+    "hevc": "hevc_cuvid",
 }
 
 
@@ -297,15 +307,41 @@ class H264Encoder(VideoEncoder):
 class VideoDecoder:
     """Decodes Annex B H.264/HEVC/AV1 access units into PIL RGB images."""
 
-    def __init__(self, codec: str = "h264"):
+    def __init__(self, codec: str = "h264", hardware: bool = True):
         if not VIDEO_AVAILABLE:
             raise RuntimeError("PyAV/numpy is not available")
         self.codec = codec if codec in _DECODERS else "h264"
-        self._ctx = av.CodecContext.create(_DECODERS[self.codec], "r")
-        if self.codec == "av1":
-            self._ctx.thread_count = 1
-        self._ctx.open()
+        env = str(os.environ.get("LANDESK_HWDECODE", "1")).strip().lower()
+        self.hardware = bool(hardware) and env not in ("0", "false", "off", "no")
+        self.decoder_name = ""
+        self._using_hw = False
+        self._ctx = None
         self._lock = threading.Lock()
+        self._open_context(prefer_hw=self.hardware)
+
+    def _new_context(self, name: str):
+        ctx = av.CodecContext.create(name, "r")
+        if name == "libdav1d":
+            ctx.thread_count = 1
+        elif name not in _HARDWARE_DECODERS.values():
+            ctx.thread_count = max(1, min(4, (os.cpu_count() or 2) // 2))
+        ctx.open()
+        return ctx
+
+    def _open_context(self, prefer_hw: bool) -> None:
+        if prefer_hw:
+            hw_name = _HARDWARE_DECODERS.get(self.codec)
+            if hw_name and hw_name in av.codecs_available:
+                try:
+                    self._ctx = self._new_context(hw_name)
+                    self.decoder_name = hw_name
+                    self._using_hw = True
+                    return
+                except Exception:
+                    self._ctx = None
+        self._ctx = self._new_context(_DECODERS[self.codec])
+        self.decoder_name = _DECODERS[self.codec]
+        self._using_hw = False
 
     def decode(self, payload: bytes):
         images = []
@@ -317,43 +353,57 @@ class VideoDecoder:
                 pass
         return images
 
+    def _frames_to_arrays(self, frames, fit):
+        images = []
+        for frame in frames:
+            try:
+                if fit is not None:
+                    cw, ch, fullscreen = fit
+                    iw, ih = frame.width, frame.height
+                    scale = max(cw / float(iw), ch / float(ih)) if fullscreen else min(cw / float(iw), ch / float(ih))
+                    dw = max(1, int(iw * scale))
+                    dh = max(1, int(ih * scale))
+                    arr = frame.reformat(width=dw, height=dh, format="bgra").to_ndarray()
+                    if not arr.flags["C_CONTIGUOUS"]:
+                        arr = arr.copy()
+                    images.append(DecodedFrame(arr, "bgra"))
+                else:
+                    arr = frame.reformat(width=frame.width, height=frame.height, format="rgb24").to_ndarray()
+                    images.append(arr)
+            except Exception:
+                try:
+                    images.append(frame.to_image())
+                except Exception:
+                    pass
+        if frames and not images:
+            raise RuntimeError("decoder produced no convertible frames")
+        return images
+
     def decode_arrays(self, payload: bytes, fit=None):
         if not payload:
             return []
         with self._lock:
+            if self._ctx is None:
+                self._open_context(prefer_hw=self.hardware and not self._using_hw)
             try:
                 frames = self._ctx.decode(av.Packet(payload))
+                if self._using_hw and not frames:
+                    raise RuntimeError("hardware decoder produced no frame")
+                return self._frames_to_arrays(frames, fit)
             except Exception:
+                if self._using_hw:
+                    try:
+                        self._open_context(prefer_hw=False)
+                        frames = self._ctx.decode(av.Packet(payload))
+                        return self._frames_to_arrays(frames, fit)
+                    except Exception:
+                        return []
                 try:
-                    self._ctx = av.CodecContext.create(_DECODERS[self.codec], "r")
-                    if self.codec == "av1":
-                        self._ctx.thread_count = 1
-                    self._ctx.open()
+                    self._open_context(prefer_hw=False)
                     frames = self._ctx.decode(av.Packet(payload))
+                    return self._frames_to_arrays(frames, fit)
                 except Exception:
                     return []
-            images = []
-            for frame in frames:
-                try:
-                    if fit is not None:
-                        cw, ch, fullscreen = fit
-                        iw, ih = frame.width, frame.height
-                        scale = max(cw / float(iw), ch / float(ih)) if fullscreen else min(cw / float(iw), ch / float(ih))
-                        dw = max(1, int(iw * scale))
-                        dh = max(1, int(ih * scale))
-                        arr = frame.reformat(width=dw, height=dh, format="bgra").to_ndarray()
-                        if not arr.flags["C_CONTIGUOUS"]:
-                            arr = arr.copy()
-                        images.append(DecodedFrame(arr, "bgra"))
-                    else:
-                        arr = frame.reformat(width=frame.width, height=frame.height, format="rgb24").to_ndarray()
-                        images.append(arr)
-                except Exception:
-                    try:
-                        images.append(frame.to_image())
-                    except Exception:
-                        pass
-            return images
 
     def close(self) -> None:
         with self._lock:

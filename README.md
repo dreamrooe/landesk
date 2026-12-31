@@ -1,10 +1,10 @@
 # 蓝桌 LanDesk
 
-> 跨平台远程桌面：Windows 电脑作为被控端 / 控制端 / 网页控制端，Android 手机与电视、iPhone / iPad 作为控制端。提供**公网版**与**局域网版**两个独立版本，当前版本 **v2.5.8**。
+> 跨平台远程桌面：Windows 电脑作为被控端 / 控制端 / 网页控制端，Android 手机与电视、iPhone / iPad 作为控制端。提供**公网版**与**局域网版**两个独立版本，当前版本 **v2.5.9**。
 
 **分支导航**：[主线总览（本页）](https://github.com/dreamrooe/landesk/tree/main) · [公网版 public](https://github.com/dreamrooe/landesk/tree/public) · [局域网版 lan](https://github.com/dreamrooe/landesk/tree/lan)
 
-**直接下载**：[公网版 v2.5.8](https://github.com/dreamrooe/landesk/releases/tag/v2.5.8) · [局域网版 v2.5.8-lan](https://github.com/dreamrooe/landesk/releases/tag/v2.5.8-lan)
+**直接下载**：[公网版 v2.5.9](https://github.com/dreamrooe/landesk/releases/tag/v2.5.9) · [局域网版 v2.5.9-lan](https://github.com/dreamrooe/landesk/releases/tag/v2.5.9-lan)
 
 ---
 
@@ -31,9 +31,9 @@ v2.4.1 按 PC 端反馈继续打磨主界面与全屏远控：新增独立“远
 
 | 分支 | 定位 | 源码入口 | 说明文档 | 发布包 |
 | --- | --- | --- | --- | --- |
-| `main` | 项目总览（本页）+ 最新公网版代码，默认分支 | [main 源码](https://github.com/dreamrooe/landesk/tree/main) | 本页 | [v2.5.8](https://github.com/dreamrooe/landesk/releases/tag/v2.5.8) |
-| `public` | 公网版：IPv4 + IPv6 双栈，含局域网版全部功能 | [public 源码](https://github.com/dreamrooe/landesk/tree/public) | [public README](https://github.com/dreamrooe/landesk/blob/public/README.md) | [v2.5.8](https://github.com/dreamrooe/landesk/releases/tag/v2.5.8) |
-| `lan` | 局域网版：仅 IPv4，不开放公网 IPv6 | [lan 源码](https://github.com/dreamrooe/landesk/tree/lan) | [lan README](https://github.com/dreamrooe/landesk/blob/lan/README.md) | [v2.5.8-lan](https://github.com/dreamrooe/landesk/releases/tag/v2.5.8-lan) |
+| `main` | 项目总览（本页）+ 最新公网版代码，默认分支 | [main 源码](https://github.com/dreamrooe/landesk/tree/main) | 本页 | [v2.5.9](https://github.com/dreamrooe/landesk/releases/tag/v2.5.9) |
+| `public` | 公网版：IPv4 + IPv6 双栈，含局域网版全部功能 | [public 源码](https://github.com/dreamrooe/landesk/tree/public) | [public README](https://github.com/dreamrooe/landesk/blob/public/README.md) | [v2.5.9](https://github.com/dreamrooe/landesk/releases/tag/v2.5.9) |
+| `lan` | 局域网版：仅 IPv4，不开放公网 IPv6 | [lan 源码](https://github.com/dreamrooe/landesk/tree/lan) | [lan README](https://github.com/dreamrooe/landesk/blob/lan/README.md) | [v2.5.9-lan](https://github.com/dreamrooe/landesk/releases/tag/v2.5.9-lan) |
 
 **在 GitHub 上切换**：点击仓库左上角分支下拉框，选择 `public` 或 `lan` 即可查看对应版本的源码和 README。
 
@@ -148,25 +148,25 @@ git clone -b lan https://github.com/dreamrooe/landesk.git landesk-lan
 
 成品不提交到源码仓库，统一放在 GitHub Releases：
 
-### 公网版 v2.5.8
+### 公网版 v2.5.9
 
-- [LanDesk-Windows.exe](https://github.com/dreamrooe/landesk/releases/download/v2.5.8/LanDesk-Windows.exe)：Windows 10/11 x64 单文件程序（被控端 + 控制端 + 网页服务，已内置 `ViGEmClient.dll`）。
-- [LanDesk-Android.apk](https://github.com/dreamrooe/landesk/releases/download/v2.5.8/LanDesk-Android.apk)：安卓手机 / 电视控制端（Android 7.0+）。
-- [LanDesk-iOS.ipa](https://github.com/dreamrooe/landesk/releases/download/v2.5.8/LanDesk-iOS.ipa)：苹果控制端（TrollStore / 巨魔，iOS 14.0+，arm64）。
-- [allow_firewall.bat](https://github.com/dreamrooe/landesk/releases/download/v2.5.8/allow_firewall.bat)：Windows 防火墙放行脚本（TCP 8765、UDP 8766、TCP 8767）。
-- [USAGE-zh.txt](https://github.com/dreamrooe/landesk/releases/download/v2.5.8/USAGE-zh.txt)：简明使用说明。
-- [LanDesk-2.5.8.zip](https://github.com/dreamrooe/landesk/releases/download/v2.5.8/LanDesk-2.5.8.zip)：以上文件打包合集。
+- [LanDesk-Windows.exe](https://github.com/dreamrooe/landesk/releases/download/v2.5.9/LanDesk-Windows.exe)：Windows 10/11 x64 单文件程序（被控端 + 控制端 + 网页服务，已内置 `ViGEmClient.dll`）。
+- [LanDesk-Android.apk](https://github.com/dreamrooe/landesk/releases/download/v2.5.9/LanDesk-Android.apk)：安卓手机 / 电视控制端（Android 7.0+）。
+- [LanDesk-iOS.ipa](https://github.com/dreamrooe/landesk/releases/download/v2.5.9/LanDesk-iOS.ipa)：苹果控制端（TrollStore / 巨魔，iOS 14.0+，arm64）。
+- [allow_firewall.bat](https://github.com/dreamrooe/landesk/releases/download/v2.5.9/allow_firewall.bat)：Windows 防火墙放行脚本（TCP 8765、UDP 8766、TCP 8767；v2.5.9 起另需放行 UDP 8768 视频端口）。
+- [USAGE-zh.txt](https://github.com/dreamrooe/landesk/releases/download/v2.5.9/USAGE-zh.txt)：简明使用说明。
+- [LanDesk-2.5.9.zip](https://github.com/dreamrooe/landesk/releases/download/v2.5.9/LanDesk-2.5.9.zip)：以上文件打包合集。
 
-### 局域网版 v2.5.8-lan
+### 局域网版 v2.5.9-lan
 
-- [LanDesk-Windows.exe](https://github.com/dreamrooe/landesk/releases/download/v2.5.8-lan/LanDesk-Windows.exe)：Windows 10/11 x64 单文件程序（仅 IPv4 监听，已内置 `ViGEmClient.dll`）。
-- [LanDesk-Android.apk](https://github.com/dreamrooe/landesk/releases/download/v2.5.8-lan/LanDesk-Android.apk)：安卓手机 / 电视控制端（仅接受局域网 IPv4 地址）。
-- [LanDesk-iOS.ipa](https://github.com/dreamrooe/landesk/releases/download/v2.5.8-lan/LanDesk-iOS.ipa)：苹果控制端（仅接受局域网 IPv4 地址）。
-- [allow_firewall.bat](https://github.com/dreamrooe/landesk/releases/download/v2.5.8-lan/allow_firewall.bat)：Windows 防火墙放行脚本。
-- [USAGE-zh.txt](https://github.com/dreamrooe/landesk/releases/download/v2.5.8-lan/USAGE-zh.txt)：局域网版使用说明。
-- [LanDesk-2.5.8-lan.zip](https://github.com/dreamrooe/landesk/releases/download/v2.5.8-lan/LanDesk-2.5.8-lan.zip)：以上文件打包合集。
+- [LanDesk-Windows.exe](https://github.com/dreamrooe/landesk/releases/download/v2.5.9-lan/LanDesk-Windows.exe)：Windows 10/11 x64 单文件程序（仅 IPv4 监听，已内置 `ViGEmClient.dll`）。
+- [LanDesk-Android.apk](https://github.com/dreamrooe/landesk/releases/download/v2.5.9-lan/LanDesk-Android.apk)：安卓手机 / 电视控制端（仅接受局域网 IPv4 地址）。
+- [LanDesk-iOS.ipa](https://github.com/dreamrooe/landesk/releases/download/v2.5.9-lan/LanDesk-iOS.ipa)：苹果控制端（仅接受局域网 IPv4 地址）。
+- [allow_firewall.bat](https://github.com/dreamrooe/landesk/releases/download/v2.5.9-lan/allow_firewall.bat)：Windows 防火墙放行脚本。
+- [USAGE-zh.txt](https://github.com/dreamrooe/landesk/releases/download/v2.5.9-lan/USAGE-zh.txt)：局域网版使用说明。
+- [LanDesk-2.5.9-lan.zip](https://github.com/dreamrooe/landesk/releases/download/v2.5.9-lan/LanDesk-2.5.9-lan.zip)：以上文件打包合集。
 
-> 旧版本仍保留在 Releases 中；新功能请使用 `v2.5.8` / `v2.5.8-lan`。macOS 社区预览版不随本机发布包提供，需在 macOS 或 GitHub Actions 上按下方步骤构建。
+> 旧版本仍保留在 Releases 中；新功能请使用 `v2.5.9` / `v2.5.9-lan`。macOS 社区预览版不随本机发布包提供，需在 macOS 或 GitHub Actions 上按下方步骤构建。
 
 ---
 
@@ -197,6 +197,19 @@ git clone -b lan https://github.com/dreamrooe/landesk.git landesk-lan
 ![控制端虚拟屏标识](docs/screenshots/v2.5.6-virtual-display-menu.png)
 
 ![Windows 诊断浮层](docs/screenshots/v2.5.6-viewer-diagnostics.png)
+
+## v2.5.9 新增与修复
+
+- **UDP 视频通道**：WebSocket 继续承载认证、输入、剪贴板、文件、音频和 JSON 控制消息，视频帧改走独立 UDP。认证后客户端发送 `udp_open`，host 返回临时 UDP 端口和 8 字节随机会话 token；客户端发送 UDP HELLO(token)，host 记录端点并回 ACK 后切换视频传输。
+- **分片与重组**：UDP 包格式为 `LDU1 + session + frameSeq + chunkIdx + chunkCount + flags + payload`，MTU 约 1200；接收端按帧重组，支持乱序和重复分片去重。
+- **丢包恢复**：帧超过 100ms 未收齐时发送 NACK 位图，host 从最近 32 帧环形缓冲重传缺失分片；再过 100ms 仍不完整则丢弃并请求关键帧。4 分片以上帧附带单包 XOR 奇偶校验，host 收到首个 NACK 后动态开启 FEC，零丢包时不增加带宽。
+- **RTT 与自适应**：客户端通过 UDP ping-pong 测量 RTT，并把 loss_rate、jitter、reorder 与 rx_fps 一起写入 `rx_report`；host 在丢包率 > 2.5% 或 RTT > 120ms 连续两次异常后降帧率/降码率，连续恢复后逐步回升。
+- **自动回退**：host 不支持 UDP、ACK 超时或 UDP 断流 1.2 秒时，客户端自动发送 `udp_fallback` 切回 TCP WebSocket 视频并请求关键帧；连接参数支持 `transport=auto|udp|tcp`，默认 `auto`。
+- **Windows 解码**：查看端优先探测 NVDEC（`h264_cuvid` / `hevc_cuvid`），失败自动回退软件解码；软件解码线程数提高。当前 PyAV 19.1 未暴露 D3D11VA hwdevice API，D3D11VA 作为后续项。
+- **防火墙**：UDP 视频端口默认为 host 端口 + 3（默认 8768），`allow_firewall.bat` 已加入 UDP 8768 入站放行规则；公网 IPv6 环境也需放行该 UDP 端口。
+- **实测（本机回环，640×360 H.264 随机帧 60fps，4 秒）**：TCP 59.7 fps / p50 8.34ms / p95 8.85ms；UDP 0% 59.7 fps / 8.77ms / 9.51ms；UDP 1% 分片丢包 59.0 fps / 10.03ms / 11.16ms（NACK 7、重传 12）；UDP 3% 分片丢包 54.5 fps / 10.20ms / 131.25ms（NACK 49、重传 312）。
+- **重要提示**：2.5.2 / 2.5.3 用户因旧更新器自身缺陷，需手动下载 2.5.8 或更新的 `LanDesk-Windows.exe` 覆盖一次，之后的在线更新正常。
+- **版本号**：Windows / Android / iOS / macOS 统一升级为 2.5.9（Android versionCode 20，iOS build 20）。
 
 ## v2.5.8 新增与修复
 
@@ -631,12 +644,12 @@ landesk/
 
 ## 技术实现
 
-- **Windows**：Python 3.12 + Tkinter；`websockets` 服务/客户端（关闭 permessage-deflate、放大写缓冲）；`dxcam`（主显示器）/ `mss` / `Pillow` 捕获；`PyAV`（libx264/libx265/libsvtav1 + NVENC/QSV/AMF 回退）编码，`libdav1d` 解码 AV1；`soundcard` + `libopus` 音频；`cryptography` 自签证书；`qrcode` 连接二维码；`tkinterdnd2` 拖拽；`ctypes` Win32 输入/剪贴板/隐私屏/静音/锁屏/壁纸/防休眠；`http.server` 提供内置网页控制端；ViGEmClient 虚拟手柄；PyInstaller 单文件打包。
+- **Windows**：Python 3.12 + Tkinter；`websockets` 服务/客户端（关闭 permessage-deflate、放大写缓冲）；`dxcam`（主显示器）/ `mss` / `Pillow` 捕获；`PyAV`（libx264/libx265/libsvtav1 + NVENC/QSV/AMF 回退）编码，NVDEC 探测（`h264_cuvid` / `hevc_cuvid`）并自动回退软件解码，`libdav1d` 解码 AV1；UDP 视频通道（分片重组、NACK 重传、XOR FEC、自动回退 TCP）；`soundcard` + `libopus` 音频；`cryptography` 自签证书；`qrcode` 连接二维码；`tkinterdnd2` 拖拽；`ctypes` Win32 输入/剪贴板/隐私屏/静音/锁屏/壁纸/防休眠；`http.server` 提供内置网页控制端；ViGEmClient 虚拟手柄；PyInstaller 单文件打包。
 - **IPv6 双栈（公网版）**：被控端同时监听 `0.0.0.0` 和 `::`（IPv6 不可用时自动忽略）；客户端 URI 对 IPv6 地址加方括号；网页服务同样双栈监听。局域网版只监听 IPv4 `0.0.0.0`。
 - **网页端**：单页 HTML/CSS/JS，原生 WebSocket + Canvas 绘制图片帧；支持认证、键鼠、输入法组合输入、聊天、命令提示符、文件列表/上传/下载、电源、画质/自定义画质/分辨率/显示器切换、游戏模式、网络信息面板、IPv6 地址与加密提醒。
 - **安卓**：Java + 原生控件；OkHttp WebSocket；H.264 MediaCodec 硬件解码（失败回退图片画面）；自定义触控/键盘/电脑键盘面板/剪贴板/文件选择器；屏幕旋转（跟随系统/锁定横屏/锁定竖屏，`configChanges` 不重建 Activity）；游戏模式与手柄输入（`dispatchGenericMotionEvent`/`dispatchKeyEvent`）；网络信息面板（顶部安全区）；UDP 发现；Gradle 8.9 + AGP 8.5.2。
 - **苹果端**：Objective-C + UIKit；`NSURLSessionWebSocketTask`；`AVSampleBufferDisplayLayer` + VideoToolbox H.264 解码（失败回退图片画面）；自定义触控/键盘/剪贴板/文件选择器；屏幕旋转（跟随系统/锁定横屏/锁定竖屏，导航控制器转发方向）；游戏模式与手柄输入（GameController 框架）；网络信息面板（顶部安全区）；BSD UDP 发现；TheosWin 交叉编译 + `ldid` 签名。
-- **协议 v2**：发现 UDP 8766；连接 WebSocket TCP 8765（可选 TLS 加密）；画面 20 字节头 + payload（`LDF1` 图片、`LDH1` H.264、`LDH2` HEVC、`LDH3` AV1）；音频 `LDA1`/`LDM1`；文件 `LDFF` 块与断点续传；控制消息 `set_fps`/`set_video`/`set_monitor`/`set_audio`/`set_mic`/`keyframe`/`ping`/`pong`/`clipboard`/`chat`/`annotation`/`terminal`/`power`/`wol`/`stats`/`mode_changed`/`toast`/`cursor_state`/`set_game_mode`/`gamepad` 等；`set_video` 新增 `custom_crf` 支持自定义画质。
+- **协议 v2**：发现 UDP 8766；连接 WebSocket TCP 8765（可选 TLS 加密），视频可经 UDP 8768 独立传输（`udp_open` 协商 token，`LDU1` 分片；不可用时自动回退 TCP）；画面 20 字节头 + payload（`LDF1` 图片、`LDH1` H.264、`LDH2` HEVC、`LDH3` AV1）；音频 `LDA1`/`LDM1`；文件 `LDFF` 块与断点续传；控制消息 `set_fps`/`set_video`/`set_monitor`/`set_audio`/`set_mic`/`keyframe`/`ping`/`pong`/`clipboard`/`chat`/`annotation`/`terminal`/`power`/`wol`/`stats`/`mode_changed`/`toast`/`cursor_state`/`set_game_mode`/`gamepad` 等；`set_video` 新增 `custom_crf` 支持自定义画质。
 
 ---
 
@@ -681,6 +694,6 @@ landesk/
 - [局域网版源码（lan 分支）](https://github.com/dreamrooe/landesk/tree/lan)
 - [局域网版说明（lan README）](https://github.com/dreamrooe/landesk/blob/lan/README.md)
 - [更新入口与能力对照（feature-map）](docs/feature-map.md)
-- [公网版 v2.5.8 发布页](https://github.com/dreamrooe/landesk/releases/tag/v2.5.8)
-- [局域网版 v2.5.8-lan 发布页](https://github.com/dreamrooe/landesk/releases/tag/v2.5.8-lan)
+- [公网版 v2.5.9 发布页](https://github.com/dreamrooe/landesk/releases/tag/v2.5.9)
+- [局域网版 v2.5.9-lan 发布页](https://github.com/dreamrooe/landesk/releases/tag/v2.5.9-lan)
 - [全部 Releases](https://github.com/dreamrooe/landesk/releases)
