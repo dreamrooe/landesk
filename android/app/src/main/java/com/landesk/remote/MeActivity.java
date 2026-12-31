@@ -21,7 +21,7 @@ public class MeActivity extends Activity {
     private TextView updateNotesText;
     private ProgressBar updateProgress;
     private Button updateCheckButton;
-    private String appVersion = "2.5.7";
+    private String appVersion = "2.5.8";
 
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
@@ -68,7 +68,7 @@ public class MeActivity extends Activity {
         brand.setTypeface(null, Typeface.BOLD);
         card.addView(brand);
 
-        String version = "2.5.7";
+        String version = "2.5.8";
         try {
             version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Exception ignored) {}

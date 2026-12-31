@@ -124,6 +124,18 @@
 
 
 
+## v2.5.8 关键帧恢复与重连首帧修复
+
+| 能力 | 行为 |
+| --- | --- |
+| 关键帧超时恢复 | `needs_keyframe` 0.6 秒超时后重新强制 IDR，约 1.8 秒仍无关键帧则重建编码器并降级恢复普通帧 |
+| 强制关键帧 | `force_keyframe()` 覆盖 H.264/H.265/AV1 软件与 NVENC 路径；必要时重建上下文再编码 |
+| 采集自愈 | CaptureWorker 采集/编码线程退出后自动重启；无客户端时清理编码器 |
+| 重连与客户端看门狗 | 新连接立即强制关键帧；客户端重连重置等待状态，1 秒无帧自动重新请求关键帧 |
+| 诊断 | `viewer_diag.log` 增加 `host_encoded_fps`、`host_capture_fps`、`host_target_fps`、`host_keyframe_fallbacks` |
+| 架构调研 | [docs/arch-compare.md](arch-compare.md) |
+| 版本 | Windows / Android / iOS / macOS 2.5.8；Android versionCode 19；iOS build 19 |
+
 ## v2.5.7 iOS 硬解 H.264 与 Windows 虚拟屏 PnP
 
 | 能力 | 行为 |

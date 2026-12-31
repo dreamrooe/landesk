@@ -191,6 +191,9 @@ class RemoteClient:
         self._decode_ms_total = 0.0
         self._decode_samples = 0
         self._last_seq = 0
+        self._last_video_at = 0.0
+        self._connected_at = 0.0
+        self._last_no_frame_request = 0.0
         self._diag_frame_times = collections.deque(maxlen=600)
         self._diag_decode_samples = collections.deque(maxlen=300)
         self._diag_await_count = 0
@@ -288,6 +291,11 @@ class RemoteClient:
         self._mic_enabled = bool(mic)
         self._closing = False
         self._closed_notified = False
+        self._await_keyframe = False
+        self._need_keyframe_report = False
+        self._last_video_at = 0.0
+        self._connected_at = time.monotonic()
+        self._last_no_frame_request = 0.0
         self._result_future = concurrent.futures.Future()
         self._thread = threading.Thread(
             target=self._thread_main,
@@ -454,6 +462,9 @@ class RemoteClient:
                 self._stats_frames = 0
                 self._stats_bytes = 0
                 self._stats_started = time.monotonic()
+                self._connected_at = time.monotonic()
+                self._last_video_at = self._connected_at
+                self._last_no_frame_request = 0.0
                 if self._result_future is not None and not self._result_future.done():
                     self._result_future.set_result(response)
                 self._notify_state("connected", str(response.get("host_name") or host))
@@ -579,6 +590,7 @@ class RemoteClient:
         self._rx_frames += 1
         self._stats_bytes += len(raw)
         now = time.monotonic()
+        self._last_video_at = now
         self._diag_frame_times.append(now)
         elapsed = now - self._stats_started
         if elapsed >= 1.0:
@@ -815,6 +827,15 @@ class RemoteClient:
                 self._decode_samples = 0
                 elapsed = max(0.001, now - self._rx_started)
                 need_keyframe = bool(self._need_keyframe_report or self._await_keyframe)
+                if (
+                    self._codec != "jpeg"
+                    and now - max(self._connected_at, self._last_video_at) > 1.0
+                    and now - self._last_no_frame_request > 1.0
+                ):
+                    self._last_no_frame_request = now
+                    self._need_keyframe_report = True
+                    need_keyframe = True
+                    self._request_keyframe_now()
                 self._need_keyframe_report = False
                 report = {
                     "type": "rx_report",

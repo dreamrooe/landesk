@@ -467,8 +467,6 @@ class CaptureWorker:
             return self._quality
 
     def start(self) -> None:
-        if self._thread and self._thread.is_alive():
-            return
         self._stop.clear()
         if _winmm is not None and not self._timer_active:
             try:
@@ -479,14 +477,28 @@ class CaptureWorker:
         if self.raw_encoder is not None:
             # Keep a small burst buffer: a single NVENC reconfigure or GIL
             # pause must not silently overwrite capture frames.
-            self._raw_queue = queue.Queue(maxsize=6)
-            self._raw_thread = threading.Thread(target=self._raw_run, name="LanDeskEncode", daemon=True)
-            self._raw_thread.start()
-        self._thread = threading.Thread(target=self._run, name="LanDeskCapture", daemon=True)
-        self._thread.start()
+            if self._raw_queue is None:
+                self._raw_queue = queue.Queue(maxsize=6)
+            if self._raw_thread is None or not self._raw_thread.is_alive():
+                self._raw_thread = threading.Thread(target=self._raw_run, name="LanDeskEncode", daemon=True)
+                self._raw_thread.start()
+        if self._thread is None or not self._thread.is_alive():
+            self._thread = threading.Thread(target=self._run, name="LanDeskCapture", daemon=True)
+            self._thread.start()
+
+    def ensure_running(self) -> None:
+        if self._stop.is_set():
+            return
+        capture_dead = self._thread is None or not self._thread.is_alive()
+        encode_dead = self.raw_encoder is not None and (
+            self._raw_thread is None or not self._raw_thread.is_alive()
+        )
+        if capture_dead or encode_dead:
+            self.start()
 
     def set_active(self, active: bool) -> None:
         if active:
+            self.ensure_running()
             self._active.set()
         else:
             self._active.clear()
