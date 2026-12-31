@@ -570,8 +570,6 @@ class RemoteClient:
                 self._connected_at = time.monotonic()
                 self._last_video_at = self._connected_at
                 self._last_no_frame_request = 0.0
-                if self._result_future is not None and not self._result_future.done():
-                    self._result_future.set_result(response)
                 self._notify_state("connected", str(response.get("host_name") or host))
                 if self._audio_enabled and AUDIO_AVAILABLE:
                     self._audio_player = AudioPlayer()
@@ -585,6 +583,8 @@ class RemoteClient:
                     self._udp_negotiate_task = asyncio.create_task(self._negotiate_udp())
                 self._ping_task = asyncio.create_task(self._ping_loop())
                 self._report_task = asyncio.create_task(self._rx_report_loop())
+                if self._result_future is not None and not self._result_future.done():
+                    self._result_future.set_result(response)
                 async for raw in ws:
                     if isinstance(raw, str):
                         self._handle_text(raw)
